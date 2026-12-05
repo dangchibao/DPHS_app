@@ -42,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('MR-CN01-A2-20261115-001'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    final next = find.text('→ Đang may');
+    final next = find.text('Sang: Đang may');
     await tester.ensureVisible(next);
     await tester.tap(next);
     await tester.pumpAndSettle();

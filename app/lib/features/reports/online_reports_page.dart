@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/date_field.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/money.dart';
 import 'cloud_reports.dart';
 import 'report_service.dart';
+import '../../core/friendly_error.dart';
 
 class OnlineReportsPage extends StatefulWidget {
   const OnlineReportsPage({
@@ -77,7 +79,7 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
       if (store != null) await load();
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -87,7 +89,11 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
   }
 
   Future<void> load() async {
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      data = null;
+      error = null;
+    });
     try {
       final value = await client.read(
         ReportRange(
@@ -107,7 +113,7 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -143,7 +149,7 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
       if (!more && mounted) await load();
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -168,7 +174,7 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
       );
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -236,22 +242,18 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
           children: [
             SizedBox(
               width: 180,
-              child: TextField(
+              child: DateField(
                 controller: from,
+                label: 'Từ ngày',
                 enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: 'Từ ngày YYYY-MM-DD',
-                ),
               ),
             ),
             SizedBox(
               width: 180,
-              child: TextField(
+              child: DateField(
                 controller: to,
+                label: 'Đến ngày',
                 enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: 'Đến ngày YYYY-MM-DD',
-                ),
               ),
             ),
             SizedBox(
@@ -260,7 +262,8 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
                 controller: year,
                 enabled: !busy,
                 decoration: const InputDecoration(
-                  labelText: 'Năm học (tất cả nếu trống)',
+                  labelText: 'Năm học',
+                  hintText: 'Trống = tất cả',
                 ),
               ),
             ),

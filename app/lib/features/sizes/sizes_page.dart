@@ -6,6 +6,7 @@ import '../tailoring/tailoring_rule.dart'
     show measurementInput, measurementText;
 import 'size_rule.dart';
 import 'size_service.dart';
+import '../../core/friendly_error.dart';
 
 class SizesPage extends StatefulWidget {
   const SizesPage({super.key, required this.service});
@@ -49,7 +50,7 @@ class _SizesPageState extends State<SizesPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
@@ -76,7 +77,7 @@ class _SizesPageState extends State<SizesPage> {
       });
     } catch (e) {
       setState(() {
-        error = e.toString();
+        error = friendlyError(e);
         suggestions = null;
       });
     }
@@ -307,7 +308,7 @@ class _SizeEditorState extends State<_SizeEditor> {
       }
       if (mounted) setState(() => products = data.values.toList());
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
@@ -334,7 +335,7 @@ class _SizeEditorState extends State<_SizeEditor> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          error = e.toString();
+          error = friendlyError(e);
           busy = false;
         });
       }

@@ -283,7 +283,9 @@ Future<Map<String, Object?>> _pack(Map<String, Object?> args) async {
     await encoder.addFile(snapshot, 'database.sqlite');
     await encoder.addFile(manifestFile, 'manifest.json');
   } finally {
-    encoder.close();
+    // archive 4.x: close() ghi central directory và nhả file bất đồng bộ;
+    // phải chờ xong trước khi đổi tên/mã hóa, nếu không ZIP có thể thiếu.
+    await encoder.close();
   }
   final password = args['password'] as String?;
   if (password == null || password.isEmpty) {

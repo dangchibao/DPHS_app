@@ -8,6 +8,126 @@ import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
 import 'package:ngoc_thanh_pos/features/audit/cloud_audit_page.dart';
 
 void main() {
+  testWidgets('Trang nhật ký mới trở về đầu danh sách sau khi cuộn cuối', (
+    tester,
+  ) async {
+    var reads = 0;
+    final api = CloudApi(
+      'https://fixture.test',
+      client: MockClient((req) async {
+        if (req.url.path == '/audit/options') {
+          return http.Response(
+            jsonEncode({
+              'stores': [
+                {'id': 's1', 'code': 'CN01', 'name': 'QA'},
+              ],
+              'can_all_stores': true,
+            }),
+            200,
+          );
+        }
+        final start = reads++ * 50;
+        return http.Response(
+          jsonEncode({
+            'rows': [
+              for (var n = start; n < start + 50; n++)
+                {
+                  'id': 'row-$n',
+                  'action': 'LOGIN',
+                  'entity_id': 'target-$n',
+                  'store_id': 's1',
+                  'client_time': '2026-11-23T00:00:00Z',
+                  'user_id': 'u1',
+                  'device_id': 'd1',
+                  'reason': 'QA',
+                  'changes_json': '{}',
+                },
+            ],
+            'cursor': 'page-$reads',
+            'has_more': reads < 2,
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CloudAuditPage(api: api, storeId: 's1'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -12000));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Trang tiếp'));
+    await tester.tap(find.text('Trang tiếp'));
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(find.textContaining('target-50'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  for (final changeFilter in [false, true]) {
+    testWidgets(
+      'Cursor nhật ký ${changeFilter ? 'đổi bộ lọc' : 'giữ bộ lọc'}',
+      (tester) async {
+        final calls = <Uri>[];
+        final api = CloudApi(
+          'https://fixture.test',
+          client: MockClient((req) async {
+            final Map<String, Object?> data;
+            if (req.url.path == '/audit/options') {
+              data = {
+                'stores': [
+                  {'id': 's1', 'code': 'CN01', 'name': 'QA'},
+                ],
+                'can_all_stores': true,
+              };
+            } else {
+              calls.add(req.url);
+              data = {
+                'rows': [],
+                'cursor': '["s1","time","last"]',
+                'has_more': true,
+              };
+            }
+            return http.Response(
+              jsonEncode(data),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }),
+        );
+        addTearDown(api.close);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CloudAuditPage(api: api, storeId: 's1'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (changeFilter) {
+          await tester.enterText(
+            find.widgetWithText(TextField, 'ID chứng từ/đối tượng'),
+            'new-target',
+          );
+        }
+        await tester.ensureVisible(find.text('Trang tiếp'));
+        await tester.tap(find.text('Trang tiếp'));
+        await tester.pumpAndSettle();
+        expect(
+          calls.last.queryParameters['entity_id'],
+          changeFilter ? 'new-target' : '',
+        );
+        expect(
+          calls.last.queryParameters['cursor'],
+          changeFilter ? isNull : '["s1","time","last"]',
+        );
+      },
+    );
+  }
   testWidgets(
     'Nhật ký cloud mobile lọc cửa hàng, xem nội dung và chuyển cursor rỗng',
     (tester) async {

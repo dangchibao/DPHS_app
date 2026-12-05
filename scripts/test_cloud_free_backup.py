@@ -1,6 +1,10 @@
+from contextlib import redirect_stdout
+import datetime as dt
+import io
 import json
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +47,82 @@ class FreeLocalBackupTests(unittest.TestCase):
         return free.run(self.config, self.destination, self.public, 'A' * 40,
                         execute=True, **kwargs)
 
+    def run_cli(self):
+        report = self.folder / 'status.json'
+        output = io.StringIO()
+        args = ['free_d1_backup.py', '--config', str(self.config), '--destination', str(self.destination),
+                '--public-key', str(self.public), '--fingerprint', 'A' * 40,
+                '--execute-cloud', '--report', str(report)]
+        with patch.object(sys, 'argv', args), redirect_stdout(output):
+            code = free.main()
+        return code, json.loads(report.read_text(encoding='utf-8')), output.getvalue()
+
+    def test_export_error_reports_safe_step_and_time_without_sensitive_details(self):
+        secret = 'fixture-private-sql-and-key-never-log'
+        with patch.object(backup, 'command', side_effect=RuntimeError(secret)):
+            code, result, output = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertEqual(result['failed_step'], 'export')
+        self.assertEqual(result['error_type'], 'RuntimeError')
+        stamp = dt.datetime.fromisoformat(result['failed_at'])
+        self.assertEqual(stamp.utcoffset(), dt.timedelta(0))
+        self.assertNotIn(secret, output)
+        self.assertNotIn(secret, json.dumps(result))
+        self.assertEqual(list((self.destination / self.database).iterdir()), [])
+
+    def test_encrypt_error_reports_its_step_and_keeps_old_ciphertext(self):
+        folder = self.destination / self.database
+        folder.mkdir(parents=True)
+        old = folder / 'old.gpg'
+        old.write_bytes(b'old-safe-ciphertext')
+        with patch.object(backup, 'command', side_effect=self.export), patch.object(backup, 'encrypt', side_effect=RuntimeError('fixture-secret')):
+            code, result, output = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertEqual(result['failed_step'], 'encrypt')
+        self.assertNotIn('fixture-secret', output)
+        self.assertEqual(list(folder.iterdir()), [old])
+        self.assertEqual(old.read_bytes(), b'old-safe-ciphertext')
+
+    def test_unknown_error_step_is_not_echoed(self):
+        for step in ['fixture-secret', {'fixture-secret': True}]:
+            with self.subTest(step_type=type(step).__name__):
+                error = RuntimeError('fixture-secret')
+                error.backup_step = step
+                with patch.object(free, 'run', side_effect=error):
+                    code, result, output = self.run_cli()
+                self.assertEqual(code, 1)
+                self.assertEqual(result['failed_step'], 'unknown')
+                self.assertNotIn('fixture-secret', output)
+
+    def test_preparation_failure_is_reported_without_export(self):
+        self.config.write_text('not valid json', encoding='utf-8')
+        with patch.object(backup, 'command') as command:
+            code, result, _ = self.run_cli()
+            command.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(result['failed_step'], 'prepare')
+
+    def test_file_and_sidecar_write_failures_keep_old_backup_and_never_complete(self):
+        folder = self.destination / self.database
+        folder.mkdir(parents=True)
+        old = folder / 'old.gpg'
+        old.write_bytes(b'old-safe-ciphertext')
+        original_open = Path.open
+        for step, failed_mode, suffix in [('persist', 'xb', '.gpg'), ('sidecar', 'x', '.sha256')]:
+            with self.subTest(step=step):
+                def fail_write(path, mode='r', *args, **kwargs):
+                    if path.parent == folder and mode == failed_mode and path.suffix == suffix:
+                        raise OSError('fixture-secret-disk-error')
+                    return original_open(path, mode, *args, **kwargs)
+                with patch.object(backup, 'command', side_effect=self.export), patch.object(backup, 'encrypt', side_effect=self.encrypt), patch.object(Path, 'open', new=fail_write):
+                    code, result, output = self.run_cli()
+                self.assertEqual(code, 1)
+                self.assertEqual(result['failed_step'], step)
+                self.assertNotIn('fixture-secret', output)
+                self.assertEqual(old.read_bytes(), b'old-safe-ciphertext')
+                self.assertEqual(list(folder.glob('*.sha256')), [])
+                self.assertFalse((folder / '.backup.lock').exists())
+
     def test_no_export_without_explicit_execute(self):
         with patch.object(backup, 'command') as command:
             with self.assertRaises(ValueError):
@@ -78,9 +158,10 @@ class FreeLocalBackupTests(unittest.TestCase):
         lock = folder / '.backup.lock'
         lock.write_bytes(b'other-run')
         with patch.object(backup, 'command') as command:
-            with self.assertRaises(FileExistsError):
+            with self.assertRaises(FileExistsError) as raised:
                 self.run_backup()
             command.assert_not_called()
+        self.assertEqual(raised.exception.backup_step, 'lock')
         self.assertEqual(lock.read_bytes(), b'other-run')
 
     def test_corrupt_export_never_gets_completion_marker(self):
@@ -108,9 +189,10 @@ class FreeLocalBackupTests(unittest.TestCase):
                 return 'wrong-checksum'
             return original_digest(path)
         with patch.object(backup, 'command', side_effect=self.export), patch.object(backup, 'encrypt', side_effect=self.encrypt), patch.object(backup, 'digest', side_effect=digest):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError) as raised:
                 self.run_backup()
         folder = self.destination / self.database
+        self.assertEqual(raised.exception.backup_step, 'readback')
         self.assertEqual(len(list(folder.glob('*.gpg'))), 1)
         self.assertEqual(list(folder.glob('*.sha256')), [])
         self.assertFalse((folder / '.backup.lock').exists())

@@ -30,10 +30,22 @@ Future<void> recoverRestore(String databasePath) async {
         'Bản phục hồi chờ có checksum sai. Giữ nguyên dữ liệu để kiểm tra.',
       );
     }
-    if (await source.exists() && !await old.exists()) {
+    if (await source.exists()) {
+      if (await old.exists()) {
+        throw StateError(
+          'Trạng thái khôi phục không rõ ràng: cả dữ liệu hiện tại, bản chờ và bản trước khôi phục cùng tồn tại. Giữ nguyên để kiểm tra.',
+        );
+      }
       await source.rename(old.path);
     }
     if (!await source.exists()) await pending.rename(source.path);
+  } else if (await source.exists() && await old.exists()) {
+    // Pending đã đổi tên thành source trước khi lần khôi phục trước bị ngắt.
+    if ((await sha256.bind(source.openRead()).first).toString() != checksum) {
+      throw StateError(
+        'Database phục hồi không khớp checksum trong nhật ký. Giữ nguyên dữ liệu để kiểm tra.',
+      );
+    }
   }
   if (!await source.exists() && await old.exists()) {
     await old.rename(source.path);

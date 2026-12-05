@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import '../../core/local_service.dart';
 import '../../core/media/image_encoder.dart';
 import 'bank_account.dart';
+import '../../core/friendly_error.dart';
 
 class BankAccountPage extends StatefulWidget {
   const BankAccountPage({super.key, required this.service});
@@ -46,7 +47,7 @@ class _BankAccountPageState extends State<BankAccountPage> {
         qr = account.qr;
       }
     } catch (e) {
-      error = e.toString();
+      error = friendlyError(e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -77,7 +78,7 @@ class _BankAccountPageState extends State<BankAccountPage> {
       final result = await prepareImage(data.takeBytes(), qr: true);
       if (mounted) setState(() => qr = result);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -106,7 +107,7 @@ class _BankAccountPageState extends State<BankAccountPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }

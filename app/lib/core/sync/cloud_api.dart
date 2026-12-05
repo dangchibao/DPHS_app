@@ -29,6 +29,12 @@ class CloudApi {
   String? currentUserId;
   String? currentUsername;
   VoidCallback? onUnauthorized;
+  void _handleUnauthorized(int status, String? requestToken) {
+    if (status == 401 && requestToken != null && requestToken == token) {
+      onUnauthorized?.call();
+    }
+  }
+
   ({String username, String salt, String proof, String store, String device})?
   _pendingLogin;
   bool get hasPendingLogin => _pendingLogin != null;
@@ -53,17 +59,19 @@ class CloudApi {
       path,
       allowDevelopmentHttp: !kReleaseMode,
     );
+    final requestToken = tokenOverride ?? token;
     final headers = {
       'Content-Type': 'application/json',
       'X-Client-Schema': '${AppDatabase.currentSchemaVersion}',
-      if (authenticated && (tokenOverride ?? token) != null)
-        'Authorization': 'Bearer ${tokenOverride ?? token}',
+      if (authenticated && requestToken != null)
+        'Authorization': 'Bearer $requestToken',
     };
     final response =
         await (body == null
                 ? client.get(uri, headers: headers)
                 : client.post(uri, headers: headers, body: jsonEncode(body)))
             .timeout(const Duration(seconds: 15));
+    if (authenticated) _handleUnauthorized(response.statusCode, requestToken);
     Map<String, Object?> result;
     try {
       result = Map<String, Object?>.from(jsonDecode(response.body) as Map);
@@ -97,7 +105,6 @@ class CloudApi {
       );
     }
     if (response.statusCode >= 400) {
-      if (authenticated && response.statusCode == 401) onUnauthorized?.call();
       throw CloudError(
         response.statusCode,
         result['code'] as String? ?? 'HTTP_ERROR',
@@ -125,8 +132,9 @@ class CloudApi {
         allowDevelopmentHttp: !kReleaseMode,
       ),
     );
+    final requestToken = tokenOverride ?? token;
     request.headers.addAll({
-      'Authorization': 'Bearer ${tokenOverride ?? token}',
+      'Authorization': 'Bearer $requestToken',
       'X-Client-Schema': '${AppDatabase.currentSchemaVersion}',
       if (upload != null) 'Content-Type': 'image/jpeg',
       'X-Mutation-ID': ?mutationId,
@@ -138,6 +146,7 @@ class CloudApi {
     final response = await client
         .send(request)
         .timeout(const Duration(seconds: 20));
+    _handleUnauthorized(response.statusCode, requestToken);
     final data = BytesBuilder(copy: false);
     await for (final part in response.stream.timeout(
       const Duration(seconds: 20),
@@ -149,7 +158,6 @@ class CloudApi {
     }
     final bytes = data.takeBytes();
     if (response.statusCode >= 400) {
-      if (response.statusCode == 401) onUnauthorized?.call();
       Map<String, Object?> details = {};
       try {
         details = Map<String, Object?>.from(
@@ -183,8 +191,9 @@ class CloudApi {
         allowDevelopmentHttp: !kReleaseMode,
       ),
     );
+    final requestToken = token;
     request.headers.addAll({
-      'Authorization': 'Bearer $token',
+      'Authorization': 'Bearer $requestToken',
       'X-Client-Schema': '${AppDatabase.currentSchemaVersion}',
       if (upload != null) 'Content-Type': 'application/gzip',
     });
@@ -192,6 +201,7 @@ class CloudApi {
     final response = await client
         .send(request)
         .timeout(const Duration(seconds: 20));
+    _handleUnauthorized(response.statusCode, requestToken);
     final bytes = BytesBuilder(copy: false);
     await for (final part in response.stream.timeout(
       const Duration(seconds: 20),
@@ -203,7 +213,6 @@ class CloudApi {
     }
     final data = bytes.takeBytes();
     if (response.statusCode >= 400) {
-      if (response.statusCode == 401) onUnauthorized?.call();
       Map<String, dynamic> error = {};
       try {
         error = jsonDecode(utf8.decode(data)) as Map<String, dynamic>;

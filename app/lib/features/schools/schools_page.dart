@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/format.dart';
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import 'school_service.dart';
+import '../../core/friendly_error.dart';
 
 class SchoolsPage extends StatefulWidget {
   const SchoolsPage({super.key, required this.service});
@@ -245,10 +247,7 @@ class _SchoolsPageState extends State<SchoolsPage> {
                             setDialog(() {
                               error = e.toString().contains('UNIQUE constraint')
                                   ? 'Mã học sinh đã được sử dụng.'
-                                  : e.toString().replaceFirst(
-                                      'Bad state: ',
-                                      '',
-                                    );
+                                  : friendlyError(e);
                               saving = false;
                             });
                           }
@@ -298,7 +297,7 @@ class _SchoolsPageState extends State<SchoolsPage> {
                             '${d['code']} · ${money.format(d['total'])}',
                           ),
                           subtitle: Text(
-                            '${d['issued_at']} · ${d['school_year']}',
+                            '${formatDateTime(d['issued_at'])} · ${d['school_year']}',
                           ),
                         ),
                     ],
@@ -315,7 +314,7 @@ class _SchoolsPageState extends State<SchoolsPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
       }
     }
   }
@@ -327,7 +326,7 @@ class _SchoolsPageState extends State<SchoolsPage> {
       future: data,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(child: Text('${snapshot.error}'));
+          return Center(child: Text(friendlyError(snapshot.error!)));
         }
         if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());

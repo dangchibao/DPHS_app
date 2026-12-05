@@ -74,6 +74,9 @@ void main() {
     );
     await tester.tap(find.text('Xác nhận nhận hàng'));
     await tester.pumpAndSettle();
+    expect(find.text('Có 1 món lệch'), findsOneWidget);
+    await tester.tap(find.text('Chốt nhận hàng'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('lệch -1'), findsOneWidget);
     expect(await tester.runAsync(() => t.availableQuantity('v1')), 4);
     expect(tester.takeException(), isNull);

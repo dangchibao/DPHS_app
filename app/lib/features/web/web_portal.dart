@@ -18,10 +18,12 @@ import '../../core/export/report_export.dart';
 import '../../core/export/xlsx_export.dart';
 import '../devices/management_page.dart';
 import '../employees/employees_page.dart';
+import '../employees/personnel_service.dart' show roleLabels;
 import '../reports/online_reports_page.dart';
 import '../reports/report_service.dart';
 import 'web_session.dart';
 import '../settings/cloud_usage_page.dart';
+import '../../core/friendly_error.dart';
 
 class WebPortal extends StatefulWidget {
   const WebPortal({super.key, this.apiFactory, this.initialEndpoint});
@@ -124,7 +126,7 @@ class _WebPortalState extends State<WebPortal> {
     try {
       await action();
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) {
         password.clear();
@@ -331,7 +333,9 @@ class _WebWorkspace extends StatefulWidget {
 
 class _WebWorkspaceState extends State<_WebWorkspace>
     with WidgetsBindingObserver {
-  int selected = 0;
+  // Giữ theo tiêu đề để danh sách quyền thay đổi không mở nhầm trang.
+  String? selected;
+  bool passwordReminderHidden = false;
   @override
   void initState() {
     super.initState();
@@ -385,9 +389,11 @@ class _WebWorkspaceState extends State<_WebWorkspace>
   @override
   Widget build(BuildContext context) {
     final s = widget.session;
-    final pages = <({String title, Widget child})>[
+    final pages = <({String group, IconData icon, String title, Widget child})>[
       if (s.can(Permission.reports))
         (
+          group: 'Kinh doanh',
+          icon: Icons.bar_chart,
           title: 'Báo cáo',
           child: OnlineReportsPage(
             api: s.api,
@@ -397,6 +403,8 @@ class _WebWorkspaceState extends State<_WebWorkspace>
         ),
       if (s.can(Permission.catalog))
         (
+          group: 'Kinh doanh',
+          icon: Icons.checkroom,
           title: 'Sản phẩm',
           child: WebCatalogPage(
             api: s.api,
@@ -405,10 +413,31 @@ class _WebWorkspaceState extends State<_WebWorkspace>
             userId: s.user!['id'] as String,
           ),
         ),
+      if (s.can(Permission.staff))
+        (
+          group: 'Nhân sự',
+          icon: Icons.people_outline,
+          title: 'Nhân viên',
+          child: EmployeesPage.online(api: s.api),
+        ),
       if (s.can(Permission.payroll))
-        (title: 'Lương online', child: WebPayrollPage(api: s.api)),
+        (
+          group: 'Nhân sự',
+          icon: Icons.account_balance_wallet_outlined,
+          title: 'Lương online',
+          child: WebPayrollPage(api: s.api),
+        ),
+      if (s.can(Permission.configure))
+        (
+          group: 'Hệ thống',
+          icon: Icons.store_outlined,
+          title: 'Cửa hàng · thiết bị',
+          child: ManagementPage.online(api: s.api, deviceId: s.deviceId),
+        ),
       if (s.can(Permission.audit))
         (
+          group: 'Hệ thống',
+          icon: Icons.manage_search,
           title: 'Nhật ký cloud',
           child: CloudAuditPage(
             api: s.api,
@@ -416,72 +445,166 @@ class _WebWorkspaceState extends State<_WebWorkspace>
             canArchive: s.can(Permission.configure),
           ),
         ),
-      if (s.can(Permission.staff))
-        (title: 'Nhân viên', child: EmployeesPage.online(api: s.api)),
-      if (s.can(Permission.configure))
-        (title: 'Hạn mức cloud', child: CloudUsagePage(api: s.api)),
       if (s.can(Permission.configure))
         (
-          title: 'Cửa hàng · thiết bị',
-          child: ManagementPage.online(api: s.api, deviceId: s.deviceId),
+          group: 'Hệ thống',
+          icon: Icons.data_usage,
+          title: 'Hạn mức cloud',
+          child: CloudUsagePage(api: s.api),
         ),
-      (title: 'Đổi mật khẩu', child: WebPasswordPage(session: s)),
-    ];
-    final index = selected < pages.length ? selected : 0;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${s.user!['name']} · Quản lý online'),
-        actions: [
-          IconButton(
-            onPressed: () => s.verify(),
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Kiểm tra phiên',
-          ),
-          IconButton(
-            onPressed: () => s.logout(),
-            icon: const Icon(Icons.logout),
-            tooltip: 'Đăng xuất',
-          ),
-        ],
+      (
+        group: 'Tài khoản',
+        icon: Icons.key_outlined,
+        title: 'Đổi mật khẩu',
+        child: WebPasswordPage(session: s),
       ),
-      drawer: Drawer(
-        child: SafeArea(
-          child: ListView(
-            children: [
-              const ListTile(
-                title: Text('Đồng phục Ngọc Thanh'),
-                subtitle: Text('Trực tuyến · Không bán offline'),
+    ];
+    final found = pages.indexWhere((p) => p.title == selected);
+    final index = found < 0 ? 0 : found;
+    final current = pages[index];
+    final mustChange =
+        s.user!['must_change_password'] == true &&
+        !passwordReminderHidden &&
+        current.title != 'Đổi mật khẩu';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 1000;
+        Widget menu(bool inDrawer) => ListView(
+          children: [
+            ListTile(
+              title: Text(
+                '${s.user!['name']}',
+                style: const TextStyle(fontWeight: FontWeight.w800),
               ),
-              for (var i = 0; i < pages.length; i++)
+              subtitle: Text(
+                '${roleLabel(s.user!['role'])} · Online, không bán offline',
+              ),
+            ),
+            for (final group in {for (final p in pages) p.group}) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                child: Text(
+                  group,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+              for (final page in pages.where((p) => p.group == group))
                 ListTile(
-                  title: Text(pages[i].title),
-                  selected: i == index,
+                  dense: true,
+                  leading: Icon(page.icon),
+                  title: Text(page.title, style: const TextStyle(fontSize: 15)),
+                  selected: page.title == current.title,
                   onTap: () {
-                    setState(() => selected = i);
-                    Navigator.pop(context);
+                    setState(() => selected = page.title);
+                    if (inDrawer) Navigator.pop(context);
                   },
                 ),
             ],
+          ],
+        );
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(current.title, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                onPressed: () => s.verify(),
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Kiểm tra phiên',
+              ),
+              IconButton(
+                onPressed: confirmLogout,
+                icon: const Icon(Icons.logout),
+                tooltip: 'Đăng xuất',
+              ),
+            ],
           ),
-        ),
-      ),
-      body: pages.isEmpty
-          ? const Center(
-              child: Text('Vai trò này chưa có chức năng quản lý online.'),
-            )
-          : KeyedSubtree(
-              key: ValueKey(pages[index].title),
-              child: pages[index].child,
+          drawer: wide ? null : Drawer(child: SafeArea(child: menu(true))),
+          body: Row(
+            children: [
+              if (wide) ...[
+                SizedBox(width: 280, child: Material(child: menu(false))),
+                const VerticalDivider(width: 1),
+              ],
+              Expanded(
+                child: Column(
+                  children: [
+                    if (mustChange)
+                      Material(
+                        color: const Color(0xfffff4d6),
+                        child: ListTile(
+                          leading: const Icon(Icons.warning_amber_rounded),
+                          title: const Text('Bạn đang dùng mật khẩu ban đầu.'),
+                          trailing: Wrap(
+                            spacing: 4,
+                            children: [
+                              TextButton(
+                                onPressed: () =>
+                                    setState(() => selected = 'Đổi mật khẩu'),
+                                child: const Text('Đổi ngay'),
+                              ),
+                              IconButton(
+                                tooltip: 'Ẩn nhắc nhở',
+                                onPressed: () => setState(
+                                  () => passwordReminderHidden = true,
+                                ),
+                                icon: const Icon(Icons.close),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: KeyedSubtree(
+                        key: ValueKey(current.title),
+                        child: current.child,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          bottomNavigationBar: const SafeArea(
+            child: Padding(
+              padding: EdgeInsets.all(8),
+              child: Text(
+                'Chế độ online · Dữ liệu từ cloud',
+                textAlign: TextAlign.center,
+              ),
             ),
-      bottomNavigationBar: const SafeArea(
-        child: Padding(
-          padding: EdgeInsets.all(8),
-          child: Text(
-            'Chế độ online · Dữ liệu từ cloud',
-            textAlign: TextAlign.center,
           ),
-        ),
+        );
+      },
+    );
+  }
+
+  String roleLabel(Object? role) {
+    final value = Role.values.where((r) => r.name == role);
+    return value.isEmpty ? '$role' : roleLabels[value.single]!;
+  }
+
+  Future<void> confirmLogout() async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Đăng xuất?'),
+        content: const Text('Thay đổi chưa lưu trên trang hiện tại sẽ mất.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Ở lại'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Đăng xuất'),
+          ),
+        ],
       ),
     );
+    if (accepted == true) await widget.session.logout();
   }
 }

@@ -5,6 +5,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:intl/intl.dart';
 
+import '../../core/format.dart';
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import 'attendance_service.dart';
@@ -68,7 +69,7 @@ Future<Uint8List> payrollPdf(LocalService service, String id) async {
           'Mã phiếu: ${row['id']}',
           style: const pw.TextStyle(fontSize: 8),
         ),
-        pw.Text('Phát hành: ${row['created_at']}'),
+        pw.Text('Phát hành: ${formatDateTime(row['created_at'])}'),
         pw.SizedBox(height: 10),
         if (row['void_reason'] != null)
           pw.Text(

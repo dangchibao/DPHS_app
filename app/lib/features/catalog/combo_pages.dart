@@ -7,6 +7,7 @@ import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import '../pos/pricing.dart';
 import 'combo_service.dart';
+import '../../core/friendly_error.dart';
 
 final _vnd = NumberFormat.currency(
   locale: 'vi_VN',
@@ -229,10 +230,7 @@ class _CombosPageState extends State<CombosPage> {
                         } catch (e) {
                           if (dialog.mounted) {
                             setDialog(() {
-                              error = e.toString().replaceFirst(
-                                'Bad state: ',
-                                '',
-                              );
+                              error = friendlyError(e);
                               saving = false;
                             });
                           }
@@ -260,7 +258,7 @@ class _CombosPageState extends State<CombosPage> {
       future: data,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(child: Text('${snapshot.error}'));
+          return Center(child: Text(friendlyError(snapshot.error!)));
         }
         if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());

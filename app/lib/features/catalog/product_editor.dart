@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 
 import '../../core/media/media_service.dart';
 import '../../core/media/image_encoder.dart';
+import '../../core/friendly_error.dart';
 
 class ProductEditor extends StatefulWidget {
   const ProductEditor({
@@ -242,7 +243,7 @@ class _ProductEditorState extends State<ProductEditor> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }

@@ -141,6 +141,65 @@ CloudApi fixtureApi({
 }
 
 void main() {
+  for (final invalidDate in [false, true]) {
+    testWidgets(
+      'Tải lại ${invalidDate ? 'ngày sai' : 'lỗi mạng'} không giữ báo cáo cũ để xuất',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 2000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        var offline = false;
+        final api = fixtureApi(
+          inspect: (request) {
+            if (offline && request.url.path == '/reports/daily') {
+              throw http.ClientException('QA network failure');
+            }
+          },
+        );
+        addTearDown(api.close);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: OnlineReportsPage(
+                api: api,
+                storeId: 's1',
+                clock: () => DateTime.utc(2026, 11, 17),
+                exportAction: (_, _, _) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Xuất Excel'), findsOneWidget);
+        expect(find.text('200 đ'), findsWidgets);
+        final from = find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.labelText == 'Từ ngày',
+        );
+        if (invalidDate) {
+          await tester.enterText(from, 'not-a-date');
+        } else {
+          offline = true;
+        }
+        await tester.tap(find.text('Xem báo cáo online'));
+        await tester.pumpAndSettle();
+        expect(find.text('Xuất Excel'), findsNothing);
+        expect(find.text('Xuất PDF'), findsNothing);
+        expect(find.text('200 đ'), findsNothing);
+        expect(find.byType(DataTable), findsNothing);
+        if (invalidDate) {
+          await tester.enterText(from, '2026-11-01');
+        } else {
+          offline = false;
+        }
+        await tester.tap(find.text('Xem báo cáo online'));
+        await tester.pumpAndSettle();
+        expect(find.text('Xuất Excel'), findsOneWidget);
+        expect(find.text('200 đ'), findsWidgets);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   test(
     'Cloud merge snapshot thay vì cộng trùng, giữ mốc đầu và số VND lớn',
     () async {

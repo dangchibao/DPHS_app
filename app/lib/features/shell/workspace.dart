@@ -32,6 +32,8 @@ import '../../core/export/report_export.dart';
 import '../settings/bank_account_page.dart';
 import '../../core/media/product_image.dart';
 import '../settings/cloud_usage_page.dart';
+import '../../core/friendly_error.dart';
+import 'workspace_dialogs.dart';
 
 final vnd = NumberFormat.currency(
   locale: 'vi_VN',
@@ -59,6 +61,10 @@ class _WorkspaceState extends State<Workspace> {
   String? error;
   String branchLabel = '';
   bool loading = false;
+  bool lowOnly = false;
+  bool passwordChanged = false;
+  int searchTicket = 0;
+  final scaffoldKey = GlobalKey<ScaffoldState>();
   List<Map<String, Object?>> products = [];
   final searchController = TextEditingController();
   @override
@@ -79,6 +85,8 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Future<void> refresh() async {
+    // Chỉ nhận kết quả của lần tìm mới nhất khi người dùng gõ nhanh.
+    final ticket = ++searchTicket;
     setState(() => loading = true);
     try {
       final rows = await widget.service.catalog(search: search);
@@ -86,7 +94,7 @@ class _WorkspaceState extends State<Workspace> {
         'SELECT s.code AS store_code,d.code AS device_code FROM stores s JOIN devices d ON d.store_id=s.id WHERE s.id=? AND d.id=?',
         [widget.service.storeId, widget.service.deviceId],
       );
-      if (mounted) {
+      if (mounted && ticket == searchTicket) {
         setState(() {
           products = rows;
           branchLabel = identity.isEmpty
@@ -96,124 +104,43 @@ class _WorkspaceState extends State<Workspace> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted && ticket == searchTicket) {
+        setState(() => error = friendlyError(e));
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && ticket == searchTicket) setState(() => loading = false);
     }
   }
 
   void message(Object e) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Bad state: ', ''))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(friendlyError(e))));
     }
   }
 
   Future<void> changePassword() async {
-    final oldPassword = TextEditingController(),
-        newPassword = TextEditingController();
-    final accepted = await showDialog<bool>(
+    final changed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Đổi mật khẩu'),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: oldPassword,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Mật khẩu cũ'),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: newPassword,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Mật khẩu mới (ít nhất 10 ký tự)',
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Đóng'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Đổi mật khẩu'),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      builder: (_) => ChangePasswordDialog(service: widget.service),
     );
-    if (accepted == true) {
-      try {
-        await widget.service.changePassword(oldPassword.text, newPassword.text);
-        message('Đã đổi mật khẩu.');
-      } catch (e) {
-        message(e);
-      }
+    if (changed == true && mounted) {
+      setState(() => passwordChanged = true);
+      message('Đã đổi mật khẩu.');
     }
-    oldPassword.dispose();
-    newPassword.dispose();
   }
 
   Future<void> adjust(Map<String, Object?> product) async {
-    final quantity = TextEditingController(), reason = TextEditingController();
-    final accepted = await showDialog<bool>(
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Điều chỉnh · ${product['name']} / ${product['size']}'),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: quantity,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Số lượng (+ nhập / − xuất)',
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: reason,
-                decoration: const InputDecoration(labelText: 'Lý do bắt buộc'),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Đóng'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Ghi nhận'),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      builder: (_) => StockDialog(service: widget.service, product: product),
     );
-    if (accepted == true) {
-      try {
-        await widget.service.adjustStock(
-          product['id'] as String,
-          int.parse(quantity.text),
-          reason.text,
-        );
-        await refresh();
-      } catch (e) {
-        message(e);
-      }
+    if (saved == true && mounted) {
+      await refresh();
+      message('Đã ghi vào sổ kho.');
     }
-    quantity.dispose();
-    reason.dispose();
   }
 
   Future<void> addProduct() => editVariant();
@@ -237,10 +164,25 @@ class _WorkspaceState extends State<Workspace> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Ngừng bán biến thể'),
-        content: TextField(
-          controller: reason,
-          decoration: const InputDecoration(labelText: 'Lý do'),
+        title: Text('Ngừng bán ${product['name']} / ${product['size']}?'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Size / màu này sẽ không còn trong danh sách bán. Lịch sử được giữ lại.',
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: reason,
+                decoration: const InputDecoration(
+                  labelText: 'Lý do (bắt buộc)',
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -268,6 +210,326 @@ class _WorkspaceState extends State<Workspace> {
     reason.dispose();
   }
 
+  void openPage(String title, Widget body) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: body,
+        ),
+      ),
+    );
+  }
+
+  Future<void> confirmLogout() async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Đăng xuất?'),
+        content: const Text(
+          'Dữ liệu chờ đồng bộ vẫn được giữ trên máy và gửi tiếp khi đăng nhập lại.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Ở lại'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Đăng xuất'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true) widget.onLogout();
+  }
+
+  void openCloudReports() {
+    final engine = widget.service.syncEngine;
+    if (engine == null) {
+      message('Cần cấu hình và đăng nhập cloud.');
+      return;
+    }
+    openPage(
+      'Báo cáo online',
+      OnlineReportsPage(
+        api: engine.api,
+        storeId: widget.service.storeId,
+        clock: widget.service.clock,
+        exportAction: (name, table, pdf) async {
+          widget.service.require(Permission.reports);
+          if (pdf) {
+            await saveReportPdf(
+              widget.service,
+              name,
+              table.headers,
+              table.pdfRows(),
+            );
+          } else {
+            await saveReportXlsx(
+              widget.service,
+              name,
+              table.headers,
+              table.excelRows(),
+              moneyColumns: table.moneyColumns,
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  /// Menu chức năng phụ, nhóm theo công việc; chỉ hiện mục đúng quyền.
+  List<(String, List<(IconData, String, VoidCallback)>)> menuGroups() {
+    final session = widget.service.session!;
+    final canCatalog = session.can(Permission.catalog),
+        canStock = session.can(Permission.stock),
+        canSell = session.can(Permission.sell),
+        canConfigure = session.can(Permission.configure);
+    final service = widget.service;
+    return [
+      (
+        'Bán hàng & khách',
+        [
+          if (session.can(Permission.returns))
+            (
+              Icons.swap_horiz,
+              'Đổi size · đổi trả',
+              () => openPage(
+                'Đổi size · đổi trả · hủy hóa đơn',
+                ReturnsPage(service: service),
+              ),
+            ),
+          if (session.can(Permission.collect))
+            (
+              Icons.payments_outlined,
+              'Đặt cọc & công nợ',
+              () => openPage('Đặt cọc & công nợ', DebtsPage(service: service)),
+            ),
+          if (session.can(Permission.reserve))
+            (
+              Icons.bookmark_outline,
+              'Giữ hàng · đặt trước',
+              () => openPage(
+                'Giữ hàng · đặt trước',
+                ReservationsPage(service: service),
+              ),
+            ),
+          if (session.can(Permission.tailoring))
+            (
+              Icons.straighten,
+              'Đơn may riêng',
+              () => openPage('Đơn may riêng', TailoringPage(service: service)),
+            ),
+          if (canSell || canCatalog || session.can(Permission.reports))
+            (
+              Icons.school_outlined,
+              'Trường · lớp · học sinh',
+              () => openPage(
+                'Trường · lớp · học sinh',
+                SchoolsPage(service: service),
+              ),
+            ),
+        ],
+      ),
+      (
+        'Hàng hóa & kho',
+        [
+          if (canStock)
+            (
+              Icons.local_shipping_outlined,
+              'Chuyển kho cửa hàng',
+              () => openPage(
+                'Chuyển kho cửa hàng',
+                TransfersPage(service: service),
+              ),
+            ),
+          if (canCatalog || canStock || canSell) ...[
+            (
+              Icons.layers_outlined,
+              'Combo đồng phục',
+              () => openPage('Combo đồng phục', CombosPage(service: service)),
+            ),
+            (
+              Icons.qr_code_2,
+              'Xuất tem mã vạch PDF',
+              () =>
+                  openPage('Tem mã vạch', BarcodeLabelsPage(service: service)),
+            ),
+            (
+              Icons.height,
+              'Bảng quy đổi · gợi ý size',
+              () => openPage('Bảng size', SizesPage(service: service)),
+            ),
+          ],
+          if (canCatalog)
+            (
+              Icons.sell_outlined,
+              'Bảng giá · khuyến mãi · đại lý',
+              () => openPage(
+                'Bảng giá · khuyến mãi · đại lý',
+                CommercialPage(service: service),
+              ),
+            ),
+        ],
+      ),
+      (
+        'Nhân sự',
+        [
+          if (session.can(Permission.attendance))
+            (
+              Icons.event_available_outlined,
+              'Chấm công nhân viên',
+              () => openPage('Chấm công', AttendancePage(service: service)),
+            ),
+          if (session.can(Permission.payroll))
+            (
+              Icons.account_balance_wallet_outlined,
+              'Lương · phiếu lương',
+              () => openPage('Lương nhân viên', PayrollPage(service: service)),
+            ),
+        ],
+      ),
+      (
+        'Báo cáo & nhật ký',
+        [
+          if (session.can(Permission.reports)) ...[
+            (
+              Icons.bar_chart,
+              'Dashboard · báo cáo',
+              () => openPage(
+                'Dashboard · báo cáo',
+                ReportsPage(service: service),
+              ),
+            ),
+            (
+              Icons.cloud_outlined,
+              'Báo cáo cloud · nhiều cửa hàng',
+              openCloudReports,
+            ),
+          ],
+          if (session.can(Permission.audit)) ...[
+            (
+              Icons.history,
+              'Nhật ký thao tác',
+              () => openPage('Nhật ký', AuditPage(service: service)),
+            ),
+            if (service.syncEngine != null)
+              (
+                Icons.manage_search,
+                'Nhật ký cloud · cửa hàng',
+                () => openPage(
+                  'Nhật ký cloud',
+                  CloudAuditPage(
+                    api: service.syncEngine!.api,
+                    storeId: service.storeId,
+                    canArchive: canConfigure,
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+      (
+        'Hệ thống',
+        [
+          if (canConfigure) ...[
+            (
+              Icons.store_outlined,
+              'Cửa hàng · thiết bị',
+              () => openPage(
+                'Quản trị hệ thống',
+                ManagementPage(service: service),
+              ),
+            ),
+            (
+              Icons.account_balance_outlined,
+              'Tài khoản · QR chuyển khoản',
+              () => openPage(
+                'QR chuyển khoản',
+                BankAccountPage(service: service),
+              ),
+            ),
+            (
+              Icons.data_usage,
+              'Hạn mức cloud',
+              () {
+                final api = service.syncEngine?.api;
+                if (api == null) {
+                  message('Cần đăng nhập cloud để xem hạn mức.');
+                  return;
+                }
+                openPage('Hạn mức cloud', CloudUsagePage(api: api));
+              },
+            ),
+          ],
+          if (session.can(Permission.backup))
+            (
+              Icons.backup_outlined,
+              'Sao lưu & khôi phục',
+              () => openPage(
+                'Sao lưu dữ liệu',
+                Builder(
+                  builder: (context) => BackupPage(
+                    service: service,
+                    onReload: () {
+                      Navigator.of(context).popUntil((route) => route.isFirst);
+                      (widget.onReload ?? widget.onLogout)();
+                    },
+                  ),
+                ),
+              ),
+            ),
+          (Icons.key_outlined, 'Đổi mật khẩu', changePassword),
+          (Icons.logout, 'Đăng xuất · ${session.name}', confirmLogout),
+        ],
+      ),
+    ];
+  }
+
+  Widget menuDrawer() => Drawer(
+    width: 340,
+    child: SafeArea(
+      child: ListView(
+        children: [
+          ListTile(
+            title: Text(
+              widget.service.session!.name,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            subtitle: Text(
+              '${roleLabels[widget.service.session!.role]} · $branchLabel',
+            ),
+          ),
+          for (final (group, entries) in menuGroups())
+            if (entries.isNotEmpty) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                child: Text(
+                  group,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+              for (final (icon, label, action) in entries)
+                ListTile(
+                  dense: true,
+                  leading: Icon(icon),
+                  title: Text(label, style: const TextStyle(fontSize: 15)),
+                  onTap: () {
+                    scaffoldKey.currentState?.closeEndDrawer();
+                    action();
+                  },
+                ),
+            ],
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final role = widget.service.session!.role;
@@ -278,446 +540,70 @@ class _WorkspaceState extends State<Workspace> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth > 1000;
+        final sections = <(int, IconData, String)>[
+          (0, Icons.grid_view, 'Sản phẩm'),
+          (1, Icons.inventory_2_outlined, 'Tồn kho'),
+          if (canSell) (2, Icons.point_of_sale, 'Bán hàng'),
+          if (canSell) (3, Icons.receipt_long, 'Hóa đơn'),
+          if (canStaff) (4, Icons.people_outline, 'Nhân viên'),
+        ];
+        final selected = sections.indexWhere((s) => s.$1 == page);
+        void select(int index) => setState(() => page = sections[index].$1);
+        final visibleProducts = page == 1 && lowOnly
+            ? products.where(isLow).toList()
+            : products;
         return Scaffold(
+          key: scaffoldKey,
+          endDrawer: menuDrawer(),
           appBar: AppBar(
             title: const Text(
               'ĐỒNG PHỤC NGỌC THANH',
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
             ),
             actions: [
               if (wide) Center(child: Text(branchLabel)),
               const SizedBox(width: 16),
-              PopupMenuButton<String>(
-                onSelected: (value) {
-                  if (value == 'cloud_reports') {
-                    final engine = widget.service.syncEngine;
-                    if (engine == null) {
-                      message('Cần cấu hình và đăng nhập cloud.');
-                      return;
-                    }
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Báo cáo online')),
-                          body: OnlineReportsPage(
-                            api: engine.api,
-                            storeId: widget.service.storeId,
-                            clock: widget.service.clock,
-                            exportAction: (name, table, pdf) async {
-                              widget.service.require(Permission.reports);
-                              if (pdf) {
-                                await saveReportPdf(
-                                  widget.service,
-                                  name,
-                                  table.headers,
-                                  table.pdfRows(),
-                                );
-                              } else {
-                                await saveReportXlsx(
-                                  widget.service,
-                                  name,
-                                  table.headers,
-                                  table.excelRows(),
-                                  moneyColumns: table.moneyColumns,
-                                );
-                              }
-                            },
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'reports') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text('Dashboard · báo cáo'),
-                          ),
-                          body: ReportsPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'payroll') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Lương nhân viên')),
-                          body: PayrollPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'attendance') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Chấm công')),
-                          body: AttendancePage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'transfers') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text('Chuyển kho cửa hàng'),
-                          ),
-                          body: TransfersPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'sizes') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Bảng size')),
-                          body: SizesPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'management') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text('Quản trị hệ thống'),
-                          ),
-                          body: ManagementPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'bank_account') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('QR chuyển khoản')),
-                          body: BankAccountPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'cloud_usage') {
-                    final api = widget.service.syncEngine?.api;
-                    if (api == null) {
-                      message(
-                        StateError('Cần đăng nhập cloud để xem hạn mức.'),
-                      );
-                      return;
-                    }
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Hạn mức cloud')),
-                          body: CloudUsagePage(api: api),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'reservations') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text('Giữ hàng · đặt trước'),
-                          ),
-                          body: ReservationsPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'logout') widget.onLogout();
-                  if (value == 'returns') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text(
-                              'Đổi size · đổi trả · hủy hóa đơn',
-                            ),
-                          ),
-                          body: ReturnsPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'tailoring') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Đơn may riêng')),
-                          body: TailoringPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'password') changePassword();
-                  if (value == 'combos') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Combo đồng phục')),
-                          body: CombosPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'commercial') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text('Bảng giá · khuyến mãi · đại lý'),
-                          ),
-                          body: CommercialPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'schools') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text('Trường · lớp · học sinh'),
-                          ),
-                          body: SchoolsPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'labels') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Tem mã vạch')),
-                          body: BarcodeLabelsPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'debt') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(
-                            title: const Text('Đặt cọc & công nợ'),
-                          ),
-                          body: DebtsPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'backup') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Sao lưu dữ liệu')),
-                          body: BackupPage(
-                            service: widget.service,
-                            onReload: () {
-                              Navigator.of(context)
-                                  .popUntil((route) => route.isFirst);
-                              (widget.onReload ?? widget.onLogout)();
-                            },
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'audit_cloud') {
-                    final api = widget.service.syncEngine?.api;
-                    if (api == null) {
-                      message(
-                        StateError('Cần đăng nhập cloud để xem nhật ký.'),
-                      );
-                      return;
-                    }
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Nhật ký cloud')),
-                          body: CloudAuditPage(
-                            api: api,
-                            storeId: widget.service.storeId,
-                            canArchive: widget.service.session!.can(
-                              Permission.configure,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                  if (value == 'audit') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: const Text('Nhật ký')),
-                          body: AuditPage(service: widget.service),
-                        ),
-                      ),
-                    );
-                  }
-                },
-                itemBuilder: (_) => [
-                  if (widget.service.session!.can(Permission.reports))
-                    const PopupMenuItem(
-                      value: 'cloud_reports',
-                      child: Text('Báo cáo cloud · nhiều cửa hàng'),
-                    ),
-                  if (widget.service.session!.can(Permission.reports))
-                    const PopupMenuItem(
-                      value: 'reports',
-                      child: Text('Dashboard · báo cáo'),
-                    ),
-                  if (widget.service.session!.can(Permission.payroll))
-                    const PopupMenuItem(
-                      value: 'payroll',
-                      child: Text('Lương · phiếu lương'),
-                    ),
-                  if (widget.service.session!.can(Permission.attendance))
-                    const PopupMenuItem(
-                      value: 'attendance',
-                      child: Text('Chấm công nhân viên'),
-                    ),
-                  if (canStock)
-                    const PopupMenuItem(
-                      value: 'transfers',
-                      child: Text('Chuyển kho cửa hàng'),
-                    ),
-                  if (canCatalog || canSell || canStock)
-                    const PopupMenuItem(
-                      value: 'sizes',
-                      child: Text('Bảng quy đổi · gợi ý size'),
-                    ),
-                  if (widget.service.session!.can(Permission.configure))
-                    const PopupMenuItem(
-                      value: 'management',
-                      child: Text('Cửa hàng · thiết bị'),
-                    ),
-                  if (widget.service.session!.can(Permission.configure))
-                    const PopupMenuItem(
-                      value: 'bank_account',
-                      child: Text('Tài khoản · QR chuyển khoản'),
-                    ),
-                  if (widget.service.session!.can(Permission.configure))
-                    const PopupMenuItem(
-                      value: 'cloud_usage',
-                      child: Text('Hạn mức cloud'),
-                    ),
-                  if (widget.service.session!.can(Permission.reserve))
-                    const PopupMenuItem(
-                      value: 'reservations',
-                      child: Text('Giữ hàng · đặt trước'),
-                    ),
-                  if (widget.service.session!.can(Permission.returns))
-                    const PopupMenuItem(
-                      value: 'returns',
-                      child: Text('Đổi size · đổi trả'),
-                    ),
-                  if (widget.service.session!.can(Permission.tailoring))
-                    const PopupMenuItem(
-                      value: 'tailoring',
-                      child: Text('Đơn may riêng'),
-                    ),
-                  PopupMenuItem(
-                    value: 'logout',
-                    child: Text('Đăng xuất · ${widget.service.session!.name}'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'password',
-                    child: Text('Đổi mật khẩu'),
-                  ),
-                  if (canSell ||
-                      canCatalog ||
-                      widget.service.session!.can(Permission.reports))
-                    const PopupMenuItem(
-                      value: 'schools',
-                      child: Text('Trường · lớp · học sinh'),
-                    ),
-                  if (canCatalog || canStock || canSell)
-                    const PopupMenuItem(
-                      value: 'combos',
-                      child: Text('Combo đồng phục'),
-                    ),
-                  if (canCatalog)
-                    const PopupMenuItem(
-                      value: 'commercial',
-                      child: Text('Bảng giá · khuyến mãi · đại lý'),
-                    ),
-                  if (canCatalog || canStock || canSell)
-                    const PopupMenuItem(
-                      value: 'labels',
-                      child: Text('Xuất tem mã vạch PDF'),
-                    ),
-                  if (permissionsByRole[role]!.contains(Permission.collect))
-                    const PopupMenuItem(
-                      value: 'debt',
-                      child: Text('Đặt cọc & công nợ'),
-                    ),
-                  if (permissionsByRole[role]!.contains(Permission.backup))
-                    const PopupMenuItem(
-                      value: 'backup',
-                      child: Text('Sao lưu & khôi phục'),
-                    ),
-                  if (permissionsByRole[role]!.contains(Permission.audit) &&
-                      widget.service.syncEngine != null)
-                    const PopupMenuItem(
-                      value: 'audit_cloud',
-                      child: Text('Nhật ký cloud · cửa hàng'),
-                    ),
-                  if (permissionsByRole[role]!.contains(Permission.audit))
-                    const PopupMenuItem(
-                      value: 'audit',
-                      child: Text('Nhật ký thao tác'),
-                    ),
-                ],
-              ),
+              if (wide)
+                TextButton.icon(
+                  onPressed: () => scaffoldKey.currentState?.openEndDrawer(),
+                  icon: const Icon(Icons.menu),
+                  label: const Text('Chức năng'),
+                )
+              else
+                IconButton(
+                  tooltip: 'Chức năng',
+                  onPressed: () => scaffoldKey.currentState?.openEndDrawer(),
+                  icon: const Icon(Icons.menu),
+                ),
+              const SizedBox(width: 8),
             ],
           ),
-          bottomNavigationBar: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!wide)
-                NavigationBar(
-                  selectedIndex: page,
-                  onDestinationSelected: (v) => setState(() => page = v),
+          bottomNavigationBar: wide
+              ? null
+              : NavigationBar(
+                  selectedIndex: selected < 0 ? 0 : selected,
+                  onDestinationSelected: select,
                   destinations: [
-                    const NavigationDestination(
-                      icon: Icon(Icons.grid_view),
-                      label: 'Sản phẩm',
-                    ),
-                    const NavigationDestination(
-                      icon: Icon(Icons.inventory_2_outlined),
-                      label: 'Tồn kho',
-                    ),
-                    if (canSell)
-                      const NavigationDestination(
-                        icon: Icon(Icons.point_of_sale),
-                        label: 'Bán hàng',
-                      ),
-                    if (canSell)
-                      const NavigationDestination(
-                        icon: Icon(Icons.receipt_long),
-                        label: 'Hóa đơn',
-                      ),
-                    if (canStaff)
-                      const NavigationDestination(
-                        icon: Icon(Icons.people_outline),
-                        label: 'Nhân viên',
-                      ),
+                    for (final (_, icon, label) in sections)
+                      NavigationDestination(icon: Icon(icon), label: label),
                   ],
                 ),
-            ],
-          ),
           body: Column(
             children: [
+              if (widget.service.session!.mustChangePassword &&
+                  !passwordChanged)
+                Material(
+                  color: const Color(0xfffff4d6),
+                  child: ListTile(
+                    leading: const Icon(Icons.warning_amber_rounded),
+                    title: const Text('Bạn đang dùng mật khẩu ban đầu.'),
+                    trailing: TextButton(
+                      onPressed: changePassword,
+                      child: const Text('Đổi ngay'),
+                    ),
+                  ),
+                ),
               if (widget.service.session!.can(Permission.configure) &&
                   widget.service.syncEngine != null)
                 CloudUsagePage(
@@ -730,31 +616,13 @@ class _WorkspaceState extends State<Workspace> {
                     if (wide)
                       NavigationRail(
                         extended: true,
-                        selectedIndex: page,
-                        onDestinationSelected: (v) => setState(() => page = v),
+                        selectedIndex: selected < 0 ? 0 : selected,
+                        onDestinationSelected: select,
                         destinations: [
-                          const NavigationRailDestination(
-                            icon: Icon(Icons.grid_view),
-                            label: Text('Sản phẩm'),
-                          ),
-                          const NavigationRailDestination(
-                            icon: Icon(Icons.inventory_2_outlined),
-                            label: Text('Tồn kho'),
-                          ),
-                          if (canSell)
-                            const NavigationRailDestination(
-                              icon: Icon(Icons.point_of_sale),
-                              label: Text('Bán hàng'),
-                            ),
-                          if (canSell)
-                            const NavigationRailDestination(
-                              icon: Icon(Icons.receipt_long),
-                              label: Text('Hóa đơn'),
-                            ),
-                          if (canStaff)
-                            const NavigationRailDestination(
-                              icon: Icon(Icons.people_outline),
-                              label: Text('Nhân viên'),
+                          for (final (_, icon, label) in sections)
+                            NavigationRailDestination(
+                              icon: Icon(icon),
+                              label: Text(label),
                             ),
                         ],
                       ),
@@ -818,12 +686,25 @@ class _WorkspaceState extends State<Workspace> {
                                       hintText: 'Tìm tên, mã sản phẩm hoặc quét mã vạch…',
                                       prefixIcon: const Icon(Icons.search),
                                       suffixIcon: IconButton(
+                                        tooltip: 'Tải lại',
                                         onPressed: refresh,
                                         icon: const Icon(Icons.refresh),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 20),
+                                  const SizedBox(height: 12),
+                                  if (page == 1)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: FilterChip(
+                                        label: Text(
+                                          'Chỉ hàng sắp hết (${products.where(isLow).length})',
+                                        ),
+                                        selected: lowOnly,
+                                        onSelected: (v) =>
+                                            setState(() => lowOnly = v),
+                                      ),
+                                    ),
                                   if (loading) const LinearProgressIndicator(),
                                   if (error != null)
                                     Text(
@@ -831,10 +712,14 @@ class _WorkspaceState extends State<Workspace> {
                                       style: const TextStyle(color: Colors.red),
                                     ),
                                   Expanded(
-                                    child: products.isEmpty && !loading
-                                        ? const Center(
+                                    child: visibleProducts.isEmpty && !loading
+                                        ? Center(
                                             child: Text(
-                                              'Chưa có sản phẩm phù hợp.',
+                                              page == 1 && lowOnly
+                                                  ? 'Không có hàng sắp hết.'
+                                                  : search.isNotEmpty
+                                                  ? 'Không tìm thấy sản phẩm phù hợp.'
+                                                  : 'Chưa có sản phẩm.',
                                             ),
                                           )
                                         : page == 1
@@ -858,7 +743,7 @@ class _WorkspaceState extends State<Workspace> {
                                                 ],
                                                 rows: [
                                                   for (final product
-                                                      in products)
+                                                      in visibleProducts)
                                                     DataRow(
                                                       cells: [
                                                         DataCell(
@@ -892,13 +777,8 @@ class _WorkspaceState extends State<Workspace> {
                                                           ),
                                                         ),
                                                         DataCell(
-                                                          Text(
-                                                            (product['stock']
-                                                                        as int) <=
-                                                                    (product['threshold']
-                                                                        as int)
-                                                                ? 'Sắp hết'
-                                                                : 'Đủ hàng',
+                                                          StockStatus(
+                                                            low: isLow(product),
                                                           ),
                                                         ),
                                                         DataCell(
@@ -950,6 +830,7 @@ class _WorkspaceState extends State<Workspace> {
                                                           alignment: Alignment
                                                               .centerRight,
                                                           child: PopupMenuButton<String>(
+                                                            tooltip: 'Sửa / ngừng bán',
                                                             onSelected: (action) {
                                                               if (action ==
                                                                   'edit') {

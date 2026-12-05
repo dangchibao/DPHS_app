@@ -8,6 +8,7 @@ import '../../core/local_service.dart';
 import '../schools/school_service.dart';
 import 'commercial_rule.dart';
 import 'commercial_service.dart';
+import '../../core/friendly_error.dart';
 
 int percentBasisPoints(String input) {
   final text = input.trim().replaceAll(',', '.');
@@ -84,11 +85,8 @@ class _CommercialPageState extends State<CommercialPage> {
 
   void message(Object error) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error.toString().replaceFirst('Bad state: ', '')),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(friendlyError(error))));
     }
   }
 
@@ -139,7 +137,7 @@ class _CommercialPageState extends State<CommercialPage> {
                           if (context.mounted) Navigator.pop(context);
                         } catch (e) {
                           setDialog(() {
-                            error = e.toString();
+                            error = friendlyError(e);
                             saving = false;
                           });
                         }
@@ -571,10 +569,7 @@ class _CommercialPageState extends State<CommercialPage> {
                           if (context.mounted) Navigator.pop(context);
                         } catch (e) {
                           setDialog(() {
-                            error = e.toString().replaceFirst(
-                              'Bad state: ',
-                              '',
-                            );
+                            error = friendlyError(e);
                             saving = false;
                           });
                         }
@@ -600,7 +595,9 @@ class _CommercialPageState extends State<CommercialPage> {
   Widget build(BuildContext context) => FutureBuilder(
     future: future,
     builder: (context, snapshot) {
-      if (snapshot.hasError) return Center(child: Text('${snapshot.error}'));
+      if (snapshot.hasError) {
+        return Center(child: Text(friendlyError(snapshot.error!)));
+      }
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }

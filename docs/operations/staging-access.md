@@ -4,6 +4,12 @@
 
 Đây là môi trường thử độc lập, dùng D1 APAC schema 30; ENVIRONMENT=production để tắt bootstrap công khai. Không dùng dữ liệu bán hàng thật khi chưa nghiệm thu thiết bị/quy trình và backup độc lập. [Cấu hình miễn phí hiện hành](free-operation.md) không dùng R2/subscription; sao lưu D1 mã hóa về Windows. Web/PWA quản lý online, không POS offline.
 
+## Đóng gói Web đúng môi trường
+
+Build QA local trong app/build/web có thể trỏ localhost và không dùng để phát hành staging. Trước đóng gói staging, build lại với API_URL đúng HTTPS origin tại vars.ALLOWED_ORIGIN trong api/wrangler.staging.local.jsonc. Script `scripts/package-web-preview.ps1 -Channel staging` kiểm cấu hình và origin trong main JS trước khi ghi gói; thiếu/sai sẽ dừng, giữ gói cũ. Lệnh preview vẫn cho phép build local. Đóng gói không đồng nghĩa được phép deploy; các sửa Web 22–23/11 hiện chưa phát hành. Xem [kiểm chứng guard](../phases/web-package-guard-20261123.md).
+
+Ngày24/11 đã có [candidate riêng từ snapshot](../phases/web-staging-candidate-20261124.md), gồm sửa Web hiện hành, release build/78file manifest/giải nén và màn login local đúng API staging đạt. Chưa deploy, không đổi gói cũ hoặc URL cloud đang chạy. Preview local chỉ đọc login; không nới CORS/claim thiết bị chủ để thử đăng nhập candidate.
+
 ## Đăng nhập chủ lần đầu
 
 Trên máy Windows đang phát triển dự án, mở PowerShell và tự xem mật khẩu đã được Windows mã hóa:

@@ -7,7 +7,9 @@ import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/format.dart';
 import '../../core/sync/cloud_api.dart';
+import '../../core/friendly_error.dart';
 
 Uint8List compressAuditSource(Uint8List source) =>
     Uint8List.fromList(GZipEncoder().encode(source));
@@ -67,7 +69,7 @@ class _AuditArchivesPageState extends State<AuditArchivesPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -139,7 +141,7 @@ class _AuditArchivesPageState extends State<AuditArchivesPage> {
         }
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) {
         setState(() => busy = false);
@@ -172,7 +174,7 @@ class _AuditArchivesPageState extends State<AuditArchivesPage> {
         dialogTitle: 'Lưu kho nhật ký',
       );
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -212,7 +214,7 @@ class _AuditArchivesPageState extends State<AuditArchivesPage> {
           },
         );
       } catch (e) {
-        if (mounted) setState(() => error = e.toString());
+        if (mounted) setState(() => error = friendlyError(e));
       } finally {
         if (mounted) {
           setState(() => busy = false);
@@ -310,7 +312,7 @@ class _AuditArchivesPageState extends State<AuditArchivesPage> {
                   '${status(row['status'])} · ${row['record_count']} log · ${row['device_id']}',
                 ),
                 Text(
-                  '${row['first_index']} → ${row['last_index']} · ${row['created_at']}',
+                  '${row['first_index']} - ${row['last_index']} · ${formatDateTime(row['created_at'])}',
                 ),
                 SelectableText('SHA256 nguồn: ${row['source_hash']}'),
                 Wrap(

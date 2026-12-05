@@ -11,6 +11,7 @@ import '../../core/sync/sync_engine.dart';
 import 'payroll_service.dart';
 import 'payroll_calculation.dart';
 import 'payroll_pdf.dart';
+import '../../core/friendly_error.dart';
 
 int commissionBasisPoints(String value) {
   final match = RegExp(r'^(\d{1,3})(?:[,.](\d{1,2}))?$')
@@ -114,7 +115,7 @@ class _PayrollPageState extends State<PayrollPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -133,7 +134,7 @@ class _PayrollPageState extends State<PayrollPage> {
       return true;
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
       return false;
     } finally {
@@ -175,7 +176,7 @@ class _PayrollPageState extends State<PayrollPage> {
       if (success) await load();
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     }
   }
@@ -653,7 +654,7 @@ class _RuleDialogState extends State<_RuleDialog> {
             });
             Navigator.pop(context, rule);
           } catch (e) {
-            setState(() => error = e.toString());
+            setState(() => error = friendlyError(e));
           }
         },
         child: const Text('Lưu yêu cầu cấu hình'),
