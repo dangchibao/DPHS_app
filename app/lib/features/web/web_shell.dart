@@ -20,6 +20,7 @@ import 'web_data.dart';
 import 'web_debts_page.dart';
 import 'web_invoices_page.dart';
 import 'web_pos_page.dart';
+import 'web_pricing_page.dart';
 import 'web_pages.dart';
 import 'web_password_page.dart';
 import 'web_payroll_page.dart';
@@ -346,6 +347,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Giới hạn sử dụng',
           'Mức dùng dịch vụ trong ngày',
           () => CloudUsagePage(api: s.api),
+        ),
+      if (s.can(Permission.catalog) || s.can(Permission.reports))
+        _Page(
+          'Kinh doanh',
+          Icons.sell_outlined,
+          'Bảng giá & khuyến mãi',
+          'Giá riêng cho trường, đại lý, ưu đãi',
+          () => WebPricingPage(api: s.api, canEdit: s.can(Permission.catalog)),
         ),
       if (s.can(Permission.configure))
         _Page(
