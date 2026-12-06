@@ -2,9 +2,11 @@ from contextlib import redirect_stdout
 import datetime as dt
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -163,6 +165,21 @@ class FreeLocalBackupTests(unittest.TestCase):
             command.assert_not_called()
         self.assertEqual(raised.exception.backup_step, 'lock')
         self.assertEqual(lock.read_bytes(), b'other-run')
+
+    def test_abandoned_lock_is_set_aside_once_and_backup_proceeds(self):
+        folder = self.destination / self.database
+        folder.mkdir(parents=True)
+        lock = folder / '.backup.lock'
+        lock.write_bytes(b'')
+        old = time.time() - free.STALE_LOCK_SECONDS - 60
+        os.utime(lock, (old, old))
+        with patch.object(backup, 'command', side_effect=self.export), patch.object(
+                backup, 'encrypt', side_effect=self.encrypt):
+            result = self.run_backup()
+        self.assertEqual(result['status'], 'success')
+        self.assertFalse(lock.exists())
+        # The abandoned lock is kept for the owner, never deleted.
+        self.assertEqual(len(list(folder.glob('.backup.lock.stale-*'))), 1)
 
     def test_corrupt_export_never_gets_completion_marker(self):
         self.fixture.sql.write_text('not valid sql', encoding='utf-8')

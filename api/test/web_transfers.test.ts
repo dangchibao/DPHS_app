@@ -35,6 +35,42 @@ const quantity = (f: ReturnType<typeof setup>, store: string) =>
       .get(store) as { n: number }
   ).n;
 
+it("Web gửi hàng tới cửa hàng chưa từng dùng Web: quầy nhận được tạo sẵn, không cần máy native", async () => {
+  const f = setup();
+  try {
+    f.sqlite.exec(
+      `INSERT INTO stores VALUES('s3','NT-CN03','CN03',1,'${stamp}');`,
+    );
+    await webStock(f.db, f.a, base, {
+      id: uid(1),
+      kind: "receipt",
+      reason: "Nhập",
+      lines: [{ variant_id: "v1", quantity: 5 }],
+    });
+    const own = await json(await webTransfers(f.db, f.a, base));
+    expect(
+      own.targets.find((t: any) => t.device_id === "web-counter-s3"),
+    ).toMatchObject({ store_id: "s3", device_name: "Quầy trình duyệt" });
+    const sent = await json(
+      await webTransfers(f.db, f.a, base, {
+        action: "send",
+        id: uid(2),
+        target_store_id: "s3",
+        target_device_id: "web-counter-s3",
+        reason: "Chia hàng",
+        items: [{ variant_id: "v1", quantity: 2 }],
+      }),
+    );
+    expect(sent.dispatched).toBe(true);
+    const inbox = await json(
+      await webTransfers(f.db, { ...f.a, store_id: "s3" }, base),
+    );
+    expect(inbox.incoming).toHaveLength(1);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhận hai lần", async () => {
   const f = setup();
   try {

@@ -34,6 +34,14 @@ export async function webTransfers(
     if (action === "receive") return receive(db, actor, body);
     throw new ApiError(400, "Thao tác chuyển kho không hợp lệ.");
   }
+  // Cửa hàng chưa từng dùng Web vẫn nhận được hàng: tạo sẵn quầy trình duyệt
+  // của các cửa hàng khác để chọn làm nơi nhận, không cần máy native.
+  const others = await db
+    .prepare("SELECT id FROM stores WHERE active=1 AND id<>?")
+    .bind(actor.store_id)
+    .all<{ id: string }>();
+  for (const s of others.results)
+    await counterActor(db, { ...webActor, store_id: s.id });
   const [targets, outgoing, incoming] = await db.batch<Row>([
     db
       .prepare(
@@ -104,6 +112,9 @@ async function send(
   if (!doc) {
     if (targetStore === actor.store_id)
       throw new ApiError(400, "Cửa hàng nhận phải khác cửa hàng gửi.");
+    // Gửi thẳng tới quầy trình duyệt của cửa hàng khác: tạo quầy nếu chưa có.
+    if (targetDevice === `web-counter-${targetStore}`)
+      await counterActor(db, { ...actor, store_id: targetStore });
     const target = await db
       .prepare(
         "SELECT d.code device_code,s.code store_code FROM devices d JOIN stores s ON s.id=d.store_id WHERE d.store_id=? AND d.id=? AND d.status='approved' AND d.kind='native' AND s.active=1",
