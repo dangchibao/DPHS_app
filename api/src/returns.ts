@@ -110,7 +110,7 @@ export async function validateReturns(
     .first<Record<string, unknown>>();
   if (
     !original ||
-    original.device_id !== actor.device_id ||
+    (original.device_id !== actor.device_id && !actor.online_proxy) ||
     doc.device_id !== actor.device_id ||
     doc.store_id !== actor.store_id
   )

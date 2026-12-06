@@ -13,9 +13,17 @@ import 'web_session.dart';
 import 'web_shell.dart';
 
 class WebPortal extends StatefulWidget {
-  const WebPortal({super.key, this.apiFactory, this.initialEndpoint});
+  const WebPortal({
+    super.key,
+    this.apiFactory,
+    this.initialEndpoint,
+    this.restoreOnStart = kIsWeb,
+  });
   final CloudApi Function(String)? apiFactory;
   final String? initialEndpoint;
+
+  /// Tải lại trang (F5) thì xin lại phiên bằng cookie HttpOnly của máy chủ.
+  final bool restoreOnStart;
   @override
   State<WebPortal> createState() => _WebPortalState();
 }
@@ -45,10 +53,27 @@ class _WebPortalState extends State<WebPortal> {
       endpoint.text = Uri.base.origin;
     }
     unawaited(
-      restoreIdentity(endpointUrl).whenComplete(() {
-        if (mounted) setState(() => ready = true);
-      }),
+      restoreIdentity(endpointUrl)
+          .then((_) => resumeSession())
+          .whenComplete(() {
+            if (mounted) setState(() => ready = true);
+          }),
     );
+  }
+
+  Future<void> resumeSession() async {
+    if (!widget.restoreOnStart || endpointUrl.isEmpty) return;
+    try {
+      final s = await connection();
+      final response = await s.api.restoreWeb();
+      if (!mounted) {
+        s.api.token = null;
+        return;
+      }
+      if (response != null) s.accept(response);
+    } catch (_) {
+      // Không khôi phục được thì hiện màn đăng nhập bình thường.
+    }
   }
 
   Future<void> restoreIdentity(String url) async {

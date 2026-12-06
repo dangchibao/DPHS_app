@@ -1,8 +1,27 @@
 import { auditArchives, archiveObject } from "./audit_archives";
 import { webPayroll } from "./web_payroll";
 import { webCatalog } from "./web_catalog";
+import {
+  webSellProducts,
+  webRules,
+  webCheckout,
+  webInvoices,
+  webCustomers,
+  webStock,
+  webDebts,
+} from "./web_ops";
+import { webReturns } from "./web_returns";
+import { webReservations, webTailoring } from "./web_orders";
 import { auditRead } from "./audit_reader";
-import { authenticate, bootstrap, login, staff, challenge } from "./auth";
+import {
+  authenticate,
+  bootstrap,
+  login,
+  staff,
+  challenge,
+  restoreWeb,
+  clearRestoreCookie,
+} from "./auth";
 import { ApiError } from "./security";
 import { push, pull } from "./sync";
 import { directory } from "./directory";
@@ -197,6 +216,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     [
       "/auth/login",
       "/auth/web/login",
+      "/auth/web/restore",
       "/directory",
       "/sync/push",
       "/sync/pull",
@@ -251,6 +271,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     return login(env, await readBody(), request);
   if (url.pathname === "/auth/web/login" && request.method === "POST")
     return login(env, await readBody(), request, true);
+  if (url.pathname === "/auth/web/restore" && request.method === "POST")
+    return restoreWeb(env, request);
   if (url.pathname === "/auth/challenge" && request.method === "POST")
     return challenge(env, await readBody(), request);
   if (url.pathname === "/auth/me" && request.method === "GET")
@@ -267,6 +289,76 @@ async function route(request: Request, env: Env): Promise<Response> {
     return webCatalog(
       env.DB,
       await authenticate(request, env, "catalog"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (url.pathname === "/web/sell/products" && request.method === "GET")
+    return webSellProducts(
+      env.DB,
+      await authenticate(request, env, "sell"),
+      url,
+    );
+  if (url.pathname === "/web/sell/checkout" && request.method === "POST")
+    return webCheckout(
+      env.DB,
+      await authenticate(request, env, "sell"),
+      await readBody(),
+    );
+  if (url.pathname === "/web/rules" && request.method === "GET")
+    return webRules(env.DB, await authenticate(request, env, "sell"));
+  if (url.pathname === "/web/invoices" && request.method === "GET")
+    return webInvoices(env.DB, await authenticate(request, env, "sell"), url);
+  if (
+    url.pathname === "/web/customers" &&
+    ["GET", "POST"].includes(request.method)
+  )
+    return webCustomers(
+      env.DB,
+      await authenticate(request, env, "sell"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (url.pathname === "/web/stock" && ["GET", "POST"].includes(request.method))
+    return webStock(
+      env.DB,
+      await authenticate(request, env, "stock"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (url.pathname === "/web/debts" && ["GET", "POST"].includes(request.method))
+    return webDebts(
+      env.DB,
+      await authenticate(request, env, "collect"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (
+    url.pathname === "/web/returns" &&
+    ["GET", "POST"].includes(request.method)
+  )
+    return webReturns(
+      env.DB,
+      await authenticate(request, env, "returns"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (
+    url.pathname === "/web/reservations" &&
+    ["GET", "POST"].includes(request.method)
+  )
+    return webReservations(
+      env.DB,
+      await authenticate(request, env, "reserve"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (
+    url.pathname === "/web/tailoring" &&
+    ["GET", "POST"].includes(request.method)
+  )
+    return webTailoring(
+      env.DB,
+      await authenticate(request, env, "tailoring"),
       url,
       request.method === "POST" ? await readBody() : undefined,
     );
@@ -391,9 +483,18 @@ async function route(request: Request, env: Env): Promise<Response> {
       env.DB.prepare("UPDATE sessions SET revoked=1 WHERE id=?").bind(
         actor.session_id,
       ),
+      // Đăng xuất Web cũng thu hồi phiên khôi phục của đúng trình duyệt này.
+      env.DB.prepare(
+        "UPDATE sessions SET revoked=1 WHERE user_id=? AND store_id=? AND device_id=? AND kind='restore'",
+      ).bind(actor.user_id, actor.store_id, actor.device_id),
       await auditStatement(env.DB, actor, "LOGOUT", actor.user_id, "Đăng xuất"),
     ]);
-    return Response.json({ ok: true });
+    return Response.json(
+      { ok: true },
+      actor.device_kind === "web"
+        ? { headers: { "Set-Cookie": clearRestoreCookie() } }
+        : undefined,
+    );
   }
   if (url.pathname === "/auth/password" && request.method === "POST") {
     const actor = await authenticate(request, env),

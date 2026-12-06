@@ -15,11 +15,19 @@ import '../reports/online_reports_page.dart';
 import '../reports/report_service.dart';
 import '../settings/cloud_usage_page.dart';
 import 'web_catalog_page.dart';
+import 'web_customers_page.dart';
 import 'web_data.dart';
+import 'web_debts_page.dart';
+import 'web_invoices_page.dart';
+import 'web_pos_page.dart';
 import 'web_pages.dart';
 import 'web_password_page.dart';
 import 'web_payroll_page.dart';
+import 'web_reservations_page.dart';
+import 'web_returns_page.dart';
 import 'web_session.dart';
+import 'web_stock_page.dart';
+import 'web_tailoring_page.dart';
 
 class _Page {
   const _Page(this.group, this.icon, this.title, this.hint, this.build);
@@ -46,6 +54,8 @@ class _WebWorkspaceState extends State<WebWorkspace>
     homeStore: widget.session.storeId,
   );
   final pageCache = <String, Widget>{};
+  // Phiếu giữ hàng đang giao ở trang Bán hàng (null: bán lẻ bình thường).
+  String? posReservation;
 
   @override
   void initState() {
@@ -118,7 +128,120 @@ class _WebWorkspaceState extends State<WebWorkspace>
           onOpen: open,
         ),
       ),
-      if (s.can(Permission.reports)) ...[
+      if (s.can(Permission.sell)) ...[
+        _Page(
+          'Bán hàng',
+          Icons.point_of_sale,
+          'Bán hàng',
+          'Lập hóa đơn cho khách tại quầy',
+          () => WebPosPage(
+            api: s.api,
+            reservationId: posReservation,
+            onDelivered: () => setState(() {
+              posReservation = null;
+              pageCache.remove('Bán hàng');
+            }),
+          ),
+        ),
+        _Page(
+          'Bán hàng',
+          Icons.receipt_outlined,
+          'Hóa đơn',
+          'Tra cứu, thu nợ, hủy hóa đơn',
+          () => WebInvoicesPage(
+            api: s.api,
+            canCollect: s.can(Permission.collect),
+            canReturn: s.can(Permission.returns),
+            canVoid: s.can(Permission.voidInvoice),
+          ),
+        ),
+        _Page(
+          'Bán hàng',
+          Icons.people_outline,
+          'Khách hàng',
+          'Danh sách khách và công nợ',
+          () => WebCustomersPage(
+            api: s.api,
+            canCollect: s.can(Permission.collect),
+          ),
+        ),
+      ],
+      if (s.can(Permission.reserve))
+        _Page(
+          'Bán hàng',
+          Icons.bookmark_border,
+          'Giữ hàng',
+          'Giữ hàng cho khách đến lấy',
+          () => WebReservationsPage(
+            api: s.api,
+            canSell: s.can(Permission.sell),
+            onDeliver: deliver,
+          ),
+        ),
+      if (s.can(Permission.returns))
+        _Page(
+          'Bán hàng',
+          Icons.assignment_return_outlined,
+          'Đổi trả',
+          'Trả hàng, đổi size, hoàn tiền',
+          () => WebReturnsPage(
+            api: s.api,
+            canVoid: s.can(Permission.voidInvoice),
+          ),
+        ),
+      if (s.can(Permission.tailoring))
+        _Page(
+          'Bán hàng',
+          Icons.content_cut,
+          'May riêng',
+          'Đơn may, tiền cọc, hẹn trả',
+          () => WebTailoringPage(
+            api: s.api,
+            canSell: s.can(Permission.sell),
+            canCollect: s.can(Permission.collect),
+          ),
+        )
+      else if (s.can(Permission.reports))
+        _Page(
+          'Bán hàng',
+          Icons.content_cut,
+          'May riêng',
+          'Đơn may và hẹn trả',
+          () => tailoringPage(hub),
+        ),
+      if (s.can(Permission.stock))
+        _Page(
+          'Kinh doanh',
+          Icons.inventory_2_outlined,
+          'Kho hàng',
+          'Tồn kho, nhập hàng, điều chỉnh',
+          () => WebStockPage(api: s.api, canWrite: true),
+        )
+      else if (s.can(Permission.reports))
+        _Page(
+          'Kinh doanh',
+          Icons.inventory_2_outlined,
+          'Kho hàng',
+          'Còn bao nhiêu hàng',
+          () => stockPage(hub),
+        ),
+      if (s.can(Permission.collect))
+        _Page(
+          'Kinh doanh',
+          Icons.account_balance_wallet_outlined,
+          'Công nợ',
+          'Khách còn nợ, thu tiền',
+          () => WebDebtsPage(api: s.api),
+        )
+      else if (s.can(Permission.reports))
+        _Page(
+          'Kinh doanh',
+          Icons.receipt_long_outlined,
+          'Công nợ',
+          'Khách còn nợ, nợ quá hạn',
+          () => debtPage(hub),
+        ),
+      if (s.can(Permission.reports))
         _Page(
           'Kinh doanh',
           Icons.bar_chart,
@@ -130,28 +253,6 @@ class _WebWorkspaceState extends State<WebWorkspace>
             exportAction: export,
           ),
         ),
-        _Page(
-          'Kinh doanh',
-          Icons.inventory_2_outlined,
-          'Kho hàng',
-          'Còn bao nhiêu hàng',
-          () => stockPage(hub),
-        ),
-        _Page(
-          'Kinh doanh',
-          Icons.receipt_long_outlined,
-          'Công nợ',
-          'Khách còn nợ, nợ quá hạn',
-          () => debtPage(hub),
-        ),
-        _Page(
-          'Kinh doanh',
-          Icons.content_cut,
-          'May riêng',
-          'Đơn may và hẹn trả',
-          () => tailoringPage(hub),
-        ),
-      ],
       if (s.can(Permission.catalog))
         _Page(
           'Kinh doanh',
@@ -219,7 +320,20 @@ class _WebWorkspaceState extends State<WebWorkspace>
     ];
   }
 
-  void open(String title) => setState(() => selected = title);
+  void open(String title) => setState(() {
+    // Mở Bán hàng từ menu: bán lẻ mới, bỏ phiếu giữ đang giao dở.
+    if (title == 'Bán hàng' && posReservation != null) {
+      posReservation = null;
+      pageCache.remove('Bán hàng');
+    }
+    selected = title;
+  });
+
+  void deliver(String reservationId) => setState(() {
+    posReservation = reservationId;
+    pageCache.remove('Bán hàng');
+    selected = 'Bán hàng';
+  });
 
   String roleLabel(Object? role) {
     final value = Role.values.where((r) => r.name == role);

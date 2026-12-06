@@ -271,6 +271,23 @@ class CloudApi {
     return response;
   }
 
+  /// Khôi phục phiên Web sau khi tải lại trang bằng cookie HttpOnly do máy chủ
+  /// đặt khi đăng nhập. Trả null nếu không có phiên hợp lệ hoặc mất mạng.
+  Future<Map<String, Object?>?> restoreWeb() async {
+    try {
+      final response = await send(
+        '/auth/web/restore',
+        authenticated: false,
+        body: {},
+      );
+      token = response['token'] as String;
+      currentUserId = (response['user'] as Map)['id'] as String;
+      return response;
+    } catch (_) {
+      return null;
+    }
+  }
+
   String _challengeSalt(Map<String, Object?> challenge) {
     final salt = challenge['salt'];
     if (challenge['algorithm'] != 'PBKDF2-SHA256' ||

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -172,4 +173,68 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final restorable in [true, false]) {
+    testWidgets(
+      'Tải lại trang ${restorable ? 'khôi phục phiên bằng cookie, không hỏi lại mật khẩu' : 'không có phiên thì hiện màn đăng nhập'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        FlutterSecureStorage.setMockInitialValues({});
+        final paths = <String>[];
+        const json = {'content-type': 'application/json; charset=utf-8'};
+        await tester.pumpWidget(
+          MaterialApp(
+            home: WebPortal(
+              initialEndpoint: 'https://fixture.test',
+              restoreOnStart: true,
+              apiFactory: (url) => CloudApi(
+                url,
+                client: MockClient((request) async {
+                  paths.add(request.url.path);
+                  if (request.url.path == '/auth/web/restore' && restorable) {
+                    expect(
+                      request.headers.containsKey('Authorization'),
+                      isFalse,
+                    );
+                    return http.Response(
+                      jsonEncode({
+                        ...response(DateTime.now()),
+                        'token': 'c' * 64,
+                      }),
+                      200,
+                      headers: json,
+                    );
+                  }
+                  final restore = request.url.path == '/auth/web/restore';
+                  return http.Response(
+                    jsonEncode({'error': 'Không có', 'code': 'NO_RESTORE'}),
+                    restore ? 401 : 503,
+                    headers: json,
+                  );
+                }),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(paths.first, '/auth/web/restore');
+        if (restorable) {
+          expect(find.text('Đăng nhập'), findsNothing);
+          expect(
+            find.text('Tổng quan'),
+            findsWidgets,
+            reason: tester
+                .widgetList<Text>(find.byType(Text))
+                .map((w) => w.data)
+                .join(' | '),
+          );
+        } else {
+          expect(find.text('Kết nối trình duyệt này'), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 }

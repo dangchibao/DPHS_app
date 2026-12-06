@@ -28,8 +28,10 @@ Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift
 
 - **06/12 — thiết kế lại toàn diện Web PWA** (nhánh `web-pwa-redesign-20261206`, chưa commit): hệ thống thiết kế `app/lib/core/ui/`, đăng nhập mới, menu nhóm theo quyền, trang mới Tổng quan/Kho hàng/Công nợ/May riêng, làm lại Báo cáo, Sản phẩm, Nhân viên, Lương, Cửa hàng và máy, Nhật ký, Giới hạn sử dụng, Đổi mật khẩu. analyze sạch, test trọng điểm đạt, trình duyệt thật đã kiểm đăng nhập/PWA. ZIP staging đã đóng gói lại (SHA-256 trong doc). Chi tiết và danh sách nghiệp vụ chưa có API Web: [web-redesign-20261206.md](docs/phases/web-redesign-20261206.md).
 
+- **06/12 — Web PWA dùng độc lập** (chưa commit, trên nhánh trên, PR #2): F5 không đăng nhập lại (cookie HttpOnly `__Host-dphs_restore` + `POST /auth/web/restore`, hạn tuyệt đối 8h, thu hồi khi đăng xuất/đổi mật khẩu/khóa nhân viên); nghiệp vụ Web thật qua "Quầy trình duyệt" (thiết bị native ảo `web-counter-<store>`, `Actor.online_proxy`, máy chủ dựng bản ghi rồi gọi `push()` nên mọi validator/trigger/audit giữ nguyên): Bán hàng (+bảng giá/khuyến mãi/voucher), Hóa đơn, Khách hàng, Kho (nhập/điều chỉnh), Công nợ (thu nợ), Đổi trả/hủy/đổi size, Giữ hàng, May riêng + tiền cọc. API `api/src/web_ops.ts`, `web_returns.ts`, `web_orders.ts`; UI `app/lib/features/web/web_*_page.dart`. Kiểm: API 192 test, tsc sạch, analyze sạch, 12 test Flutter trọng điểm, build web + ZIP staging. **Chưa xong**: chuyển kho, combo, trường/lớp/học sinh, chấm công, in PDF hóa đơn, QA trình duyệt thật. Chi tiết và danh sách: [web-operations-20261206.md](docs/phases/web-operations-20261206.md).
+
 ## Công việc còn thiếu
-Phần mã Web PWA đã xong; còn lại cần chủ hoặc thiết bị/QA riêng:
+Việc Web còn lại (ưu tiên): chuyển kho, combo, trường/lớp/bán theo trường, chấm công, PDF hóa đơn, widget test khối Ưu đãi POS, QA trình duyệt thật với dữ liệu QA staging. Ngoài ra cần chủ hoặc thiết bị/QA riêng:
 1. Thử cài PWA trên Android Chrome/iOS Safari thật với API staging (cần HTTPS khi deploy) và đăng nhập bằng tài khoản QA. Windows/Android native: tạm dừng.
 2. Nghiệm thu thiết bị (máy in, máy quét, máy sạch), sao lưu ngoài máy, Android toolchain (NDK/licenses) — xem docs/phases/remaining-requested.md.
 3. Commit/đóng gói/deploy khi chủ cho phép.

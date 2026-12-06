@@ -51,7 +51,7 @@ class _Api extends CloudApi {
 
 Future<_Api> _login(WidgetTester tester, String role) async {
   FlutterSecureStorage.setMockInitialValues({});
-  tester.view.physicalSize = const Size(1280, 900);
+  tester.view.physicalSize = const Size(1280, 1500);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);

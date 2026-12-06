@@ -1,0 +1,573 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/friendly_error.dart';
+import '../../core/sync/cloud_api.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
+import 'web_ops_widgets.dart';
+
+class _CartLine {
+  _CartLine(this.row, this.quantity);
+  final Map<String, Object?> row;
+  int quantity;
+  String get variantId => '${row['id']}';
+  int get price => intOf(row['price']);
+  int get free =>
+      intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
+}
+
+/// Bán hàng tại quầy trên Web: chọn hàng, khách, giảm giá, thu tiền, in hóa đơn.
+/// Nếu có [reservationId] thì đây là giao hàng đã giữ cho khách.
+class WebPosPage extends StatefulWidget {
+  const WebPosPage({
+    super.key,
+    required this.api,
+    this.reservationId,
+    this.onDelivered,
+  });
+  final CloudApi api;
+  final String? reservationId;
+  final VoidCallback? onDelivered;
+  @override
+  State<WebPosPage> createState() => _WebPosPageState();
+}
+
+class _WebPosPageState extends State<WebPosPage> {
+  late final client = OpsClient(widget.api);
+  final cart = <_CartLine>[];
+  final customer = CustomerChoice();
+  final discount = TextEditingController();
+  final received = TextEditingController();
+  String method = 'cash', error = '';
+  bool busy = false, receivedTouched = false;
+  String requestId = const Uuid().v7();
+  Key pickerKey = UniqueKey();
+  final voucher = TextEditingController();
+  List<Map<String, Object?>> rules = [];
+  String? priceListId, promotionId;
+  Map<String, Object?>? quote;
+  String ruleError = '';
+  Timer? quoteTimer;
+  int quoteTicket = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    loadRules();
+    if (widget.reservationId != null) loadReservation();
+  }
+
+  @override
+  void dispose() {
+    quoteTimer?.cancel();
+    voucher.dispose();
+    discount.dispose();
+    received.dispose();
+    super.dispose();
+  }
+
+  Future<void> loadReservation() async {
+    setState(() => busy = true);
+    try {
+      final data = await client.get('/web/reservations', {
+        'id': widget.reservationId!,
+      });
+      final doc = Map<String, Object?>.from(data['document'] as Map);
+      if (doc['state'] != 'active' || doc['own'] != true) {
+        throw StateError(
+          'Phiếu giữ hàng không còn hiệu lực hoặc do máy khác lập.',
+        );
+      }
+      customer
+        ..id = doc['customer_id'] as String?
+        ..name = '${doc['customer_name']}'
+        ..phone = '${doc['customer_phone']}';
+      for (final l in rowsOf(data, 'lines')) {
+        cart.add(
+          _CartLine({
+            'id': l['variant_id'],
+            'name': l['name'],
+            'size': l['size'],
+            'color': l['color'],
+            'price': l['unit_price'],
+            'device_quantity': 1 << 30,
+            'reserved_quantity': 0,
+          }, intOf(l['quantity'])),
+        );
+      }
+      syncReceived();
+    } catch (e) {
+      error = friendlyError(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> loadRules() async {
+    try {
+      final data = await client.get('/web/rules');
+      if (mounted) {
+        setState(
+          () => rules = [
+            for (final r in rowsOf(data))
+              if (r['school_only'] != true) r,
+          ],
+        );
+      }
+    } catch (_) {
+      /* Không có ưu đãi thì bán giá niêm yết. */
+    }
+  }
+
+  bool get hasRule => priceListId != null || promotionId != null;
+
+  void scheduleQuote() {
+    quoteTimer?.cancel();
+    quote = null;
+    ruleError = '';
+    if (!hasRule || cart.isEmpty) return;
+    quoteTimer = Timer(const Duration(milliseconds: 400), () async {
+      final mine = ++quoteTicket;
+      try {
+        final data = await client.post('/web/sell/checkout', {
+          ...checkoutBody(),
+          'quote': true,
+        });
+        if (mounted && mine == quoteTicket) {
+          setState(() {
+            quote = Map<String, Object?>.from(data['quote'] as Map);
+            syncReceived();
+          });
+        }
+      } catch (e) {
+        if (mounted && mine == quoteTicket) {
+          setState(() => ruleError = friendlyError(e));
+        }
+      }
+    });
+  }
+
+  Map<String, Object?> checkoutBody() => {
+    'id': requestId,
+    'items': [
+      for (final l in cart) {'variant_id': l.variantId, 'quantity': l.quantity},
+    ],
+    if (customer.id != null) 'customer_id': customer.id,
+    if (customer.id == null && customer.name.trim().isNotEmpty) ...{
+      'customer_name': customer.name.trim(),
+      'phone': customer.phone.trim(),
+    },
+    'manual_discount': discountValue,
+    'received': receivedValue,
+    'method': method,
+    if (priceListId != null) 'price_list_id': priceListId,
+    if (promotionId != null) 'promotion_id': promotionId,
+    if (voucher.text.trim().isNotEmpty) 'voucher': voucher.text.trim(),
+    if (widget.reservationId != null) 'reservation_id': widget.reservationId,
+  };
+
+  int get subtotal => quote != null ? intOf(quote!['subtotal']) : localSubtotal;
+  int get localSubtotal => cart.fold(0, (n, l) => n + l.price * l.quantity);
+  int get promoDiscount =>
+      quote == null ? 0 : intOf(quote!['promotion_discount']);
+  int get discountValue => parseVnd(discount.text);
+  int get total => quote != null
+      ? intOf(quote!['total'])
+      : (localSubtotal - discountValue).clamp(0, 1 << 52);
+  int get receivedValue => parseVnd(received.text);
+  int get debt => total > receivedValue ? total - receivedValue : 0;
+  int get change => receivedValue > total ? receivedValue - total : 0;
+
+  void syncReceived() {
+    if (!receivedTouched) received.text = total == 0 ? '' : '$total';
+  }
+
+  /// Giỏ hoặc ưu đãi đổi: tính lại tổng ở máy chủ (khuyến mãi/bảng giá).
+  void cartChanged() {
+    syncReceived();
+    scheduleQuote();
+  }
+
+  void add(Map<String, Object?> row) {
+    final i = cart.indexWhere((l) => l.variantId == '${row['id']}');
+    setState(() {
+      error = '';
+      if (i >= 0) {
+        cart[i].quantity++;
+      } else {
+        cart.add(_CartLine(row, 1));
+      }
+      cartChanged();
+    });
+  }
+
+  void setQuantity(_CartLine line, int value) => setState(() {
+    if (value <= 0) {
+      cart.remove(line);
+    } else {
+      line.quantity = value;
+    }
+    cartChanged();
+  });
+
+  Future<void> checkout() async {
+    if (cart.isEmpty) {
+      setState(() => error = 'Chưa có hàng trong giỏ.');
+      return;
+    }
+    if (debt > 0 && customer.isEmpty) {
+      setState(
+        () => error =
+            'Khách còn nợ ${vnd(debt)}. Chọn hoặc nhập tên khách để ghi công nợ.',
+      );
+      return;
+    }
+    if (ruleError.isNotEmpty) {
+      setState(() => error = ruleError);
+      return;
+    }
+    if (hasRule && quote == null) {
+      setState(() => error = 'Đang tính ưu đãi, thử lại sau giây lát.');
+      return;
+    }
+    if (discountValue + promoDiscount > subtotal) {
+      setState(() => error = 'Giảm giá lớn hơn tiền hàng.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final result = await client.post('/web/sell/checkout', checkoutBody());
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => OpsDialog(
+          title: 'Đã bán xong',
+          width: 420,
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Bán đơn mới'),
+            ),
+          ],
+          child: Column(
+            children: [
+              const Icon(
+                Icons.check_circle,
+                color: AppColors.success,
+                size: 48,
+              ),
+              const SizedBox(height: 8),
+              KeyValue('Số hóa đơn', '${result['code']}', bold: true),
+              KeyValue('Tổng tiền', vnd(intOf(result['total']))),
+              KeyValue('Khách trả', vnd(intOf(result['paid']))),
+              if (intOf(result['change']) > 0)
+                KeyValue(
+                  'Tiền thối lại',
+                  vnd(intOf(result['change'])),
+                  bold: true,
+                ),
+              if (intOf(result['debt']) > 0)
+                KeyValue(
+                  'Khách còn nợ',
+                  vnd(intOf(result['debt'])),
+                  bold: true,
+                ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        cart.clear();
+        discount.clear();
+        received.clear();
+        voucher.clear();
+        priceListId = null;
+        promotionId = null;
+        quote = null;
+        ruleError = '';
+        receivedTouched = false;
+        method = 'cash';
+        customer
+          ..id = null
+          ..name = ''
+          ..phone = ''
+          ..debt = 0;
+        requestId = const Uuid().v7();
+        pickerKey = UniqueKey();
+      });
+      if (widget.reservationId != null) widget.onDelivered?.call();
+    } catch (e) {
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  List<Map<String, Object?>> rulesOf(String kind) => [
+    for (final r in rules)
+      if (r['kind'] == kind) r,
+  ];
+
+  List<Widget> _rulesUi() {
+    final lists = rulesOf('price_list'), promos = rulesOf('promotion');
+    if (lists.isEmpty && promos.isEmpty) return const [];
+    final promo = promos.where((r) => r['id'] == promotionId).firstOrNull;
+    final needsVoucher = promo?['needs_voucher'] == true;
+    DropdownButtonFormField<String?> pick(
+      String label,
+      List<Map<String, Object?>> items,
+      String? value,
+      void Function(String?) set,
+    ) => DropdownButtonFormField<String?>(
+      key: ValueKey('$label-$value'),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        const DropdownMenuItem<String?>(
+          value: null,
+          child: Text('Không áp dụng'),
+        ),
+        for (final r in items)
+          DropdownMenuItem<String?>(
+            value: '${r['id']}',
+            child: Text('${r['name']}', overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: busy
+          ? null
+          : (v) => setState(() {
+              set(v);
+              cartChanged();
+            }),
+    );
+    return [
+      const SizedBox(height: 12),
+      if (lists.isNotEmpty)
+        pick('Bảng giá', lists, priceListId, (v) => priceListId = v),
+      if (lists.isNotEmpty && promos.isNotEmpty) const SizedBox(height: 12),
+      if (promos.isNotEmpty)
+        pick('Khuyến mãi', promos, promotionId, (v) {
+          promotionId = v;
+          voucher.clear();
+        }),
+      if (needsVoucher) ...[
+        const SizedBox(height: 12),
+        TextField(
+          controller: voucher,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'Mã voucher'),
+          onChanged: (_) => setState(cartChanged),
+        ),
+      ],
+      if (ruleError.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        InlineMessage(ruleError, tone: Tone.danger),
+      ],
+    ];
+  }
+
+  Widget cartPanel() => SectionCard(
+    title: widget.reservationId == null ? 'Giỏ hàng' : 'Giao hàng đã giữ',
+    trailing: cart.isEmpty
+        ? null
+        : TextButton(
+            onPressed: busy
+                ? null
+                : () => setState(() {
+                    cart.clear();
+                    cartChanged();
+                  }),
+            child: const Text('Xóa hết'),
+          ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (cart.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                'Chọn sản phẩm bên cạnh để thêm vào giỏ.',
+                style: TextStyle(color: AppColors.muted),
+              ),
+            ),
+          ),
+        for (final line in cart) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${line.row['name']} · ${line.row['size']}/${line.row['color']}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        '${vnd(line.price)} × ${line.quantity} = ${vnd(line.price * line.quantity)}',
+                        style: const TextStyle(color: AppColors.muted),
+                      ),
+                      if (line.quantity > line.free)
+                        const Text(
+                          'Vượt số còn trong quầy',
+                          style: TextStyle(
+                            color: AppColors.danger,
+                            fontSize: 13,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Bớt 1',
+                  onPressed: () => setQuantity(line, line.quantity - 1),
+                  icon: const Icon(Icons.remove_circle_outline),
+                ),
+                SizedBox(
+                  width: 28,
+                  child: Text(
+                    '${line.quantity}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Thêm 1',
+                  onPressed: () => setQuantity(line, line.quantity + 1),
+                  icon: const Icon(Icons.add_circle_outline),
+                ),
+                IconButton(
+                  tooltip: 'Bỏ khỏi giỏ',
+                  onPressed: () => setQuantity(line, 0),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+        ],
+        const SizedBox(height: 12),
+        CustomerPicker(
+          client: client,
+          choice: customer,
+          locked: widget.reservationId != null,
+          onChanged: () => setState(() {}),
+        ),
+        ..._rulesUi(),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: MoneyField(
+                controller: discount,
+                label: 'Giảm giá',
+                onChanged: (_) => setState(cartChanged),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: method,
+                decoration: const InputDecoration(labelText: 'Hình thức'),
+                items: const [
+                  DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
+                  DropdownMenuItem(value: 'bank', child: Text('Chuyển khoản')),
+                ],
+                onChanged: (v) => setState(() => method = v ?? 'cash'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        MoneyField(
+          controller: received,
+          label: 'Khách đưa',
+          onChanged: (_) => setState(() => receivedTouched = true),
+        ),
+        const SizedBox(height: 12),
+        KeyValue('Tiền hàng', vnd(subtotal)),
+        if (promoDiscount > 0) KeyValue('Khuyến mãi', '-${vnd(promoDiscount)}'),
+        if (discountValue > 0) KeyValue('Giảm giá', '-${vnd(discountValue)}'),
+        KeyValue('Phải thu', vnd(total), bold: true),
+        if (change > 0) KeyValue('Thối lại', vnd(change)),
+        if (debt > 0) KeyValue('Ghi nợ khách', vnd(debt), bold: true),
+        if (error.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          InlineMessage(error, tone: Tone.danger),
+        ],
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: FilledButton.icon(
+            onPressed: busy || cart.isEmpty || ruleError.isNotEmpty
+                ? null
+                : checkout,
+            icon: const Icon(Icons.payments_outlined),
+            label: Text(
+              busy
+                  ? 'Đang xử lý...'
+                  : debt > 0
+                  ? 'Thanh toán và ghi nợ ${vnd(debt)}'
+                  : 'Thanh toán ${vnd(total)}',
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final wide = box.maxWidth >= 900;
+      final picker = SectionCard(
+        title: 'Sản phẩm',
+        child: ProductPicker(
+          key: pickerKey,
+          client: client,
+          onPick: add,
+          maxHeight: wide ? box.maxHeight - 200 : 260,
+        ),
+      );
+      if (wide) {
+        return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 5, child: SingleChildScrollView(child: picker)),
+              const SizedBox(width: 16),
+              Expanded(
+                flex: 5,
+                child: SingleChildScrollView(child: cartPanel()),
+              ),
+            ],
+          ),
+        );
+      }
+      return PageBody(
+        children: [
+          if (widget.reservationId == null) picker,
+          const SizedBox(height: 12),
+          cartPanel(),
+        ],
+      );
+    },
+  );
+}
