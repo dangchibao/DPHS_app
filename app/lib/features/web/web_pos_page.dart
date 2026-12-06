@@ -8,6 +8,7 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_combos_page.dart';
+import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
 
 class _CartLine {
@@ -393,6 +394,20 @@ class _WebPosPageState extends State<WebPosPage> {
           title: 'Đã bán xong',
           width: 420,
           actions: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                try {
+                  final detail = await client.get('/web/invoices', {
+                    'id': '${result['document_id']}',
+                  });
+                  if (context.mounted) await showWebInvoicePdf(context, detail);
+                } catch (e) {
+                  if (context.mounted) toast(context, friendlyError(e));
+                }
+              },
+              icon: const Icon(Icons.print_outlined, size: 18),
+              label: const Text('In hóa đơn'),
+            ),
             FilledButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('Bán đơn mới'),

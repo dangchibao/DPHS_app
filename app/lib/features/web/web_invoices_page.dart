@@ -5,6 +5,7 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_debts_page.dart';
+import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
 import 'web_returns_page.dart';
 
@@ -264,6 +265,11 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
       width: 640,
       error: error,
       actions: [
+        OutlinedButton.icon(
+          onPressed: () => showWebInvoicePdf(context, d),
+          icon: const Icon(Icons.print_outlined, size: 18),
+          label: const Text('In / PDF'),
+        ),
         if (widget.canCollect && outstanding > 0 && doc['customer_id'] != null)
           OutlinedButton(
             onPressed: () async {
