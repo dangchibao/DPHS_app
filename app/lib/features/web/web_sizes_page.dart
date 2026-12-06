@@ -351,6 +351,7 @@ class _SizeEditorState extends State<_SizeEditor> {
         'id': requestId,
         'rule_id': ruleId,
         'update': widget.row != null,
+        'base_version': widget.row?['updated_at'],
         'name': name.text.trim(),
         'product_id': product,
         'active': active,

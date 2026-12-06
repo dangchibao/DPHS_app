@@ -61,6 +61,19 @@ export async function webSizes(
       .first<{ updated_at: string; lww_key: string }>();
     if (body.update === true && !existing)
       throw new ApiError(404, "Không tìm thấy bảng size.");
+    // Chống ghi đè âm thầm: người sửa phải đang xem đúng phiên bản hiện tại.
+    // (Máy native sửa cùng bảng thì bản mới hơn thắng, nên Web kiểm trước khi ghi.)
+    if (
+      existing &&
+      (body.update !== true || body.base_version !== existing.updated_at)
+    )
+      throw new ApiError(
+        409,
+        body.update === true
+          ? "Bảng size vừa được người khác sửa. Tải lại trang rồi sửa lại."
+          : "Mã bảng size đã tồn tại.",
+        "STALE_VERSION",
+      );
     const now = stamp(existing?.updated_at, existing?.lww_key.split("|")[0]);
     const records: SyncRecord[] = [
       {

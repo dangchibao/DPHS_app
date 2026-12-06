@@ -31,6 +31,7 @@ import 'web_session.dart';
 import 'web_stock_page.dart';
 import 'web_attendance_page.dart';
 import 'web_backup_page.dart';
+import 'web_bank_page.dart';
 import 'web_combos_page.dart';
 import 'web_schools_page.dart';
 import 'web_sizes_page.dart';
@@ -384,6 +385,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'In tem mã vạch',
           'Tem giá, mã vạch cho từng mặt hàng',
           () => WebLabelsPage(api: s.api),
+        ),
+      if (s.can(Permission.configure))
+        _Page(
+          'Hệ thống',
+          Icons.qr_code_2,
+          'Tài khoản & QR',
+          'Tài khoản ngân hàng, QR chuyển khoản',
+          () => WebBankPage(api: s.api),
         ),
       if (s.can(Permission.configure))
         _Page(

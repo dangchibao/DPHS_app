@@ -48,7 +48,21 @@ it("Web bảng size: tạo, sửa lấy bản mới, chặn số đo sai, gửi 
       }).then(json);
     await save(1, {});
     await save(1, {}); // gửi lại cùng mã
-    await save(2, { update: true, bands: bands(31000), name: "Bản sửa" });
+    const first = (await json(await webSizes(f.db, a, base))).rows[0];
+    // Thiếu hoặc sai phiên bản đang xem thì bị chặn, không ghi đè âm thầm.
+    await expect(
+      save(7, { update: true, bands: bands(31000) }),
+    ).rejects.toMatchObject({ status: 409, code: "STALE_VERSION" });
+    await save(2, {
+      update: true,
+      base_version: first.updated_at,
+      bands: bands(31000),
+      name: "Bản sửa",
+    });
+    // Người thứ hai còn giữ phiên bản cũ thì phải tải lại.
+    await expect(
+      save(8, { update: true, base_version: first.updated_at }),
+    ).rejects.toMatchObject({ status: 409, code: "STALE_VERSION" });
     const list = await json(await webSizes(f.db, a, base));
     expect(list.rows).toHaveLength(1);
     expect(list.rows[0]).toMatchObject({

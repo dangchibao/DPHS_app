@@ -7,6 +7,8 @@ import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
+import '../settings/bank_account.dart';
+import '../settings/bank_account_page.dart' show BankTransferDetails;
 import 'web_combos_page.dart';
 import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
@@ -44,6 +46,7 @@ class _WebPosPageState extends State<WebPosPage> {
   final discount = TextEditingController();
   final received = TextEditingController();
   String method = 'cash', error = '';
+  BankAccount? bankAccount;
   bool busy = false, receivedTouched = false;
   String requestId = const Uuid().v7();
   Key pickerKey = UniqueKey();
@@ -148,6 +151,20 @@ class _WebPosPageState extends State<WebPosPage> {
       }
     } catch (_) {
       /* Không xem được combo thì không hiện nút thêm combo. */
+    }
+    try {
+      final data = await client.get('/web/bank');
+      if (mounted && data['configured'] == true) {
+        final account = BankAccount.fromJson({
+          'bank_name': data['bank_name'],
+          'account_number': data['account_number'],
+          'account_holder': data['account_holder'],
+          'qr_png': data['qr_png'] ?? '',
+        });
+        setState(() => bankAccount = account);
+      }
+    } catch (_) {
+      /* Chưa cấu hình hoặc không có quyền xem: bán chuyển khoản không hiện QR. */
     }
   }
 
@@ -738,6 +755,7 @@ class _WebPosPageState extends State<WebPosPage> {
             ),
           ],
         ),
+        if (method == 'bank') BankTransferDetails(account: bankAccount),
         const SizedBox(height: 12),
         MoneyField(
           controller: received,
