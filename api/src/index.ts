@@ -17,6 +17,7 @@ import { webAttendance } from "./web_attendance";
 import { webBackup } from "./web_backup";
 import { webPricing } from "./web_pricing";
 import { webSizes } from "./web_sizes";
+import { webTailoringRules } from "./web_tailoring_rules";
 import { webSchools } from "./web_schools";
 import { webTransfers } from "./web_transfers";
 import { auditRead } from "./audit_reader";
@@ -366,6 +367,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     return webTailoring(
       env.DB,
       await authenticate(request, env, "tailoring"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (
+    url.pathname === "/web/tailoring-rules" &&
+    ["GET", "POST"].includes(request.method)
+  )
+    return webTailoringRules(
+      env.DB,
+      await authenticate(request, env),
       url,
       request.method === "POST" ? await readBody() : undefined,
     );

@@ -454,7 +454,7 @@ class _TailorDialogState extends State<_TailorDialog> {
       rules = rowsOf(data);
       rule = rules.firstOrNull;
       if (rules.isEmpty) {
-        error = 'Chưa có bảng phụ thu may. Tạo bảng phụ thu trên ứng dụng cửa hàng trước.';
+        error = 'Chưa có bảng phụ thu may. Chủ cửa hàng tạo ở menu Kinh doanh › Phụ thu may trước.';
       }
     } catch (e) {
       error = friendlyError(e);

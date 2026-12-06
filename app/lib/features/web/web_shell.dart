@@ -34,6 +34,7 @@ import 'web_combos_page.dart';
 import 'web_schools_page.dart';
 import 'web_sizes_page.dart';
 import 'web_tailoring_page.dart';
+import 'web_tailoring_rules_page.dart';
 import 'web_transfers_page.dart';
 
 class _Page {
@@ -366,6 +367,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Bảng size',
           'Gợi ý size theo chiều cao, cân nặng',
           () => WebSizesPage(api: s.api, canEdit: s.can(Permission.catalog)),
+        ),
+      if (s.can(Permission.catalog))
+        _Page(
+          'Kinh doanh',
+          Icons.content_cut_outlined,
+          'Phụ thu may',
+          'Cách tính tiền công may riêng',
+          () => WebTailoringRulesPage(api: s.api, canEdit: true),
         ),
       if (s.can(Permission.configure))
         _Page(
