@@ -27,6 +27,7 @@ import 'web_reservations_page.dart';
 import 'web_returns_page.dart';
 import 'web_session.dart';
 import 'web_stock_page.dart';
+import 'web_attendance_page.dart';
 import 'web_combos_page.dart';
 import 'web_schools_page.dart';
 import 'web_tailoring_page.dart';
@@ -300,6 +301,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Nhân viên',
           'Tài khoản và quyền',
           () => EmployeesPage.online(api: s.api),
+        ),
+      if (s.can(Permission.attendance))
+        _Page(
+          'Nhân sự',
+          Icons.how_to_reg_outlined,
+          'Chấm công',
+          'Ghi công từng ngày cho nhân viên',
+          () => WebAttendancePage(api: s.api),
         ),
       if (s.can(Permission.payroll))
         _Page(

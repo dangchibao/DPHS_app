@@ -13,6 +13,7 @@ import {
 import { webReturns } from "./web_returns";
 import { webReservations, webTailoring } from "./web_orders";
 import { webCombos } from "./web_commerce";
+import { webAttendance } from "./web_attendance";
 import { webSchools } from "./web_schools";
 import { webTransfers } from "./web_transfers";
 import { auditRead } from "./audit_reader";
@@ -362,6 +363,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     return webTailoring(
       env.DB,
       await authenticate(request, env, "tailoring"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (
+    url.pathname === "/web/attendance" &&
+    ["GET", "POST"].includes(request.method)
+  )
+    return webAttendance(
+      env.DB,
+      await authenticate(request, env, "attendance"),
       url,
       request.method === "POST" ? await readBody() : undefined,
     );
