@@ -766,7 +766,7 @@ class _TailorDialogState extends State<_TailorDialog> {
                 ),
                 KeyValue(
                   'Còn phải thu khi nhận hàng',
-                  vnd((total - parseVnd(deposit.text)).clamp(0, 1 << 52)),
+                  vnd((total - parseVnd(deposit.text)).clamp(0, maxVnd)),
                 ),
               ],
             ),

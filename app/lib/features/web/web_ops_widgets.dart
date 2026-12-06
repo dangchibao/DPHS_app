@@ -9,6 +9,42 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 
+/// Cận trên số tiền (2^52). Không viết `1 << 52`: trên trình duyệt phép dịch bit
+/// chỉ có 32 bit nên kết quả là 0 và làm mọi khoản phải thu bằng 0.
+const int maxVnd = 4503599627370496;
+
+/// Bỏ dấu tiếng Việt để so sánh tên.
+String foldVi(String text) {
+  const groups = {
+    'a': 'àáảãạăằắẳẵặâầấẩẫậ',
+    'e': 'èéẻẽẹêềếểễệ',
+    'i': 'ìíỉĩị',
+    'o': 'òóỏõọôồốổỗộơờớởỡợ',
+    'u': 'ùúủũụưừứửữự',
+    'y': 'ỳýỷỹỵ',
+    'd': 'đ',
+  };
+  final map = <String, String>{
+    for (final e in groups.entries)
+      for (final c in e.value.split('')) c: e.key,
+  };
+  return text.toLowerCase().split('').map((c) => map[c] ?? c).join();
+}
+
+/// SQLite sắp chữ có dấu theo mã byte nên "Áo" đứng sau "Váy"; sắp lại theo tên không dấu,
+/// giữ nguyên thứ tự size/màu của máy chủ trong cùng một tên.
+List<Map<String, Object?>> sortByNameVi(List<Map<String, Object?>> rows) {
+  final keyed =
+      [
+        for (var i = 0; i < rows.length; i++)
+          (i, foldVi('${rows[i]['name'] ?? ''}')),
+      ]..sort((a, b) {
+        final c = a.$2.compareTo(b.$2);
+        return c != 0 ? c : a.$1.compareTo(b.$1);
+      });
+  return [for (final k in keyed) rows[k.$1]];
+}
+
 /// Định dạng tiền VND có dấu chấm ngăn cách, ví dụ 1.250.000 đ.
 String vnd(num value) => formatWholeVnd(BigInt.from(value));
 
@@ -134,7 +170,7 @@ class _ProductPickerState extends State<ProductPicker> {
     try {
       final data = await widget.client.get(widget.path, {'search': text});
       if (!mounted || mine != ticket) return;
-      final found = rowsOf(data);
+      final found = sortByNameVi(rowsOf(data));
       setState(() => rows = found);
       // Máy quét gõ mã rồi Enter: đúng một sản phẩm thì thêm luôn.
       if (scan && found.length == 1) {

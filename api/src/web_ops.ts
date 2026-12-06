@@ -610,15 +610,19 @@ export async function webCheckout(
   };
   if (priceList) eligible(priceList, conditions);
   // Combo: chứng minh phiên bản hiện hành của bộ, máy chủ kiểm lại như native.
-  const comboRows = await db.batch(
-    input.combos.map((c) =>
-      db
-        .prepare(
-          "SELECT lww_key FROM combo_rules WHERE store_id=? AND id=? AND active=1",
-        )
-        .bind(actor.store_id, c.rule_id),
-    ),
-  );
+  // D1 thật từ chối batch rỗng ("No SQL statements detected"); sqlite kiểm thử thì không.
+  const comboRows =
+    input.combos.length === 0
+      ? []
+      : await db.batch(
+          input.combos.map((c) =>
+            db
+              .prepare(
+                "SELECT lww_key FROM combo_rules WHERE store_id=? AND id=? AND active=1",
+              )
+              .bind(actor.store_id, c.rule_id),
+          ),
+        );
   const comboProofs = input.combos.map((c, i) => {
     const row = comboRows[i]?.results?.[0] as { lww_key: string } | undefined;
     if (!row)

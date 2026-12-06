@@ -32,8 +32,10 @@ Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift
 
 - **06/12 — hoàn thiện Web PWA (đã commit + push lên PR #2)**: chuyển kho, combo, trường/lớp/học sinh + bán theo học sinh/trường, chấm công, in/PDF hóa đơn, bảng giá & khuyến mãi, bảng size, phụ thu may, in tem mã vạch, sao lưu & dữ liệu (xem + xuất Excel có nhật ký), chống giao dịch trùng khi mất mạng (`processed()`), sửa mã thiết bị quầy khi có nhiều cửa hàng, menu nhóm Kinh doanh/Danh mục. API 53 file/200 test đạt, tsc + analyze sạch, 33 test Flutter `web_*` đạt. Phần chưa làm so với native nằm ở mục 10 của tài liệu trên (QR chuyển khoản, bàn giao nhân viên, kho nhật ký, QA trình duyệt thật).
 
+- **06/12 — chốt Web PWA + môi trường QA** (nhánh trên, PR #2): tài khoản ngân hàng & QR (`web_bank.ts`), chuyển kho Web độc lập (tự tạo quầy nhận), chặn xung đột bảng size (`STALE_VERSION`), sửa sao lưu tự động bị kẹt khóa từ 24/11 (`free_d1_backup.py`, đã chạy lại + kiểm khôi phục đạt), và 3 lỗi chỉ lộ khi chạy trình duyệt thật (`1 << 52` = 0 trên JS làm Phải thu = 0; `db.batch([])` rỗng bị D1 từ chối nên thanh toán 500; sắp tên có dấu). Chạy thử: `.scriptsqa-web.ps1` (Web http://localhost:8080, tài khoản ở `artifacts/qa-web/TAI-KHOAN-QA.txt`, dữ liệu mẫu bịa, chỉ local). Chi tiết mục 10–12 của [web-operations-20261206.md](docs/phases/web-operations-20261206.md).
+
 ## Công việc còn thiếu
-Việc Web còn lại: QR/tài khoản chuyển khoản, widget test khối Ưu đãi POS và các trang mới (bảng giá/size/phụ thu), QA trình duyệt thật với dữ liệu QA staging, rà UI/UX trên điện thoại thật. Ngoài ra cần chủ hoặc thiết bị/QA riêng:
+Việc Web còn lại: widget test khối Ưu đãi POS và các trang mới (bảng giá/size/phụ thu), chủ tự trải nghiệm bằng `scripts/qa-web.ps1` rồi phản hồi, rà bố cục máy tính rộng bằng mắt, rà UI/UX trên điện thoại thật, xác minh bản sao sao lưu ngoài máy. Ngoài ra cần chủ hoặc thiết bị/QA riêng:
 1. Thử cài PWA trên Android Chrome/iOS Safari thật với API staging (cần HTTPS khi deploy) và đăng nhập bằng tài khoản QA. Windows/Android native: tạm dừng.
 2. Nghiệm thu thiết bị (máy in, máy quét, máy sạch), sao lưu ngoài máy, Android toolchain (NDK/licenses) — xem docs/phases/remaining-requested.md.
 3. Commit/đóng gói/deploy khi chủ cho phép.

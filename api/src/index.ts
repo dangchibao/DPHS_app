@@ -115,6 +115,8 @@ export default {
           { status: error.status, headers },
         );
       const message = String(error);
+      // Chỉ khi chạy local: giúp lập trình viên thấy nguyên nhân lỗi 500/409.
+      if (env.ENVIRONMENT === "development") console.error(message);
       if (/STORE_ID_CONFLICT|STORE_REFERENCE_CONFLICT/.test(message))
         return Response.json(
           {

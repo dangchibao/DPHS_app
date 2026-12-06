@@ -45,7 +45,7 @@ class _WebStockPageState extends State<WebStockPage> {
       final data = await client.get('/web/stock', {
         'search': search.text.trim(),
       });
-      if (mounted) setState(() => rows = rowsOf(data));
+      if (mounted) setState(() => rows = sortByNameVi(rowsOf(data)));
     } catch (e) {
       if (mounted) setState(() => error = friendlyError(e));
     } finally {

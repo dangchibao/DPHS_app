@@ -70,7 +70,12 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
         canVoid: widget.canVoid,
       ),
     );
-    if (done == true) await load();
+    if (done == true) {
+      if (mounted) {
+        toast(context, voidMode ? 'Đã hủy hóa đơn.' : 'Đã lưu phiếu đổi/trả.');
+      }
+      await load();
+    }
   }
 
   @override

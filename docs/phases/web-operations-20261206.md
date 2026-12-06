@@ -96,12 +96,44 @@ và không nên làm hai việc này, nên Web chỉ cung cấp tình trạng d�
 - Flutter: `flutter analyze` toàn dự án sạch; 33 test `web_*` đạt (menu chủ dùng cửa sổ cao 2600 px vì danh sách cuộn chỉ dựng phần đang thấy).
 - CI trên PR #2 chạy toàn bộ bộ test.
 
-## 10. Còn thiếu so với native (ghi thật, chưa làm)
-1. Tài khoản chuyển khoản/QR thanh toán của cửa hàng (`bank_accounts`) — chưa cấu hình/hiển thị QR trên Web.
-2. Bàn giao nhân viên giữa máy (`staff_handoffs`) và kho lưu nhật ký (`audit_archives`) — gắn chặt với máy native.
-3. Mời/duyệt thiết bị native: đã có ở "Cửa hàng và máy" (Web); thu hồi/cấp lại từ máy nằm ở native.
-4. Giữ hàng/giải phóng/giao chỉ cho phiếu do Web lập; phiếu của máy khác chỉ xem.
-5. Bảng size: native lưu `lww_key` rỗng nên bản sửa từ native sau khi Web đã sửa có thể không thắng; sửa bảng size ở một nơi.
-6. Chưa kiểm thử trình duyệt thật với API staging có dữ liệu QA (không deploy, không dùng dữ liệu thật); chưa widget test riêng cho
-   khối "Ưu đãi" ở Bán hàng và cho trang Bảng giá/Bảng size/Phụ thu may (API đã có test; có test cho `ruleScope`).
+## 10. Hoàn thiện cuối (cùng nhánh, 06/12/2026)
+- **Tài khoản ngân hàng và QR**: `api/src/web_bank.ts` (`/web/bank`), trang "Tài khoản & QR" (quyền cấu hình), Bán hàng hiện tài khoản và QR khi chọn Chuyển khoản.
+  Ghi vào `bank_accounts` như native (ảnh PNG ≤ 64 KB, kiểm tra IHDR), nhật ký `BANK_ACCOUNT_SAVE`. QR tĩnh không tự điền số tiền và không xác nhận đã nhận tiền.
+- **Chuyển kho độc lập trên Web**: Web tự tạo "Quầy trình duyệt" cho mọi cửa hàng đang hoạt động khi lập phiếu chuyển, nên gửi hàng tới cửa hàng
+  chưa từng dùng Web hoặc chưa có máy native vẫn được; không cần máy native ở hai đầu.
+- **Xung đột bảng size**: Web gửi `base_version` (= `updated_at` đang xem); máy chủ trả 409 `STALE_VERSION` nếu bản đã đổi, nên không ghi đè âm thầm.
+  (Ghi chú cũ "native lưu lww_key rỗng" không đúng: native đặt `lww_key` chuẩn; rủi ro còn lại chỉ là hai người sửa cùng lúc, nay đã chặn ở Web.)
+- **Sao lưu tự động — phát hiện thật**: tác vụ Windows chạy `scripts/free_d1_backup.py` đã **thất bại từ 24/11** vì một lần chạy bị ngắt
+  để lại khóa `.backup.lock` và mọi lần sau bị chặn. Đã sửa: khóa cũ hơn 6 giờ được đổi tên `.backup.lock.stale-…` (không xóa) rồi sao lưu tiếp; khóa mới vẫn chặn
+  chạy chồng. Chạy lại thành công, kiểm tra khôi phục (`verify_free_backup.py`) đạt. Còn thiếu: bản sao ngoài máy chưa được xác minh (`off_machine_copy: not_verified`).
+- **Rà soát phụ thuộc Windows/Android**: mọi nghiệp vụ bán hàng, nhập kho, thanh toán, đổi trả, công nợ, giữ hàng, may, chuyển kho, danh mục, bảng giá, combo, trường,
+  chấm công, lương, báo cáo, tài khoản & QR, bảng size chạy hoàn toàn trên Web + API. Chỉ còn phụ thuộc native: bán khi mất mạng, máy in nhiệt/ngăn kéo,
+  bàn giao nhân viên giữa máy (`staff_handoffs`), kho lưu nhật ký (`audit_archives`), thu hồi/cấp lại thiết bị từ máy native, giữ hàng của phiếu do máy khác lập (chỉ xem).
+- **Lỗi chỉ lộ khi chạy trình duyệt thật (đã sửa)**:
+  1. `1 << 52` bằng 0 khi biên dịch ra JavaScript, làm "Phải thu" và nút "Thanh toán" luôn 0 đ ở Bán hàng và Đơn may. Dùng hằng `maxVnd`.
+  2. Thanh toán Web luôn 500 trên D1 thật/miniflare vì gọi `db.batch([])` khi không có combo (D1 từ chối batch rỗng). Đã bảo vệ; DB giả lập trong test nay cũng từ chối batch rỗng.
+  3. Danh sách sản phẩm xếp "Áo…" sau "Váy…" (SQLite so sánh byte); nay sắp theo tên không dấu (`sortByNameVi`).
+  4. Lưu phiếu đổi/trả không có thông báo thành công; đã thêm.
+  5. Khi chạy local, lỗi 500 được ghi ra console của `wrangler dev` (chỉ `ENVIRONMENT=development`).
+
+## 11. Môi trường chạy thử (QA) với dữ liệu mẫu bịa
+```powershell
+.scriptsqa-web.ps1            # tạo nếu chưa có, chạy API :8787 và Web :8080 (cùng origin qua proxy)
+.scriptsqa-web.ps1 -Reset     # xóa và tạo lại với mật khẩu mới
+.scriptsqa-web.ps1 -Rebuild   # build lại Web sau khi sửa mã Flutter
+.scriptsqa-web.ps1 -Stop
+```
+- Mật khẩu QA sinh ngẫu nhiên lúc tạo, chỉ ghi trong `artifacts/qa-web/TAI-KHOAN-QA.txt` (đã gitignore). Không có mật khẩu trong mã.
+- Dữ liệu: 2 cửa hàng (`qa-store-1/2`), 6 sản phẩm / 22 biến thể, nhập kho, 3 khách, 3 hóa đơn (tiền mặt, chuyển khoản, còn nợ), 1 phiếu trả, bảng size,
+  tài khoản ngân hàng MẪU + ảnh QR minh họa (không quét được), 2 phiếu chuyển kho (1 đã nhận, 1 đang chờ cửa hàng 2). Toàn bộ do `api/scripts/seed-qa-local.mjs` tạo qua API thật.
+- Chỉ chạy local (từ chối nạp nếu API không phải localhost). Không dùng cloud/production, không phát sinh chi phí.
+- Mỗi "mã trình duyệt" gắn vĩnh viễn với trình duyệt đầu tiên đăng nhập (kiểm soát bảo mật, trigger `DEVICE_IDENTITY_IMMUTABLE`); cần trình duyệt khác thì dùng mã còn lại hoặc `-Reset`.
+- Kiểm thử bằng trình duyệt thật (khung di động): đăng nhập, F5 giữ phiên, tổng quan, bán hàng (tiền mặt/chuyển khoản + QR), nhập kho, đổi trả, báo cáo, chuyển kho.
+  Chưa duyệt bằng mắt: bố cục máy tính rộng (khung công cụ chụp ảnh bị cắt khi rộng hơn ~640 px); các trang còn lại đã có test widget/API.
+
+## 12. Còn thiếu so với native (ghi thật)
+1. Bàn giao nhân viên giữa máy và kho lưu nhật ký — gắn chặt với máy native.
+2. Giữ hàng/giải phóng/giao chỉ cho phiếu do Web lập; phiếu của máy khác chỉ xem.
+3. Bản sao sao lưu ngoài máy chưa xác minh.
+4. Chưa widget test riêng cho khối "Ưu đãi" ở Bán hàng và trang Bảng giá/Bảng size/Phụ thu may (API đã có test).
 Chưa merge main, chưa deploy production.

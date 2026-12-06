@@ -327,7 +327,7 @@ class _WebPosPageState extends State<WebPosPage> {
   int get discountValue => parseVnd(discount.text);
   int get total => quote != null
       ? intOf(quote!['total'])
-      : (localSubtotal - discountValue).clamp(0, 1 << 52);
+      : (localSubtotal - discountValue).clamp(0, maxVnd);
   int get receivedValue => parseVnd(received.text);
   int get debt => total > receivedValue ? total - receivedValue : 0;
   int get change => receivedValue > total ? receivedValue - total : 0;
