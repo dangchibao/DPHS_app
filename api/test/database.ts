@@ -35,6 +35,9 @@ export function testDatabase() {
   const db = {
     prepare: (sql: string) => wrap(sql),
     batch: async (statements: ReturnType<typeof wrap>[]) => {
+      // D1 thật từ chối batch rỗng; giữ giả lập giống để test bắt được lỗi này.
+      if (statements.length === 0)
+        throw new Error("D1_ERROR: No SQL statements detected.");
       sqlite.exec("BEGIN");
       try {
         const results = statements.map((stmt) => ({

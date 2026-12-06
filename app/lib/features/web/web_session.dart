@@ -19,6 +19,11 @@ class WebSession extends ChangeNotifier {
   DateTime? expiresAt;
   Timer? _timer;
   bool _checking = false;
+  int _networkFailures = 0;
+
+  /// Số lần kiểm tra liên tiếp (30 giây/lần) không liên lạc được máy chủ
+  /// mới đóng phiên: một lần chớp mạng không bắt đăng nhập lại.
+  static const networkFailureLimit = 3;
   bool get active =>
       user != null && expiresAt?.isAfter(clock()) == true && api.token != null;
   bool can(Permission permission) =>
@@ -27,6 +32,7 @@ class WebSession extends ChangeNotifier {
         permission,
       );
   void accept(Map<String, Object?> response) {
+    _networkFailures = 0;
     user = Map<String, Object?>.from(response['user'] as Map);
     storeId = response['store_id'] as String;
     deviceId = response['device_id'] as String;
@@ -48,6 +54,7 @@ class WebSession extends ChangeNotifier {
     try {
       final actor = await api.send('/auth/me');
       if (api.token != expected) return;
+      _networkFailures = 0;
       if (actor['device_kind'] != 'web' ||
           actor['user_id'] != user!['id'] ||
           actor['role'] != user!['role'] ||
@@ -55,10 +62,12 @@ class WebSession extends ChangeNotifier {
           actor['device_id'] != deviceId) {
         invalidate('Quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.');
       }
-    } catch (_) {
+    } catch (error) {
       if (api.token == expected) {
+        final network = error is! CloudError;
+        if (network && ++_networkFailures < networkFailureLimit) return;
         invalidate(
-          'Không xác minh được phiên online. Kết nối mạng rồi đăng nhập lại.',
+          'Mất kết nối quá lâu nên phiên đã đóng. Kết nối mạng rồi đăng nhập lại.',
         );
       }
     } finally {

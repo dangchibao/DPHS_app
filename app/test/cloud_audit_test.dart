@@ -61,7 +61,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).first, const Offset(0, -12000));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Trang tiếp'));
+    await tester.scrollUntilVisible(
+      find.text('Trang tiếp'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Trang tiếp'));
     await tester.pumpAndSettle();
     expect(reads, 2);
@@ -114,7 +118,11 @@ void main() {
             'new-target',
           );
         }
-        await tester.ensureVisible(find.text('Trang tiếp'));
+        await tester.scrollUntilVisible(
+          find.text('Trang tiếp'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.tap(find.text('Trang tiếp'));
         await tester.pumpAndSettle();
         expect(
@@ -208,9 +216,18 @@ void main() {
             .join(' | '),
       );
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.text('Trang tiếp'));
+      await tester.scrollUntilVisible(
+        find.text('Trang tiếp'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.text('Trang tiếp'));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.textContaining('Điều chỉnh tồn kho'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.textContaining('Điều chỉnh tồn kho'), findsOneWidget);
       await tester.ensureVisible(find.textContaining('Điều chỉnh tồn kho'));
       await tester.tap(find.textContaining('Điều chỉnh tồn kho'));

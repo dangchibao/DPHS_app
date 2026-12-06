@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/sync/cloud_api.dart';
 import '../../core/friendly_error.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
 
 class CloudUsagePage extends StatefulWidget {
   const CloudUsagePage({super.key, required this.api, this.compact = false});
@@ -83,19 +85,19 @@ class _CloudUsagePageState extends State<CloudUsagePage> {
           leading: const Icon(Icons.warning_amber),
           title: Text(
             warning.isEmpty
-                ? 'Chưa có số đo hạn mức cloud đầy đủ'
+                ? 'Chưa có số đo hạn mức máy chủ đầy đủ'
                 : warning
                       .map((m) => '${m['label']}: ${m['percent']}%')
                       .join(' · '),
           ),
           subtitle: Text(
-            'Ngày UTC ${value['day_utc']} · Reset 07:00 Việt Nam. Native tiếp tục bán khi cloud bị giới hạn.',
+            'Ngày UTC ${value['day_utc']} · Reset 07:00 Việt Nam. Máy bán hàng vẫn bán bình thường khi máy chủ bị giới hạn.',
           ),
           trailing: TextButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => Scaffold(
-                  appBar: AppBar(title: const Text('Hạn mức cloud')),
+                  appBar: AppBar(title: const Text('Giới hạn sử dụng')),
                   body: CloudUsagePage(api: widget.api),
                 ),
               ),
@@ -105,20 +107,12 @@ class _CloudUsagePageState extends State<CloudUsagePage> {
         ),
       );
     }
-    return ListView(
-      padding: const EdgeInsets.all(20),
+    return PageBody(
       children: [
-        const Text(
-          'Hạn mức cloud · dành cho chủ',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-        ),
-        const Text(
-          'Theo dõi account Cloudflare và database POS. Không tự nâng gói hoặc bật thanh toán.',
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          children: [
+        PageHeader(
+          title: 'Giới hạn sử dụng',
+          subtitle: 'Theo dõi mức dùng dịch vụ máy chủ trong ngày (gói miễn phí). Chỉ chủ xem. Hệ thống không tự nâng gói hay bật thanh toán.',
+          actions: [
             FilledButton.icon(
               onPressed: busy ? null : load,
               icon: const Icon(Icons.refresh),
@@ -126,76 +120,107 @@ class _CloudUsagePageState extends State<CloudUsagePage> {
             ),
           ],
         ),
-        if (busy) const LinearProgressIndicator(),
-        if (error != null)
-          SelectableText(error!, style: const TextStyle(color: Colors.red)),
+        BusyBar(busy),
+        if (error != null) ...[
+          InlineMessage(error!, tone: Tone.danger),
+          const SizedBox(height: Gap.md),
+        ],
         if (value != null) ...[
-          Text(
-            'Ngày UTC: ${value['day_utc']} · Đọc lúc: ${value['generated_at']}',
-          ),
-          const Text(
-            'Reset hạn mức ngày: 07:00 giờ Việt Nam. Server cache số đo ít nhất 60 giây.',
-          ),
-          if (value['state'] != 'analytics')
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text(
-                  'Chưa có số Analytics: cần cấu hình token Analytics chỉ đọc ở Worker hoặc kiểm tra Cloudflare Dashboard. Không coi phần chưa đo là đã dùng 0.',
-                ),
-              ),
+          if (value['state'] != 'analytics') ...[
+            const InlineMessage(
+              'Chưa đo được đầy đủ: cần cấu hình token đọc số liệu ở máy chủ hoặc kiểm tra trên Cloudflare Dashboard. Phần chưa đo không có nghĩa là đã dùng 0.',
+              tone: Tone.warning,
             ),
+            const SizedBox(height: Gap.md),
+          ],
           for (final meter in meters)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.only(bottom: Gap.md),
+              child: SectionCard(
+                title: meter['label'] as String,
+                trailing: meter['level'] == 'limit'
+                    ? const StatusPill('Đã chạm giới hạn', tone: Tone.danger)
+                    : meter['level'] == 'warning'
+                    ? const StatusPill('Gần giới hạn', tone: Tone.warning)
+                    : null,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      meter['label'] as String,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    Text(
                       '${number(meter['used'])} / ${number(meter['limit'])}${meter['percent'] == null ? '' : ' · ${meter['percent']}%'}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    if (meter['percent'] != null)
+                    if (meter['percent'] != null) ...[
+                      const SizedBox(height: Gap.sm),
                       LinearProgressIndicator(
+                        minHeight: 8,
+                        borderRadius: BorderRadius.circular(4),
                         value: ((meter['percent'] as num) / 100).clamp(
                           0.0,
                           1.0,
                         ),
                         color: meter['level'] == 'limit'
-                            ? Colors.red
+                            ? AppColors.danger
                             : meter['level'] == 'warning'
-                            ? Colors.orange
-                            : null,
+                            ? AppColors.warning
+                            : AppColors.primary,
+                        backgroundColor: AppColors.border,
                       ),
+                    ],
                     if (meter['level'] == 'warning' ||
-                        meter['level'] == 'limit')
+                        meter['level'] == 'limit') ...[
+                      const SizedBox(height: Gap.sm),
                       const Text(
-                        'Gần/vượt ngân sách cấu hình. Kiểm tra số đo trên Cloudflare, giảm tải ảnh/báo cáo và giữ nguyên queue trên máy.',
+                        'Gần hoặc vượt mức cho phép. Kiểm tra trên Cloudflare, hạn chế tải ảnh và báo cáo lớn; dữ liệu trên máy vẫn được giữ.',
+                        style: TextStyle(color: AppColors.muted, fontSize: 13),
                       ),
+                    ],
                   ],
                 ),
               ),
             ),
           Text(
-            'CPU tối đa theo cấu hình: ${value['cpu_limit_ms']} ms/request. Chưa đo CPU từng request trong màn này.',
+            'Ngày (giờ UTC): ${value['day_utc']} · Đọc lúc: ${value['generated_at']}. Hạn mức ngày được đặt lại lúc 07:00 giờ Việt Nam; số đo được lưu tạm tối thiểu 60 giây.',
+            style: const TextStyle(color: AppColors.muted, fontSize: 13),
           ),
-          Text(
-            'Dung lượng toàn account D1 theo cấu hình: ${number(value['account_storage_limit_bytes'])} byte. Cần kiểm tra các database/bucket khác.',
+          const SizedBox(height: Gap.md),
+          SectionCard(
+            padding: EdgeInsets.zero,
+            child: ExpansionTile(
+              shape: const Border(),
+              collapsedShape: const Border(),
+              title: const Text(
+                'Thông tin kỹ thuật',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CPU tối đa theo cấu hình: ${value['cpu_limit_ms']} ms/request. Chưa đo CPU từng request trong màn này.',
+                ),
+                const SizedBox(height: Gap.sm),
+                Text(
+                  'Dung lượng toàn account D1 theo cấu hình: ${number(value['account_storage_limit_bytes'])} byte. Cần kiểm tra các database/bucket khác.',
+                ),
+                const SizedBox(height: Gap.sm),
+                Text(value['note'] as String),
+                const SizedBox(height: Gap.sm),
+                const Text(
+                  'Ước tính mô phỏng: 900 hóa đơn/ngày, 3 cửa hàng, 10 máy, 4 dòng/hóa đơn ≈ 96,5 nghìn lượt ghi. Chưa gồm mọi nghiệp vụ, ảnh và gửi lại; không coi đây là mức tải an toàn của gói miễn phí.',
+                ),
+                const SizedBox(height: Gap.sm),
+                const Text(
+                  'Khi chạm giới hạn: ứng dụng Windows/Android vẫn lưu giao dịch và hàng chờ, không xóa dữ liệu. Web cần mạng. Cách nâng gói thủ công: docs/operations/cloud-usage.md.',
+                ),
+                for (final url in value['sources'] as List)
+                  SelectableText(url as String),
+              ],
+            ),
           ),
-          Text(value['note'] as String),
-          const Divider(),
-          const Text(
-            'Tham khảo mô phỏng: 900 hóa đơn/ngày, 3 cửa hàng, 10 máy, 4 dòng/hóa đơn đã ước tính khoảng 96,5 nghìn rows written. Chưa gồm mọi nghiệp vụ/ảnh/retry, không coi đây là mức tải an toàn trong Free.',
-          ),
-          const Text(
-            'Khi cloud đạt giới hạn: Windows/Android vẫn lưu giao dịch và queue, không xóa dữ liệu để thử đồng bộ lại. Web cần mạng. Hướng dẫn nâng gói thủ công nằm trong docs/operations/cloud-usage.md.',
-          ),
-          for (final url in value['sources'] as List)
-            SelectableText(url as String),
         ],
       ],
     );

@@ -32,7 +32,12 @@ export async function validateCollections(
       )
       .bind(actor.store_id, pay.document_id)
       .first<{ device_id: string; customer_id: string }>();
-    if (!doc || doc.device_id !== actor.device_id || !doc.customer_id)
+    // Quầy trình duyệt chạy online nên được thu nợ hóa đơn của máy khác trong cửa hàng.
+    if (
+      !doc ||
+      (doc.device_id !== actor.device_id && !actor.online_proxy) ||
+      !doc.customer_id
+    )
       throw new ApiError(
         409,
         "Thu nợ offline cần dùng thiết bị đã lập hóa đơn.",

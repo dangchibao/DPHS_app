@@ -65,7 +65,7 @@ void main() {
           await tester.enterText(field, pair.$2);
         }
         try {
-          await tester.tap(find.text('Lưu online'));
+          await tester.tap(find.text('Lưu sản phẩm'));
           await tester.pump();
           expect(posts, 1);
           expect(find.text('Đang lưu…'), findsOneWidget);
@@ -86,13 +86,13 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.text('Lưu online'), findsNothing);
+          expect(find.text('Lưu sản phẩm'), findsNothing);
           expect(gets, 2);
           await tester.tap(find.text('Thêm sản phẩm'));
           await tester.pumpAndSettle();
           await tester.tapAt(const Offset(5, 5));
           await tester.pumpAndSettle();
-          expect(find.text('Lưu online'), findsNothing);
+          expect(find.text('Lưu sản phẩm'), findsNothing);
           expect(tester.takeException(), isNull);
         } finally {
           if (!reply.isCompleted) {
@@ -304,10 +304,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.text('QA-001 · 150.000 đ\nTồn 0 · Cảnh báo ≤ 5'),
-      findsOneWidget,
-    );
+    expect(find.text('QA-001 · 150.000 đ'), findsOneWidget);
+    expect(find.text('Tồn 0 · Báo khi còn 5 trở xuống'), findsOneWidget);
     expect(find.textContaining('đ đ'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -369,10 +367,10 @@ void main() {
         await tester.ensureVisible(field);
         await tester.enterText(field, pair.$2);
       }
-      await tester.tap(find.text('Lưu online'));
+      await tester.tap(find.text('Lưu sản phẩm'));
       await tester.pumpAndSettle();
       expect(posts.length, 1);
-      await tester.tap(find.text('Lưu online'));
+      await tester.tap(find.text('Lưu sản phẩm'));
       await tester.pumpAndSettle();
       expect(posts.length, 2);
       expect(posts[0], posts[1]);
@@ -381,7 +379,7 @@ void main() {
         'product_variants',
         'stock_threshold_rules',
       ]);
-      expect(find.text('Lưu online'), findsNothing);
+      expect(find.text('Lưu sản phẩm'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

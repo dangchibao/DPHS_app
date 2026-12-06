@@ -53,7 +53,7 @@ async function fixture() {
     device_id: "w1",
     installation_id: "web-installation-fixture-123",
   };
-  return { db, sqlite, send, login };
+  return { db, sqlite, send, login, env };
 }
 it("Web không nhận sync token, không giả máy native hoặc truy cập ledger; role/revoke áp dụng từ server", async () => {
   const { sqlite, send, login } = await fixture();
@@ -75,7 +75,9 @@ it("Web không nhận sync token, không giả máy native hoặc truy cập led
     );
     expect(
       sqlite
-        .prepare("SELECT COUNT(*) AS n FROM sessions WHERE device_id='w1'")
+        .prepare(
+          "SELECT COUNT(*) AS n FROM sessions WHERE device_id='w1' AND kind='interactive'",
+        )
         .get()?.n,
     ).toBe(1);
     expect((await send("/reports/options", undefined, auth.token)).status).toBe(
@@ -207,6 +209,76 @@ it("Loại Web bất biến; ledger không cấp tồn cho Web; Web không là �
         .prepare("SELECT kind,status FROM devices WHERE id=?")
         .get(data.device_id),
     ).toMatchObject({ kind: "web", status: "approved" });
+  } finally {
+    sqlite.close();
+  }
+});
+
+it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đối và bị thu hồi khi đăng xuất/đổi quyền", async () => {
+  const { sqlite, send, login, env } = await fixture();
+  const restore = (cookie?: string, origin?: string) =>
+    worker.fetch(
+      new Request("https://api.test/auth/web/restore", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-Schema": "30",
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(origin ? { Origin: origin } : {}),
+        },
+        body: "{}",
+      }),
+      env,
+    );
+  try {
+    const first = await send("/auth/web/login", login);
+    const setCookie = first.headers.get("Set-Cookie") ?? "";
+    expect(setCookie).toMatch(
+      /^__Host-dphs_restore=[a-f0-9]{64}; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Strict$/,
+    );
+    const cookie = setCookie.split(";")[0];
+    const auth = (await first.json()) as { token: string; expires_at: string };
+    // Cookie không phải token API và không dùng được làm Bearer.
+    expect(cookie.includes(auth.token)).toBe(false);
+    expect(
+      (await send("/auth/me", undefined, cookie.split("=")[1])).status,
+    ).toBe(403);
+    expect((await restore()).status).toBe(401);
+    expect((await restore(cookie, "https://evil.test")).status).toBe(403);
+    const restored = await restore(cookie, "https://web.test");
+    expect(restored.status).toBe(200);
+    const next = (await restored.json()) as {
+      token: string;
+      expires_at: string;
+      user: { role: string };
+    };
+    expect(next.token).not.toBe(auth.token);
+    expect(next.expires_at).toBe(auth.expires_at);
+    expect((await send("/auth/me", undefined, next.token)).status).toBe(200);
+    // Nhiều tab: cùng cookie vẫn khôi phục được.
+    expect((await restore(cookie)).status).toBe(200);
+    // Đăng xuất thu hồi cả phiên khôi phục và xóa cookie.
+    const out = await send("/auth/logout", {}, next.token);
+    expect(out.headers.get("Set-Cookie")).toMatch(/Max-Age=0/);
+    expect((await restore(cookie)).status).toBe(401);
+    // Đăng nhập lại; đổi quyền/khóa tài khoản thu hồi khôi phục.
+    const again = await send("/auth/web/login", login);
+    const cookie2 = (again.headers.get("Set-Cookie") ?? "").split(";")[0];
+    expect((await restore(cookie2)).status).toBe(200);
+    sqlite.exec("UPDATE sessions SET revoked=1 WHERE user_id='u1'");
+    expect((await restore(cookie2)).status).toBe(401);
+    // Hết hạn tuyệt đối.
+    const third = await send("/auth/web/login", login);
+    const cookie3 = (third.headers.get("Set-Cookie") ?? "").split(";")[0];
+    sqlite.exec("UPDATE sessions SET expires_at='2000-01-01T00:00:00.000Z'");
+    expect((await restore(cookie3)).status).toBe(401);
+    // Thiết bị bị thu hồi.
+    sqlite.exec("UPDATE sessions SET expires_at='2999-01-01T00:00:00.000Z'");
+    sqlite.exec(
+      "UPDATE sessions SET revoked=0 WHERE kind='restore' AND token_hash<>''",
+    );
+    sqlite.exec("UPDATE devices SET status='revoked' WHERE id='w1'");
+    expect((await restore(cookie3)).status).toBe(401);
   } finally {
     sqlite.close();
   }
