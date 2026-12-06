@@ -17,6 +17,8 @@ import 'document_pdf.dart';
 import '../pricing/commercial_rule.dart';
 import '../pricing/commercial_service.dart';
 import '../reservations/reservation_service.dart';
+import '../../core/friendly_error.dart';
+import '../../core/format.dart';
 
 final _vnd = NumberFormat.currency(
   locale: 'vi_VN',
@@ -95,7 +97,7 @@ class _PosPageState extends State<PosPage> {
         });
       }
     } catch (e) {
-      if (mounted) update(() => error = e.toString());
+      if (mounted) update(() => error = friendlyError(e));
     }
   }
 
@@ -160,9 +162,8 @@ class _PosPageState extends State<PosPage> {
   int get reduction => int.tryParse(discount.text) ?? 0;
   void message(Object e) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Bad state: ', ''))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(friendlyError(e))));
     }
   }
 
@@ -210,6 +211,74 @@ class _PosPageState extends State<PosPage> {
       cart.clear();
       cart.addAll(quantities);
     });
+  }
+
+  Future<void> typeQuantity(String id) async {
+    final input = TextEditingController(text: '${cart[id] ?? 0}');
+    final value = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Nhập số lượng'),
+        content: TextField(
+          controller: input,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(helperText: 'Nhập 0 để bỏ món'),
+          onSubmitted: (v) => Navigator.pop(context, int.tryParse(v)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Đóng'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, int.tryParse(input.text)),
+            child: const Text('Cập nhật'),
+          ),
+        ],
+      ),
+    );
+    // Chờ hiệu ứng đóng dialog xong trước khi hủy controller.
+    WidgetsBinding.instance.addPostFrameCallback((_) => input.dispose());
+    if (value != null && mounted && cart.containsKey(id)) {
+      changeQuantity(id, value - cart[id]!);
+    }
+    scanFocus.requestFocus();
+  }
+
+  Future<void> clearCart() async {
+    if (busy || cart.isEmpty || reservationId != null) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Xóa giỏ hàng?'),
+        content: Text(
+          heldId == null
+              ? 'Các món đang chọn sẽ bị bỏ. Chưa có hóa đơn nào được tạo.'
+              : 'Giỏ đang mở sẽ được đóng lại. Đơn tạm đã lưu vẫn còn.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Giữ lại'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Xóa giỏ'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true) {
+      update(() {
+        cart.clear();
+        comboGroups.clear();
+        heldId = null;
+        discount.text = '0';
+      });
+    }
+    scanFocus.requestFocus();
   }
 
   Future<void> addCombo() async {
@@ -328,7 +397,9 @@ class _PosPageState extends State<PosPage> {
                 for (final row in rows)
                   SimpleDialogOption(
                     onPressed: () => Navigator.pop(context, row),
-                    child: Text('${row['name']} · ${row['created_at']}'),
+                    child: Text(
+                      '${row['name']} · ${formatDateTime(row['created_at'])}',
+                    ),
                   ),
               ],
       ),
@@ -366,6 +437,10 @@ class _PosPageState extends State<PosPage> {
 
   Future<void> checkout() async {
     if (cart.isEmpty || busy) return;
+    if (reduction > subtotal) {
+      message('Giảm giá không được lớn hơn tiền hàng.');
+      return;
+    }
     busy = true;
     Map<String, List<Map<String, Object?>>> directory;
     List<CommercialRule> offers;
@@ -496,7 +571,7 @@ class _PosPageState extends State<PosPage> {
           setDialog(() {
             pricingBusy = false;
             pricingInvalid = true;
-            failure = e.toString().replaceFirst('Bad state: ', '');
+            failure = friendlyError(e);
           });
         }
       }
@@ -757,10 +832,7 @@ class _PosPageState extends State<PosPage> {
                         if (context.mounted) Navigator.pop(context);
                       } catch (e) {
                         setDialog(() {
-                          failure = e.toString().replaceFirst(
-                            'Bad state: ',
-                            '',
-                          );
+                          failure = friendlyError(e);
                           saving = false;
                         });
                       }
@@ -849,6 +921,12 @@ class _PosPageState extends State<PosPage> {
               tooltip: 'Chọn combo',
               icon: const Icon(Icons.layers_outlined),
             ),
+            if (reservationId == null)
+              IconButton(
+                onPressed: busy || cart.isEmpty ? null : clearCart,
+                tooltip: 'Xóa giỏ hàng',
+                icon: const Icon(Icons.delete_outline),
+              ),
           ],
         ),
         const Divider(),
@@ -920,7 +998,13 @@ class _PosPageState extends State<PosPage> {
                                         Icons.remove_circle_outline,
                                       ),
                                     ),
-                                    Text('${e.value}'),
+                                    Tooltip(
+                                      message: 'Bấm để nhập số lượng',
+                                      child: TextButton(
+                                        onPressed: () => typeQuantity(e.key),
+                                        child: Text('${e.value}'),
+                                      ),
+                                    ),
                                     IconButton(
                                       onPressed: () => changeQuantity(e.key, 1),
                                       icon: const Icon(
@@ -952,9 +1036,12 @@ class _PosPageState extends State<PosPage> {
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           onChanged: (_) => update(() {}),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Giảm giá (VND)',
-            prefixIcon: Icon(Icons.discount_outlined),
+            prefixIcon: const Icon(Icons.discount_outlined),
+            errorText: reduction > subtotal
+                ? 'Giảm giá không được lớn hơn tiền hàng.'
+                : null,
           ),
         ),
         const SizedBox(height: 16),
@@ -985,7 +1072,7 @@ class _PosPageState extends State<PosPage> {
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
-            onPressed: cart.isEmpty ? null : checkout,
+            onPressed: cart.isEmpty || reduction > subtotal ? null : checkout,
             icon: const Icon(Icons.payments_outlined),
             label: const Text('Thanh toán · F9'),
           ),
@@ -1094,11 +1181,15 @@ class _PosPageState extends State<PosPage> {
                               children: [
                                 Expanded(
                                   child: Center(
-                                    child: ProductImage(service:widget.service,reference:p['image_path'] as String?,fallback:const Icon(
-                                      Icons.checkroom,
-                                      size: 44,
-                                      color: Color(0xff6c95cb),
-                                    )),
+                                    child: ProductImage(
+                                      service: widget.service,
+                                      reference: p['image_path'] as String?,
+                                      fallback: const Icon(
+                                        Icons.checkroom,
+                                        size: 44,
+                                        color: Color(0xff6c95cb),
+                                      ),
+                                    ),
                                   ),
                                 ),
                                 Text(

@@ -40,7 +40,12 @@ void main() {
     await tester.enterText(reason, 'Không vừa');
     await tester.tap(find.text('Xác nhận đổi/trả'));
     await tester.pumpAndSettle();
+    // Bước xác nhận nêu số tiền và cảnh báo không sửa được phiếu.
+    expect(find.textContaining('Hoàn lại khách 100.000'), findsOneWidget);
+    await tester.tap(find.text('Đồng ý'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    expect(find.textContaining('Đã tạo phiếu DT-'), findsOneWidget);
     await tester.tap(find.text('Phiếu đổi/trả'));
     await tester.pumpAndSettle();
     expect(find.text('DT-CN01-A2-20261115-001'), findsOneWidget);

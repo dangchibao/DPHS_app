@@ -5,6 +5,7 @@ import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import '../../core/sync/sync_engine.dart';
 import 'attendance_service.dart';
+import '../../core/friendly_error.dart';
 
 class AttendancePage extends StatefulWidget {
   const AttendancePage({super.key, required this.service});
@@ -81,7 +82,7 @@ class _AttendancePageState extends State<AttendancePage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -255,7 +256,7 @@ class _AttendanceDialogState extends State<_AttendanceDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          error = e.toString();
+          error = friendlyError(e);
           busy = false;
         });
       }

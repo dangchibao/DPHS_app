@@ -2,6 +2,54 @@
 
 Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA quản lý/báo cáo online. Tiền nguyên VND, UI tiếng Việt.
 
+Đã [kiểm lưu danh mục trực tiếp trên browser](docs/phases/web-catalog-browser-20261129.md): chạm ngoài/Escape không đóng khi đang lưu;503 giữ form, retry cùng payload,ACK đóng và refresh đúng. POST2/GET2, idle Escape vẫn đóng/console0. Dùng fixture bộ nhớ, không ghi cloud; gói Web102734Z giữ nguyên hash, chưa deploy.
+
+Web candidate mới nhất29/11: [gói bảo vệ dialog đang lưu danh mục](artifacts/releases/ngoc-thanh-web-0.7.0-staging-candidate-20261129T102734Z.zip), gồm cả sửa báo cáo/phiên trước. Chạm ngoài hoặc quay lại nội bộ không đóng form khi đang gửi; ACK thành công vẫn đóng và refresh đúng. **18/18 test/analyze sạch**, build/78manifest/hash/giải nén đạt, chưa deploy. [Phạm vi và giới hạn](docs/phases/web-catalog-save-20261129.md).
+
+Đã [kiểm phục hồi báo cáo trực tiếp trong browser](docs/phases/web-report-browser-20261129.md):200.000đ → lỗi503 bỏ dữ liệu/nút xuất → tải lại330.000đ; ngày sai cũng bỏ dữ liệu, sửa ngày thì phục hồi. Callback Excel/PDF kiểm3 lần, console0; dùng fixture HTTP, không tải file thật hoặc ghi cloud. Gói Web101435Z giữ nguyên hash, chưa deploy.
+
+Web candidate sửa báo cáo29/11: [gói chứa sửa báo cáo khi tải lại](artifacts/releases/ngoc-thanh-web-0.7.0-staging-candidate-20261129T101435Z.zip). Không còn giữ số liệu/nút xuất cũ nếu lần tải mới lỗi mạng hoặc sai ngày; tải thành công lại thì cho xuất. **11/11 test liên quan/analyze sạch**, Web build/78manifest/hash/giải nén đạt, chưa deploy. [Hồ sơ và giới hạn](docs/phases/web-report-reload-20261129.md).
+
+Đã kiểm bổ sung [phiên Web qua HTTP loopback thật](docs/phases/web-session-http-20261129.md): **4/4 tình huống trong browser đạt**, server đối chiếu đúng12 sự kiện nhận/nhả/trả401;3 unittest server/analyze sạch. Đây là fixture mạng cục bộ, không phải xác thực Workers/D1 thật. Gói Web hiện có giữ nguyên hash, chưa deploy.
+
+Ưu tiên Web29/11: [sửa 401 đến muộn làm mất phiên mới](docs/phases/web-session-race-20261129.md), **20/20 test liên quan đạt**, analyze sạch. Có [Web candidate mới](artifacts/releases/ngoc-thanh-web-0.7.0-staging-candidate-20261129T095748Z.zip): build release/manifest78file/giải nén và smoke login IAB đạt, chưa deploy. Đã bổ sung [4/4 kiểm tra phiên chạy trong browser](docs/phases/web-session-browser-20261129.md) bằng entrypoint QA riêng/HTTP giả lập; không dùng test runner Chrome bị stalled. Gói native trước chưa chứa sửa CloudApi này.
+
+29/11: [sửa kiểm chứng restore khi mở lại](docs/phases/restore-recovery-safety-20261129.md): DB đã đổi tên phải khớp checksum journal; trạng thái đủ ba file hiện tại/chờ/cũ bị chặn để giữ dữ liệu. Hai regression tái hiện lỗi cũ; **19 test journal/backup/startup đạt**, analyze sạch. Đã build Windows candidate mới bên dưới; chưa phát hành hoặc build APK mới.
+
+Đã có [Windows candidate chứa bản sửa restore29/11](artifacts/releases/ngoc-thanh-windows-0.7.0-staging-candidate-20261129T094040Z.zip): build/manifest68file/giải nén thật/17PE x64/30migration và dấu hiệu bản sửa trong AOT đạt, gói cũ không đổi. Thêm kiểm startup khi journal lỗi, **16/16 test startup+journal đạt**, analyze sạch. **APK mới bị chặn do SDK/NDK thiếu và giấy phép NDK chưa được chấp nhận**; chưa cài/chạy EXE hoặc đổi cloud. [Phạm vi và điều kiện thử](docs/phases/native-restore-delivery-20261129.md).
+
+24/11: [kiểm phục hồi journal](docs/phases/restore-journal-20261124.md) tại các checkpoint đổi tên, checksum sai/đường dẫn sai và dữ liệu hỏng. 8 test mới, chạy chung bộ backup đạt **13/13**, analyze sạch. Chỉ thêm test/tài liệu; chưa mô phỏng cắt điện thật hoặc thay nghiệm thu bản sao ngoài máy.
+
+24/11: [Web staging candidate](artifacts/releases/ngoc-thanh-web-0.7.0-staging-candidate-20261124T081648Z.zip) đã build release từ source snapshot,78 file manifest/hash/giải nén và login-screen local đúng API staging đạt. **Chưa deploy**, không thay gói staging cũ/QA build/Windows/APK. [Phạm vi và cách dùng](docs/phases/web-staging-candidate-20261124.md).
+
+Đã có [Windows portable candidate](artifacts/releases/ngoc-thanh-windows-0.7.0-staging-candidate-20261124T082747Z.zip): build release/68file manifest/giải nén/17PE x64/30migration/CRT imports đạt. **Chưa chạy EXE hoặc cài đặt**, chưa Authenticode; chỉ thử trên máy sạch/tài khoản Windows QA riêng. [Phạm vi](docs/phases/windows-candidate-20261124.md). Gói cũ giữ nguyên, không deploy hoặc phí mới.
+
+[Android candidate ký release](artifacts/releases/ngoc-thanh-android-0.7.0-staging-candidate-20261124T083931Z.apk) đã build/chữ ký v2/cùng chứng thư cũ/versionCode7/3ABI/30migration/Internet đạt. **Chưa cài hoặc chạy trên điện thoại**, không emulator. Chỉ thử trên thiết bị/profile QA riêng, không gỡ app có dữ liệu thật. [Phạm vi](docs/phases/android-candidate-20261124.md); APK cũ giữ nguyên, chưa xuất bản.
+
+[Kiểm startup native](docs/phases/native-startup-20261124.md): thêm3 case provider/SQLite tạm, tổng7 test liên quan đạt/analyze sạch; giữ cấu hình đã đăng ký và chặn bán khi sai danh tính. Không sửa logic app hoặc chạy EXE/APK thật; ba candidate giữ nguyên hash.
+
+Bổ sung kiểm khóa SQLite giữa hai tiến trình Windows: khóa đang giữ thì provider từ chối mở và chưa tạo DB; nhả khóa thì mở lại/quick_check đạt. Lượt mới **4 test startup đạt**, analyze sạch; chỉ thêm test, chưa thay nghiệm thu EXE thực tế. [Hồ sơ](docs/phases/native-startup-20261124.md#bổ-sung-khóa-file-giữa-hai-tiến-trình).
+
+Đã kiểm thêm vòng đời khóa: đóng SQLite với releaseLock=false vẫn chặn tiến trình khác; nhả rõ ràng hoặc đóng bình thường mới mở khóa. Gọi close/nhả lặp an toàn; 4 test startup/analyze đạt. Đây là kiểm cơ chế khóa, chưa chạy restore hoàn chỉnh hoặc EXE thật.
+
+24/11: [kiểm lại backup staging](docs/phases/backup-readiness-20261124.md): phát hiện lượt14:33 lỗi, bản02:49 còn khôi phục được. Chạy lại task một lần14:54 result0 và giải mã/restore đúng bản mới đạt. Không đổi lịch/R2/phí; nguyên nhân lỗi cũ và bản sao ngoài máy vẫn chưa xác minh.
+
+Đã bổ sung [chẩn đoán backup](docs/phases/backup-diagnostics-20261124.md): lỗi tương lai ghi bước thất bại/thời điểm UTC, không lộ stderr/SQL/secrets. 16 test đạt; không đổi lịch hoặc chạy thêm backup trong lượt sửa này.
+
+Đã cập nhật [snapshot mã nguồn chưa commit](docs/phases/source-snapshot-20261124.md) sau các sửa launcher/chẩn đoán backup và các lượt QA Web. ZIP mới có manifest/hash và kiểm giải nén; giữ bản cũ, không kèm database/secrets/Git metadata. Vẫn cùng máy; chưa thay bản sao ngoài máy.
+
+24/11: [kiểm tra tích hợp sau các sửa Web](docs/phases/web-readiness-backup-20261123.md#kiểm-tra-tích-hợp-bổ-sung-24112026): 29 Flutter test/9 file, 5 API test danh mục và 5 test đóng gói đạt; analyze 7 file sạch. Không phát hiện lỗi mới trong phạm vi này; bản sửa chưa phát hành.
+
+24/11: [sửa cuộn nhật ký khi chuyển trang](docs/phases/web-audit-scroll-qa-20261124.md), 8 test Flutter liên quan/analyze/Web build và browser mobile đạt. Danh sách mới về đầu, bộ lọc/chi tiết giữ đúng; bản sửa vẫn local, chưa phát hành.
+
+24/11: [bố cục Nhân viên](docs/phases/web-staff-layout-20261124.md) đã gọn trên Web 320px/390px/desktop; analyze/build và kiểm browser đạt. Không thay quyền, chưa deploy; sao lưu ngoài máy còn chờ ổ đích do chủ cung cấp.
+
+24/11: [bản sao mã nguồn chưa commit](docs/phases/source-snapshot-20261124.md) đã đóng gói ngoài repo và kiểm CRC/manifest/giải nén/hash toàn bộ file. Không kèm dữ liệu thật, secrets hoặc Git metadata; vẫn cùng máy, chưa thay backup độc lập.
+
+Trạng thái gần nhất 23/11: [tổng hợp nghiệm thu Web và backup](docs/phases/web-readiness-backup-20261123.md), [backlog hiện hành](docs/phases/remaining-requested.md). 28 test tích hợp Web liên quan đạt; các sửa Web mới còn local. Đã xử lý khóa backup sót sau lần bị ngắt, chạy task staging và giải mã/restore bản mới đạt. Chưa xác minh bản sao ngoài máy hoặc nghiệm thu thiết bị thật; không deploy production.
+
+[Bộ bàn giao và guard đóng gói](docs/phases/web-package-guard-20261123.md): gói 0.7.0 cũ còn nguyên hash/manifest; nhánh đóng Web staging nay chặn build chưa chứa API origin staging đã cấu hình trước khi ghi gói. 5 test PowerShell qua Python đạt, đã thêm vào CI local; chưa push/chạy CI mới.
+
 ## Stack
 Flutter 3.50 / Dart 3.14, Riverpod, Drift/SQLite; Cloudflare Workers TypeScript + D1; pdf/printing. Không Firebase. GitHub Actions kiểm tra cả app/API.
 
@@ -22,6 +70,25 @@ Bản thử local schema 21: [Windows portable 0.5.0](artifacts/releases/ngoc-th
 Flutter SDK trong PATH (script hỗ trợ SDK hiện có D:\development\flutter), Node 24+, Git. Windows cần Visual Studio C++ Desktop; Android cần SDK/JDK và thiết bị/emulator.
 
 ## Chạy local
+
+`scripts/dev.ps1` cập nhật mật khẩu bootstrap mà giữ nguyên các binding/khóa khác trong `api/.dev.vars`. Mật khẩu có dấu `#` được quote để tránh bị hiểu là comment; file được thay thế qua tệp tạm đã ignore. Nếu không có `BOOTSTRAP_PASSWORD`, file hiện có được giữ nguyên. [Kiểm chứng launcher 24/11](docs/phases/dev-launcher-20261124.md).
+
+Với `-Target chrome` hoặc `-Target web-server`, launcher truyền `API_BASE_URL` từ môi trường/`.env` vào cấu hình Flutter `API_URL`, mặc định `http://localhost:8787`; Web dùng cổng 8080. Đổi `API_BASE_URL` cần chạy lại lệnh để nhận cấu hình build. Đây là địa chỉ công khai của API, không đặt token/mật khẩu trong URL.
+
+Web dev chỉ lắng nghe `localhost`, không mở trên mọi interface. Đã chạy launcher thật trong bản sao QA: 30 migration, Worker health schema 30, Flutter Web đăng nhập tự điền API đúng, HTTP 200; thoát bằng `q` trả 0 và đóng Web/API. [Hồ sơ](docs/phases/dev-launcher-20261124.md).
+
+Đã kiểm tiếp [đăng nhập/quyền Web local](docs/phases/web-launcher-auth-20261124.md): browser chủ/thu ngân đúng menu, 17 HTTP assertions đạt, token logout trả 401; cuối lượt 0 phiên QA Web đang hoạt động, FK/integrity sạch và cổng đã đóng. Tài khoản/thiết bị đều là fixture riêng.
+
+Đăng ký browser mới qua GUI đã đạt vòng pending (bị chặn) → chủ QA duyệt qua API (đăng nhập được) → thu hồi (Web về login). Đối soát phiên 0→1→0, database sạch, thiết bị QA đã thu hồi/cổng đóng; chưa kiểm nút duyệt GUI hoặc Safari.
+
+Bổ sung [mời/duyệt/thu hồi bằng GUI](docs/phases/web-device-gui-20261124.md): G84 hoàn tất vòng đời, audit đúng người/lý do, login sau thu hồi 401. Cuối lượt 0 phiên QA chưa hết hạn đang hoạt động/cổng đóng. Sao chép mã qua clipboard vẫn chưa nghiệm thu; không dùng dữ liệu thật.
+
+Lượt bổ sung đã xác minh **Sao chép mã → Ctrl+V** trên IAB Chromium: đủ 64 ký tự, nội dung dán bằng mã copy và khớp hash D1 QA. G85 thử đã thu hồi, không lưu token vào audit, 0 phiên QA active/cổng đóng. Thay trạng thái clipboard chưa kiểm của lượt trước; xem bổ sung trong cùng [báo cáo GUI](docs/phases/web-device-gui-20261124.md).
+
+Launcher dọn tiến trình API đã khởi tạo khi Flutter thoát/lỗi, kể cả lỗi chuyển vào thư mục app. 15 test launcher bằng fixture/stub đạt; không thay cho nghiệm thu ngắt nguồn hoặc dừng cưỡng bức tiến trình.
+
+Đã kiểm thêm cây tiến trình Windows thật với HTTP server QA riêng: thoát thường/Flutter giả lập lỗi đều dừng đúng Node con và đóng cổng, giữ Node QA độc lập. Flutter/npm migration vẫn dùng fixture; chưa phải lượt chạy Worker/Flutter thật.
+
 ```powershell
 .\scripts\dev.ps1
 # Web quản lý:
@@ -81,3 +148,17 @@ GitHub CI cho 97666f7 đã đạt: [run 44309618580](https://github.com/dangchib
 Quyết định miễn phí mới nhất 18/11: [không dùng R2, backup D1 về Windows](docs/phases/free-operation.md). 37 test Python đạt; đã export/mã hóa/đọc lại hash/giải mã-restore thật và chạy Task Scheduler thành công (result 0). Lịch 02:30 và khi đăng nhập, máy phải bật/có mạng/phiên Cloudflare hợp lệ. Chưa xác minh bản sao ngoài máy. Không yêu cầu bạn kích hoạt R2; workflow R2 cũ bỏ cron/khóa job.
 
 CI cho phương án không R2 đã đạt: [44318069680](https://github.com/dangchibao/DPHS_app/actions/runs/44318069680), source b6f79bb: 178 API/37 Python/209 Flutter, crash-recovery và build Windows/Web. Xem docs/operations/free-operation.md để kiểm tra lịch backup Windows và các giới hạn Free.
+
+Web QA 22/11: [kiểm thử browser và sửa ký hiệu VND](docs/phases/web-qa-20261122.md). 18 test Flutter Web liên quan + 17 test API được agent chạy riêng đạt; format/analyze file sửa sạch; Web release local build và kiểm tra mobile đạt. Bản sửa giữ local, chưa commit/push/deploy. app/build/web hiện là output QA API_URL localhost, không dùng trực tiếp để phát hành.
+
+Web export QA 22/11: [Excel/PDF tải qua browser](docs/phases/web-export-qa-20261122.md) đã kiểm trường hợp có dữ liệu/rỗng, file tiếng Việt/VND, PDF render và audit 4 yêu cầu. 6 test export/report scoped đạt; chưa thử Excel desktop/Safari, không sửa code hoặc commit/push/deploy trong lượt này.
+
+Web phân trang QA 22–23/11: [251 biến thể, tìm kiếm và cuộn](docs/phases/web-pagination-qa-20261123.md). Sửa cursor cũ khi đổi bộ lọc và vị trí cuộn khi chuyển trang. 14 Flutter scoped/5 API test đạt, analyze sạch, Web release build và browser 390×844 đạt; HTTP local đủ 6 trang không trùng/mất bản ghi. Chưa commit/push/deploy; export nhiều trang và Safari còn chờ kiểm chứng.
+
+Web export nhiều trang 23/11: [Excel 251 dòng và PDF 11 trang](docs/phases/web-multipage-export-qa-20261123.md) tải qua browser đạt đối soát đủ/không trùng; đã render/xem cả 11 trang, kiểm Xem thêm 200→251 trên mobile. Không phát hiện lỗi mới, không đổi mã/build/deploy. Chưa thử Excel desktop/Safari hoặc export browser có giá trị kho dương.
+
+Web tài chính QA 23/11: [bán/hoàn/đặt cọc/công nợ và hai chi nhánh](docs/phases/web-financial-qa-20261123.md) khớp HTTP, dashboard và Excel/PDF tiền dương. Tổng fixture doanh thu 520.000đ/lãi gộp 270.000đ/nợ 100.000đ; lọc cửa hàng/trường đúng, dựng báo cáo lặp không cộng trùng. 9 test API liên quan đạt; không đổi mã/build/commit/push/deploy. Đây là fixture báo cáo, chưa thay nghiệm thu POS/sync hoặc Safari.
+
+Web lương QA 23/11: [dự tính, lịch sử và quyền nhân viên](docs/phases/web-payroll-qa-20261123.md) đúng số mẫu 161.000đ; lịch sử HTTP đủ 21 bản ghi, thu ngân bị chặn API lương/nhân viên. Sửa cursor cũ khi đổi kỳ, test red→green; 7 Flutter/15 API scoped đạt, analyze sạch, Web build/browser mobile đạt. Chưa commit/push/deploy hoặc chốt lương thật.
+
+Web audit/phiên QA 23/11: [lọc nhật ký, phân trang và thu hồi phiên](docs/phases/web-audit-qa-20261123.md). Sửa cursor cũ khi đổi bộ lọc; 7 Flutter/12 API scoped đạt, analyze/build/browser đạt. HTTP 57 dòng không trùng; thu hồi phiên QA đưa Web về đăng nhập. Đã đính chính query kiểm phiên cũ: loại session là interactive, web là loại thiết bị. Kết thúc cả hai thiết bị Web QA có 0 phiên interactive hoạt động; chưa commit/push/deploy.

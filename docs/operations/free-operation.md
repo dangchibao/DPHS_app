@@ -42,6 +42,30 @@ Khi đổi thư mục dự án hoặc cập nhật/gỡ runtime Python, cần ki
 
 Status phải có lượt mới `success`, checksum hợp lệ, thời gian đủ gần và LastTaskResult=0 sau khi task đã kết thúc. Task đang chạy có result khác 0 tạm thời; không công nhận trước khi kết thúc. `Verify` nhập private export vào keyring tạm mới, lấy passphrase từ DPAPI trên máy này qua môi trường của process, giải mã và restore/check bundle; không đưa passphrase vào argv/log. Cài lịch mới bằng `-Mode Install` chỉ sau Run và Verify đúng ciphertext thành công. Với task đã có, chỉ cập nhật action nếu đúng tên, script, mô tả, quyền Limited và không đang chạy; không thay một task khác.
 
+Từ source24/11, report lỗi có thêm `failed_step` và `failed_at` UTC (giờ Việt Nam cộng7). Không chứa nội dung lệnh/stderr/SQL/secrets. Bản report cũ không có các trường này không được tự gán nguyên nhân. [Kiểm chứng chẩn đoán](../phases/backup-diagnostics-20261124.md).
+
+| failed_step | Kiểm tra tiếp |
+| --- | --- |
+| prepare | Config/binding, public key, fingerprint, đường dẫn/quyền và ngân sách local |
+| lock | Task/tiến trình đang chạy; không tự xóa lock hoặc chạy chồng |
+| export | Mạng, phiên Wrangler, quyền staging và hạn mức; không tự nâng gói |
+| bundle / verify_bundle | Định dạng SQL, schema, integrity/FK/ledger/audit; không công khai SQL |
+| encrypt | GPG/public key/fingerprint; không in khóa hoặc passphrase |
+| persist / sidecar | Quyền ghi, dung lượng, tên đã tồn tại; giữ bản cũ, không tự xóa |
+| readback | Checksum file vừa ghi; không công nhận file thiếu sidecar |
+| cleanup | Thư mục tạm/lock của lượt vừa chạy; xác minh tiến trình trước xử lý |
+| unknown | Lỗi chưa phân loại; không suy thành lỗi đăng nhập/cloud |
+
+Các nhãn giúp khoanh vùng, không bảo đảm chỉ ra nguyên nhân gốc. Máy bị kill/mất điện hoặc không ghi được chính report có thể không để lại report mới; vẫn đối chiếu Task Scheduler và file thực tế.
+
+## Khóa sót sau khi tác vụ bị ngắt
+
+Không suy status success cũ thành bản backup mới: đối chiếu thời điểm file/report với LastRunTime và LastTaskResult khi task đã dừng. Nếu lỗi FileExistsError, giữ nguyên backup và kiểm tra `.backup.lock` trong thư mục database. Chỉ cách ly/đổi tên đúng file lock sau khi xác minh task không Running và không còn tiến trình backup/export; không tự bỏ qua lock theo tuổi file hoặc xóa đệ quy. Giữ lock cũ làm bằng chứng. Chạy lại task hiện có rồi Verify đúng ciphertext mới; không cài lại lịch hoặc thay cấu hình cloud để né lỗi.
+
+Ngày 23/11 đã diễn tập quy trình này: task 19:17 result 0, bản mới schema 30/hash/readback/fresh-keyring decrypt-restore đạt. Xem [hồ sơ](../phases/web-readiness-backup-20261123.md). Chưa quan sát một đêm tự chạy hoặc xác minh bản sao ngoài máy.
+
+Cập nhật [24/11](../phases/backup-readiness-20261124.md): bản02:49 giải mã/restore đạt, nhưng lượt14:33 result1/RuntimeError và log không đủ rõ nguyên nhân. Kiểm auth/D1 hiện đạt; chạy lại đúng task một lần14:54 result0, ciphertext/sidecar/readback và Verify fresh-keyring schema30 cùng hash đạt. Lịch không thay; chưa quy được bản02:49 cho trigger tự động vì task history không có. Không suy success mới thành lỗi gốc đã sửa, không chạy lặp; bản sao ngoài máy vẫn chưa xác minh.
+
 ## Khôi phục và bản sao độc lập
 
 [Khóa GPG do chủ giữ](owner-backup-key.md) vẫn cần thiết. Giữ private key/passphrase ngoài máy, tách khỏi nhau. Có thể chép ciphertext + sidecar ra USB hoặc máy khác đang có sẵn; chưa xác minh cửa hàng đã có bản sao độc lập này. Mất cả máy và khóa trên cùng máy sẽ không được bảo vệ bởi lịch backup này.

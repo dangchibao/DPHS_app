@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,36 @@ Map<String, Object?> response(DateTime now) => {
   'expires_at': now.add(const Duration(hours: 8)).toIso8601String(),
 };
 void main() {
+  test('Logout cũ trả 401 muộn không được xóa phiên Web mới', () async {
+    final reply = Completer<http.Response>();
+    final started = Completer<void>();
+    final api = CloudApi(
+      'https://fixture.test',
+      client: MockClient((request) {
+        expect(request.url.path, '/auth/logout');
+        expect(request.headers['Authorization'], 'Bearer old-fixture');
+        started.complete();
+        return reply.future;
+      }),
+    );
+    final now = DateTime.utc(2026, 11, 29);
+    final session = WebSession(api, clock: () => now);
+    addTearDown(() {
+      session.dispose();
+      api.close();
+    });
+    api.token = 'old-fixture';
+    session.accept(response(now));
+    final logout = session.logout();
+    await started.future;
+    api.token = 'new-fixture';
+    session.accept(response(now));
+    reply.complete(http.Response(jsonEncode({'error': 'Expired'}), 401));
+    await logout;
+    expect(session.active, isTrue);
+    expect(api.token, 'new-fixture');
+    expect(session.can(Permission.reports), isTrue);
+  });
   test('Phiên Web xóa quyền và dữ liệu khi thu hồi, đổi role, mất mạng hoặc hết hạn', () async {
     final now = DateTime.utc(2026, 11, 17);
     for (final mode in ['revoked', 'role', 'offline', 'expired']) {

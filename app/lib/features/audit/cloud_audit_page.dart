@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/sync/cloud_api.dart';
 import 'audit_page.dart' show actionLabels;
+import '../../core/friendly_error.dart';
 
 class CloudAuditPage extends StatefulWidget {
   const CloudAuditPage({
@@ -28,6 +29,7 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
   List<Map<String, dynamic>> stores = [], rows = [];
   late String store = widget.storeId;
   String action = '', severity = '', cursor = '', error = '';
+  String loadedFilter = '';
   bool busy = false, more = false, owner = false;
   DateTime from = DateTime.now().subtract(const Duration(days: 7)),
       to = DateTime.now();
@@ -57,12 +59,23 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
       });
       await load();
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
   Future<void> load({bool next = false}) async {
     if (busy) return;
+    final filters = {
+      'store': store,
+      'from': day(from),
+      'to': day(to),
+      'user_id': user.text.trim(),
+      'device_id': device.text.trim(),
+      'entity_id': entity.text.trim(),
+      'action': action,
+      'severity': severity,
+    };
+    final filterKey = Uri(queryParameters: filters).query;
     setState(() {
       busy = true;
       error = '';
@@ -74,15 +87,8 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
     try {
       final query = Uri(
         queryParameters: {
-          'store': store,
-          'from': day(from),
-          'to': day(to),
-          'user_id': user.text.trim(),
-          'device_id': device.text.trim(),
-          'entity_id': entity.text.trim(),
-          'action': action,
-          'severity': severity,
-          if (next) 'cursor': cursor,
+          ...filters,
+          if (next && filterKey == loadedFilter) 'cursor': cursor,
         },
       ).query;
       final data = await widget.api.send('/audit/read?$query');
@@ -91,10 +97,11 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
           rows = (data['rows'] as List).cast<Map<String, dynamic>>();
           cursor = data['cursor'] as String;
           more = data['has_more'] == true;
+          loadedFilter = filterKey;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -117,6 +124,7 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
 
   @override
   Widget build(BuildContext context) => ListView(
+    key: ValueKey((loadedFilter, cursor)),
     children: [
       Padding(
         padding: const EdgeInsets.all(12),
@@ -147,7 +155,7 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
             ),
             OutlinedButton(
               onPressed: busy ? null : dates,
-              child: Text('${day(from)} → ${day(to)}'),
+              child: Text('${day(from)} - ${day(to)}'),
             ),
             for (final entry in [
               (user, 'ID nhân viên'),

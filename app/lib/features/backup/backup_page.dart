@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../core/format.dart';
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import '../../core/backup/picked_backup.dart';
+import '../../core/friendly_error.dart';
 
 class BackupPage extends StatefulWidget {
   const BackupPage({super.key, required this.service, required this.onReload});
@@ -68,7 +70,7 @@ class _BackupPageState extends State<BackupPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
@@ -88,7 +90,7 @@ class _BackupPageState extends State<BackupPage> {
       await action();
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString().replaceFirst('Bad state: ', ''));
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -312,7 +314,7 @@ class _BackupPageState extends State<BackupPage> {
               subtitle: Text(
                 last == null
                     ? 'Tạo bản sao lưu đầu tiên ngay bên dưới.'
-                    : 'Gần nhất: ${last['created_at']} · ${((last['bytes'] as int) / 1024 / 1024).toStringAsFixed(2)} MB',
+                    : 'Gần nhất: ${formatDateTime(last['created_at'])} · ${((last['bytes'] as int) / 1024 / 1024).toStringAsFixed(2)} MB',
               ),
             ),
           ),
@@ -408,7 +410,9 @@ class _BackupPageState extends State<BackupPage> {
                 title: Text(
                   (row['filename'] as String).split(RegExp(r'[/\\]')).last,
                 ),
-                subtitle: Text('${row['created_at']} · ${row['status']}'),
+                subtitle: Text(
+                  '${formatDateTime(row['created_at'])} · ${row['status'] == 'success' ? 'Thành công' : row['status']}',
+                ),
                 trailing: row['status'] == 'success'
                     ? TextButton(
                         onPressed: () => run(() async {

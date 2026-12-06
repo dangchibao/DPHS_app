@@ -9,6 +9,7 @@ import '../../core/local_service.dart';
 import '../audit/document_audit_button.dart';
 import '../pos/sales_service.dart';
 import 'transfer_service.dart';
+import '../../core/friendly_error.dart';
 
 List<Map<String, Object?>> _rows(Object? json) => json == null
     ? []
@@ -88,7 +89,7 @@ class _TransfersPageState extends State<TransfersPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     }
   }
@@ -152,7 +153,10 @@ class _TransfersPageState extends State<TransfersPage> {
         if (error != null)
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Text(error!, style: const TextStyle(color: Colors.red)),
+            child: Text(
+              error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           ),
         const TabBar(
           tabs: [
@@ -306,7 +310,7 @@ class _TransferOutDialogState extends State<_TransferOutDialog> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     }
   }
@@ -341,7 +345,7 @@ class _TransferOutDialogState extends State<_TransferOutDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          error = e.toString();
+          error = friendlyError(e);
           busy = false;
         });
       }
@@ -439,7 +443,10 @@ class _TransferOutDialogState extends State<_TransferOutDialog> {
               ),
             ),
             if (error != null)
-              Text(error!, style: const TextStyle(color: Colors.red)),
+              Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
           ],
         ),
       ),
@@ -485,7 +492,7 @@ class _DispatchDialogState extends State<_DispatchDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          error = e.toString();
+          error = friendlyError(e);
           busy = false;
         });
       }
@@ -513,7 +520,10 @@ class _DispatchDialogState extends State<_DispatchDialog> {
             ),
           ),
           if (error != null)
-            Text(error!, style: const TextStyle(color: Colors.red)),
+            Text(
+              error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
         ],
       ),
     ),
@@ -559,16 +569,55 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
   }
 
   Future<void> save() async {
-    setState(() => busy = true);
-    try {
-      final quantities = <String, int>{};
-      for (final e in amounts.entries) {
-        final n = int.tryParse(e.value.text);
-        if (n == null) {
-          throw ArgumentError('Cần nhập thực nhận từng món, kể cả 0.');
-        }
-        quantities[e.key] = n;
+    final quantities = <String, int>{};
+    for (final e in amounts.entries) {
+      final n = int.tryParse(e.value.text);
+      if (n == null) {
+        setState(() => error = 'Cần nhập thực nhận từng món, kể cả 0.');
+        return;
       }
+      quantities[e.key] = n;
+    }
+    if (reason.text.trim().isEmpty) {
+      setState(() => error = 'Nhập lý do nhận / chênh lệch.');
+      return;
+    }
+    // Số nhận chỉ ghi một lần: cho xem lại phần lệch trước khi chốt.
+    final differences = [
+      for (final i in items)
+        if (quantities[i['variant_id']] != i['quantity'])
+          '${i['name']} · ${i['size']} · ${i['color']}: xuất ${i['quantity']}, nhận ${quantities[i['variant_id']]}',
+    ];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          differences.isEmpty
+              ? 'Nhận đủ hàng?'
+              : 'Có ${differences.length} món lệch',
+        ),
+        content: Text(
+          '${differences.isEmpty ? 'Tất cả món nhận đúng số đã xuất.' : differences.join('\n')}\n\n'
+          'Số nhận chỉ ghi một lần, không sửa lại được.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Đếm lại'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Chốt nhận hàng'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
       await widget.service.receiveTransfer(
         offerId: widget.offer['id'] as String,
         quantities: quantities,
@@ -580,7 +629,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          error = e.toString();
+          error = friendlyError(e);
           busy = false;
         });
       }
@@ -588,65 +637,73 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Kiểm đếm · nhận hàng'),
-    content: SizedBox(
-      width: 650,
-      height: 450,
-      child: Column(
-        children: [
-          const Text(
-            'Nhập số thực nhận cho mọi món, kể cả 0. Thiếu/dư phải giải thích rõ; số nhận chỉ được ghi một lần, không tự sửa tồn nguồn.',
-          ),
-          Expanded(
-            child: ListView(
-              children: [
-                for (final i in items)
-                  ListTile(
-                    title: Text('${i['name']} · ${i['size']} · ${i['color']}'),
-                    subtitle: Text('Đã xuất ${i['quantity']} ${i['unit']}'),
-                    trailing: SizedBox(
-                      width: 110,
-                      child: TextField(
-                        controller: amounts[i['variant_id']],
-                        enabled: !busy,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        maxLength: 6,
-                        decoration: InputDecoration(
-                          labelText: 'Thực nhận ${i['size']}',
-                          counterText: '',
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: AlertDialog(
+      title: const Text('Kiểm đếm · nhận hàng'),
+      content: SizedBox(
+        width: 650,
+        height: 450,
+        child: Column(
+          children: [
+            const Text(
+              'Nhập số thực nhận cho mọi món, kể cả 0. Thiếu/dư phải giải thích rõ; số nhận chỉ được ghi một lần, không tự sửa tồn nguồn.',
+            ),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final i in items)
+                    ListTile(
+                      title: Text(
+                        '${i['name']} · ${i['size']} · ${i['color']}',
+                      ),
+                      subtitle: Text('Đã xuất ${i['quantity']} ${i['unit']}'),
+                      trailing: SizedBox(
+                        width: 110,
+                        child: TextField(
+                          controller: amounts[i['variant_id']],
+                          enabled: !busy,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          maxLength: 6,
+                          decoration: InputDecoration(
+                            labelText: 'Thực nhận ${i['size']}',
+                            counterText: '',
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          TextField(
-            controller: reason,
-            enabled: !busy,
-            maxLength: 200,
-            decoration: const InputDecoration(
-              labelText: 'Lý do nhận / chênh lệch (bắt buộc)',
+            TextField(
+              controller: reason,
+              enabled: !busy,
+              maxLength: 200,
+              decoration: const InputDecoration(
+                labelText: 'Lý do nhận / chênh lệch (bắt buộc)',
+              ),
             ),
-          ),
-          if (error != null)
-            Text(error!, style: const TextStyle(color: Colors.red)),
-        ],
+            if (error != null)
+              Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+          ],
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context),
+          child: const Text('Quay lại'),
+        ),
+        FilledButton(
+          onPressed: busy ? null : save,
+          child: Text(busy ? 'Đang ghi…' : 'Xác nhận nhận hàng'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context),
-        child: const Text('Quay lại'),
-      ),
-      FilledButton(
-        onPressed: busy ? null : save,
-        child: Text(busy ? 'Đang ghi…' : 'Xác nhận nhận hàng'),
-      ),
-    ],
   );
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/auth/permissions.dart';
 import '../../core/local_service.dart';
 import '../devices/device_enrollment_page.dart';
+import '../../core/friendly_error.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({
@@ -56,7 +57,7 @@ class _LoginPageState extends State<LoginPage> {
     } catch (e) {
       widget.service.syncEngine?.api.cancelPendingLogin();
       if (mounted) {
-        setState(() => error = e.toString().replaceFirst('Bad state: ', ''));
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => busy = false);

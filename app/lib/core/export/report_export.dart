@@ -85,7 +85,7 @@ Future<Uint8List> buildReportPdf(
             fontWeight: pw.FontWeight.bold,
           ),
           cellStyle: const pw.TextStyle(fontSize: 9),
-          headerDecoration:const pw.BoxDecoration(color:PdfColors.blue50),
+          headerDecoration: const pw.BoxDecoration(color: PdfColors.blue50),
           cellPadding: const pw.EdgeInsets.all(4),
         ),
       ],

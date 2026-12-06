@@ -2,8 +2,10 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/format.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/money.dart';
+import '../../core/friendly_error.dart';
 
 class WebPayrollPage extends StatefulWidget {
   const WebPayrollPage({super.key, required this.api});
@@ -20,6 +22,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
   Map<String, Object?>? quote;
   String? employee, error;
   String rosterCursor = '', historyCursor = '';
+  String? historyEmployee, historyMonth;
   bool busy = false, moreEmployees = false, moreHistory = false;
   @override
   void initState() {
@@ -52,7 +55,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -60,7 +63,8 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
 
   Future<void> load({bool preview = false, bool next = false}) async {
     if (busy || employee == null) return;
-    if (!RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(month.text.trim())) {
+    final requestedEmployee = employee!, requestedMonth = month.text.trim();
+    if (!RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(requestedMonth)) {
       setState(() => error = 'Kỳ lương dạng YYYY-MM.');
       return;
     }
@@ -73,9 +77,13 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
     try {
       final query = Uri(
         queryParameters: {
-          'employee_id': employee!,
-          'month': month.text.trim(),
-          if (next) 'cursor': historyCursor,
+          'employee_id': requestedEmployee,
+          'month': requestedMonth,
+          if (!preview &&
+              next &&
+              requestedEmployee == historyEmployee &&
+              requestedMonth == historyMonth)
+            'cursor': historyCursor,
         },
       ).query;
       final data = await widget.api.send(
@@ -89,18 +97,19 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
             rows = (data['rows'] as List).cast<Map<String, dynamic>>();
             historyCursor = data['cursor'] as String;
             moreHistory = data['has_more'] == true;
+            historyEmployee = requestedEmployee;
+            historyMonth = requestedMonth;
           }
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
-  String money(Object? value) =>
-      '${formatWholeVnd(BigInt.parse(value.toString()))} đ';
+  String money(Object? value) => formatWholeVnd(BigInt.parse(value.toString()));
   Widget totals(Map totals) => Wrap(
     spacing: 16,
     runSpacing: 8,
@@ -187,7 +196,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
               children: [
                 const Text('DỰ TÍNH · Chưa phải phiếu lương'),
                 Text(
-                  '${quote!['employee_name']} · ${quote!['period_start']} → ${quote!['period_end']}',
+                  '${quote!['employee_name']} · ${quote!['period_start']} đến ${quote!['period_end']}',
                 ),
                 totals(quote!['totals'] as Map),
                 const Text(
@@ -213,7 +222,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
                       : 'Đã chốt',
                 ),
                 totals(jsonDecode(r['totals_json'] as String) as Map),
-                Text('Chốt lúc ${r['created_at']}'),
+                Text('Chốt lúc ${formatDateTime(r['created_at'])}'),
               ],
             ),
           ),

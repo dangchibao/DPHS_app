@@ -12,6 +12,8 @@ import '../pos/sales_service.dart';
 import '../pos/document_pdf.dart';
 import 'tailoring_rule.dart';
 import 'tailoring_service.dart';
+import '../../core/friendly_error.dart';
+import '../../core/format.dart';
 
 final _vnd = NumberFormat.currency(
   locale: 'vi_VN',
@@ -75,9 +77,8 @@ class _TailoringPageState extends State<TailoringPage> {
   };
   void message(Object e) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Bad state: ', ''))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(friendlyError(e))));
     }
   }
 
@@ -322,7 +323,12 @@ class _TailoringPageState extends State<TailoringPage> {
                       title: const Text('Đang áp dụng'),
                     ),
                     if (error != null)
-                      Text(error!, style: const TextStyle(color: Colors.red)),
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -368,7 +374,7 @@ class _TailoringPageState extends State<TailoringPage> {
                           if (context.mounted) Navigator.pop(context);
                         } catch (e) {
                           setDialog(() {
-                            error = e.toString();
+                            error = friendlyError(e);
                             saving = false;
                           });
                         }
@@ -696,7 +702,12 @@ class _TailoringPageState extends State<TailoringPage> {
                             : (v) => setDialog(() => method = v.single),
                       ),
                       if (error != null)
-                        Text(error!, style: const TextStyle(color: Colors.red)),
+                        Text(
+                          error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -740,7 +751,7 @@ class _TailoringPageState extends State<TailoringPage> {
                             if (context.mounted) Navigator.pop(context);
                           } catch (e) {
                             setDialog(() {
-                              error = e.toString();
+                              error = friendlyError(e);
                               saving = false;
                             });
                           }
@@ -778,10 +789,19 @@ class _TailoringPageState extends State<TailoringPage> {
         context: context,
         builder: (context) => StatefulBuilder(
           builder: (context, setDialog) => AlertDialog(
-            title: Text('${row['code']} → ${tailoringStatuses[next]}'),
+            title: Text(
+              '${row['code']}: chuyển sang ${tailoringStatuses[next]}',
+            ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  next == 3 && (row['debt'] as int) > 0
+                      ? 'Khách còn nợ ${_vnd.format(row['debt'])}. Thu tiền ở mục Đặt cọc & công nợ. Trạng thái không quay lại được.'
+                      : 'Trạng thái chỉ chuyển tiếp, không quay lại được.',
+                ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: reason,
                   enabled: !saving,
@@ -790,7 +810,12 @@ class _TailoringPageState extends State<TailoringPage> {
                   ),
                 ),
                 if (error != null)
-                  Text(error!, style: const TextStyle(color: Colors.red)),
+                  Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
               ],
             ),
             actions: [
@@ -813,7 +838,7 @@ class _TailoringPageState extends State<TailoringPage> {
                         } catch (e) {
                           setDialog(() {
                             saving = false;
-                            error = e.toString();
+                            error = friendlyError(e);
                           });
                         }
                       },
@@ -834,7 +859,7 @@ class _TailoringPageState extends State<TailoringPage> {
     future: future,
     builder: (context, snapshot) {
       if (snapshot.hasError) {
-        return Center(child: Text('${snapshot.error}'));
+        return Center(child: Text(friendlyError(snapshot.error!)));
       }
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
@@ -907,8 +932,30 @@ class _TailoringPageState extends State<TailoringPage> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     Text('${row['customer_name']} · ${row['phone']}'),
-                    Text(
-                      'Hẹn trả: ${(jsonDecode(row['metadata_json'] as String) as Map)['tailoring']['due_date']}',
+                    Builder(
+                      builder: (context) {
+                        final dueDate = (jsonDecode(
+                          row['metadata_json'] as String,
+                        ) as Map)['tailoring']['due_date'];
+                        final today = widget.service
+                            .clock()
+                            .toUtc()
+                            .add(const Duration(hours: 7))
+                            .toIso8601String()
+                            .substring(0, 10);
+                        final late =
+                            (row['status'] as int) < 3 &&
+                            '$dueDate'.compareTo(today) < 0;
+                        return Text(
+                          'Hẹn trả: ${formatDate(dueDate)}${late ? ' · Quá hẹn' : ''}',
+                          style: late
+                              ? TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                  fontWeight: FontWeight.w700,
+                                )
+                              : null,
+                        );
+                      },
                     ),
                     Text(
                       'Tổng ${_vnd.format(row['total'])} · Còn nợ ${_vnd.format(row['debt'])}',
@@ -939,7 +986,7 @@ class _TailoringPageState extends State<TailoringPage> {
                           FilledButton.tonal(
                             onPressed: () => advance(row),
                             child: Text(
-                              '→ ${tailoringStatuses[(row['status'] as int) + 1]}',
+                              'Sang: ${tailoringStatuses[(row['status'] as int) + 1]}',
                             ),
                           ),
                       ],

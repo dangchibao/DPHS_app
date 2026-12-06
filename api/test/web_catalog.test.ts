@@ -60,6 +60,29 @@ function body(f: ReturnType<typeof setup>) {
     ],
   };
 }
+function addVariants(f: ReturnType<typeof setup>, count: number) {
+  const insert = f.sqlite.prepare(
+    "INSERT INTO product_variants(id,product_id,sku,size,color,unit,cost,price,updated_at) VALUES(?,'p1',?,?,'Trắng','cái',50000,100000,?)",
+  );
+  const ids: string[] = [];
+  for (let n = 1; n <= count; n++) {
+    const suffix = String(n).padStart(4, "0");
+    const variant = `bulk-${suffix}`;
+    insert.run(variant, `SKU-BULK-${suffix}`, suffix, stamp);
+    ids.push(variant);
+  }
+  return ids;
+}
+type CatalogPage = {
+  rows: {
+    id: string;
+    quantity: number;
+    low_stock_threshold: number;
+  }[];
+  cursor: string;
+  has_more: boolean;
+  store_id: string;
+};
 it("Web lưu danh mục/ngưỡng và audit nguyên tử, retry không lặp; giá lịch sử có snapshot", async () => {
   const f = setup();
   try {
@@ -138,6 +161,115 @@ it("Web không nhận ledger hoặc audit giả, chặn quyền thấp/issued ro
     expect(
       f.sqlite.prepare("SELECT COUNT(*) n FROM processed_mutations").get()?.n,
     ).toBe(0);
+  } finally {
+    f.sqlite.close();
+  }
+});
+it("Web đi hết danh mục hơn 200 biến thể không lặp hoặc mất bản ghi", async () => {
+  const f = setup();
+  try {
+    const expected = [...addVariants(f, 205), "v1"];
+    const seen: string[] = [];
+    let cursor = "",
+      more = true,
+      pages = 0;
+    while (more && pages < 10) {
+      const pageUrl = new URL(url);
+      pageUrl.searchParams.set("cursor", cursor);
+      const page = (await (
+        await webCatalog(f.db, f.a, pageUrl)
+      ).json()) as CatalogPage;
+      expect(page.rows.length).toBeLessThanOrEqual(50);
+      expect(page.cursor > cursor).toBe(true);
+      seen.push(...page.rows.map((r) => r.id));
+      cursor = page.cursor;
+      more = page.has_more;
+      pages++;
+    }
+    expect(more).toBe(false);
+    expect(pages).toBe(5);
+    expect(seen).toEqual(expected);
+    expect(new Set(seen).size).toBe(expected.length);
+  } finally {
+    f.sqlite.close();
+  }
+});
+it("Web tìm kiếm tiến cursor qua 200 hàng không khớp, giữ dấu và không phân biệt hoa thường", async () => {
+  const f = setup();
+  try {
+    const variants = addVariants(f, 205);
+    f.sqlite
+      .prepare("UPDATE product_variants SET sku=? WHERE id=?")
+      .run("Tìm-Áo-Đích", variants[204]);
+    const search = new URL(url);
+    search.searchParams.set("search", "  TÌM-ÁO-ĐÍCH  ");
+    const first = (await (
+      await webCatalog(f.db, f.a, search)
+    ).json()) as CatalogPage;
+    expect(first.rows).toEqual([]);
+    expect(first.cursor).toBe(variants[199]);
+    expect(first.has_more).toBe(true);
+    search.searchParams.set("cursor", first.cursor);
+    const last = (await (
+      await webCatalog(f.db, f.a, search)
+    ).json()) as CatalogPage;
+    expect(last.rows.map((r) => r.id)).toEqual([variants[204]]);
+    expect(last.cursor).toBe("v1");
+    expect(last.has_more).toBe(false);
+  } finally {
+    f.sqlite.close();
+  }
+});
+it("Web lọc hàng ngừng bán và giữ tồn/ngưỡng riêng cửa hàng trong danh mục chung", async () => {
+  const f = setup();
+  try {
+    addVariants(f, 2);
+    f.sqlite.exec(`
+      UPDATE product_variants SET active=0 WHERE id='bulk-0001';
+      INSERT INTO products(id,name,category,gender,school_level,school_year,active,updated_at)
+        VALUES('inactive-product','Áo riêng','Áo sơ mi','Unisex','Tiểu học','2026–2027',0,'${stamp}');
+      INSERT INTO product_variants(id,product_id,sku,size,color,unit,cost,price,updated_at)
+        VALUES('inactive-parent-variant','inactive-product','SKU-INACTIVE','M','Trắng','cái',50000,100000,'${stamp}');
+      INSERT INTO stores VALUES('s2','NT-CN02','CN02',1,'${stamp}');
+      INSERT INTO devices(id,store_id,code,name,status,created_at,kind)
+        VALUES('d2','s2','B2','Máy CN02','approved','${stamp}','native'),
+              ('web2','s2','W2','Web CN02','approved','${stamp}','web');
+      INSERT INTO stock_movements VALUES
+        ('stock-s1','s1','d1','v1',7,'receipt',NULL,'Tồn thử CN01','u1','${stamp}'),
+        ('stock-s2','s2','d2','v1',80,'receipt',NULL,'Tồn thử CN02','u1','${stamp}');
+      INSERT INTO stock_threshold_rules VALUES
+        ('threshold-s1','s1','d1','u1','v1',3,'${stamp}|d1|threshold-s1','${stamp}'),
+        ('threshold-s2','s2','d2','u1','v1',20,'${stamp}|d2|threshold-s2','${stamp}');
+    `);
+    const active = (await (
+      await webCatalog(
+        f.db,
+        f.a,
+        new URL(`${url}?search=${encodeURIComponent("ÁO")}`),
+      )
+    ).json()) as CatalogPage;
+    expect(active.rows.map((r) => r.id)).toEqual(["bulk-0002", "v1"]);
+    expect(active.rows.find((r) => r.id === "v1")).toMatchObject({
+      quantity: 7,
+      low_stock_threshold: 3,
+    });
+    const all = (await (
+      await webCatalog(f.db, f.a, new URL(`${url}?inactive=1`))
+    ).json()) as CatalogPage;
+    expect(all.rows.map((r) => r.id)).toEqual([
+      "bulk-0001",
+      "bulk-0002",
+      "inactive-parent-variant",
+      "v1",
+    ]);
+    const otherStore = (await (
+      await webCatalog(f.db, { ...f.a, store_id: "s2", device_id: "web2" }, url)
+    ).json()) as CatalogPage;
+    expect(otherStore.store_id).toBe("s2");
+    expect(otherStore.rows.find((r) => r.id === "v1")).toMatchObject({
+      quantity: 80,
+      low_stock_threshold: 20,
+    });
   } finally {
     f.sqlite.close();
   }

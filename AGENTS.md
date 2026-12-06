@@ -3,6 +3,11 @@
 - Stack cố định: Flutter/Dart, Riverpod, Drift/SQLite, Workers TypeScript, D1. Không Firebase.
 - Giao diện tiếng Việt; tiền nguyên VND. Windows/Android offline-first; Web/PWA quản lý online, không POS offline.
 - Phân loại LEVEL 1/2/3 trước nhiệm vụ. Chỉ đọc file liên quan; kiểm thử phù hợp, không sửa module ngoài phạm vi.
+- LEVEL 1: chỉnh sửa nhỏ, xử lý nhanh; LEVEL 2: hoàn thiện module và test phần ảnh hưởng; LEVEL 3: thiết kế/điều tra trước với đồng bộ, bảo mật, tồn kho và dữ liệu. Không tuyên bố đổi model nếu môi trường chưa đổi thật; không dừng chỉ để yêu cầu đổi model.
+- Dùng code/component/test hiện có, không đọc lại toàn repo hoặc chạy lại toàn bộ test khi không có thay đổi/rủi ro mới. Ưu tiên an toàn dữ liệu, tính đúng đắn rồi hiệu quả/tốc độ/hạn mức.
+- Master prompt 22/11/2026: tiếp tục dự án hiện có, đối chiếu code/test thực tế với tài liệu; hoàn thiện việc đang dở trước. Kiểm tra tool/skill/MCP có thật, không giả vờ dùng hoặc cài dịch vụ trả phí. Chỉ chia agent khi phần việc độc lập, không cho hai agent sửa cùng file/vùng chức năng. Tính năng hoàn toàn mới phải đề xuất trước.
+- Không tự tạo commit/push/deploy cho nhiệm vụ mới khi chưa có yêu cầu; các lần cấp phép và thao tác cũ được ghi bên dưới là lịch sử, không suy thành quyền vô hạn. Duy trì tài liệu tiến độ hiện có; báo ngắn việc hoàn thành, công cụ thực dùng, file đổi, kiểm thử, lỗi còn và ưu tiên tiếp theo.
+- Ưu tiên hiện hành: kiểm thử Web trước, không chạy Android Emulator. Dùng database/thiết bị QA riêng cho thao tác ghi; không dùng dữ liệu thật hoặc claim trình duyệt chủ để thử.
 - Người dùng đã duyệt toàn bộ kế hoạch ngày 15/11/2026 và cho phép tiếp tục các phase không cần hỏi lại. Báo cáo sau phase, cập nhật tài liệu; chỉ yêu cầu người dùng khi thật sự cần thông tin/thao tác ngoài môi trường.
 - Không push GitHub, triển khai cloud, thay đổi production hoặc kích hoạt dịch vụ trả phí khi chưa được phép riêng.
 - Ngày 17/11/2026, sau khi đăng nhập Cloudflare, người dùng yêu cầu tiếp tục phần còn lại không hỏi duyệt: đã cho tiến hành staging riêng và ký APK trên máy này. Tiếp tục kiểm chứng/cấu hình staging trong phạm vi đó; không suy ra quyền thay production đã có, push GitHub hoặc bật subscription/thanh toán.

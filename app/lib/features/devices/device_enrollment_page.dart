@@ -4,6 +4,7 @@ import '../../core/local_service.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/auth/device_identity.dart';
 import 'device_enrollment_service.dart';
+import '../../core/friendly_error.dart';
 
 class DeviceEnrollmentPage extends StatefulWidget {
   const DeviceEnrollmentPage({
@@ -42,7 +43,7 @@ class _DeviceEnrollmentPageState extends State<DeviceEnrollmentPage> {
       await widget.service.db.close();
       if (mounted) widget.onComplete();
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       api.client.close();
       if (mounted) setState(() => busy = false);

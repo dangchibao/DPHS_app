@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/format.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/auth/permissions.dart';
 import 'personnel_service.dart';
+import '../../core/friendly_error.dart';
 
 class StaffHandoffsPage extends StatefulWidget {
   const StaffHandoffsPage({super.key, required this.api, this.sync});
@@ -44,7 +46,7 @@ class _StaffHandoffsPageState extends State<StaffHandoffsPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -110,7 +112,7 @@ class _StaffHandoffsPageState extends State<StaffHandoffsPage> {
       );
       await load(sync: true);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       reason.dispose();
       if (mounted) setState(() => busy = false);
@@ -196,7 +198,7 @@ class _StaffHandoffsPageState extends State<StaffHandoffsPage> {
                         subtitle: Text(
                           d['acked_at'] == null
                               ? 'Chờ xác nhận${d['device_status'] == 'revoked' ? ' · Máy đã thu hồi, cần khôi phục/đối soát dữ liệu' : ''}'
-                              : 'Đã xác nhận ${d['acked_at']}',
+                              : 'Đã xác nhận ${formatDateTime(d['acked_at'])}',
                         ),
                       ),
                     if (pending) ...[

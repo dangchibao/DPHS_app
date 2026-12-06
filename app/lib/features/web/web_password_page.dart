@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'web_session.dart';
+import '../../core/friendly_error.dart';
 
 class WebPasswordPage extends StatefulWidget {
   const WebPasswordPage({super.key, required this.session});
@@ -50,7 +51,7 @@ class _WebPasswordPageState extends State<WebPasswordPage> {
         'Đã đổi mật khẩu. Đăng nhập lại bằng mật khẩu mới.',
       );
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }

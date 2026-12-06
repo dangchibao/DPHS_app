@@ -6,6 +6,7 @@ import '../../core/sync/cloud_api.dart';
 
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
+import '../../core/friendly_error.dart';
 
 class ManagementPage extends StatefulWidget {
   const ManagementPage({super.key, required this.service})
@@ -65,7 +66,7 @@ class _ManagementPageState extends State<ManagementPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -122,7 +123,7 @@ class _ManagementPageState extends State<ManagementPage> {
       }
       await load();
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }

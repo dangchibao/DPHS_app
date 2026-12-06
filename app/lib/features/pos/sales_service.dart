@@ -444,11 +444,30 @@ extension SalesService on LocalService {
     });
   }
 
-  Future<List<Map<String, Object?>>> invoices() {
+  /// [day] là ngày theo giờ Việt Nam; issued_at lưu ISO UTC nên so sánh chuỗi.
+  Future<List<Map<String, Object?>>> invoices({
+    String search = '',
+    DateTime? day,
+  }) {
     require(Permission.sell);
+    final term = search.trim().toUpperCase();
+    final from = day == null
+        ? null
+        : DateTime.utc(
+            day.year,
+            day.month,
+            day.day,
+          ).subtract(const Duration(hours: 7));
     return db.rows(
-      '''SELECT d.*,COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.store_id=d.store_id AND p.document_id=d.id AND p.direction='receive'),0) AS paid,EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') AS cancelled FROM documents d WHERE d.store_id=? AND d.type='HD' ORDER BY d.issued_at DESC LIMIT 300''',
-      [storeId],
+      '''SELECT d.*,COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.store_id=d.store_id AND p.document_id=d.id AND p.direction='receive'),0) AS paid,EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') AS cancelled FROM documents d WHERE d.store_id=? AND d.type='HD' ${term.isEmpty ? '' : 'AND instr(upper(d.code),?)>0'} ${from == null ? '' : 'AND d.issued_at>=? AND d.issued_at<?'} ORDER BY d.issued_at DESC LIMIT 300''',
+      [
+        storeId,
+        if (term.isNotEmpty) term,
+        if (from != null) ...[
+          from.toIso8601String(),
+          from.add(const Duration(days: 1)).toIso8601String(),
+        ],
+      ],
     );
   }
 

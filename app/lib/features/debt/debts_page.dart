@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import '../../core/local_service.dart';
 import '../audit/document_audit_button.dart';
 import 'debt_service.dart';
+import '../../core/friendly_error.dart';
+import '../../core/format.dart';
 
 class DebtsPage extends StatefulWidget {
   const DebtsPage({super.key, required this.service});
@@ -14,6 +16,7 @@ class DebtsPage extends StatefulWidget {
 
 class _DebtsPageState extends State<DebtsPage> {
   bool overdue = false;
+  String query = '';
   late Future<List<Map<String, Object?>>> data;
   final money = NumberFormat.currency(
     locale: 'vi_VN',
@@ -125,10 +128,7 @@ class _DebtsPageState extends State<DebtsPage> {
                       } catch (e) {
                         if (dialog.mounted) {
                           setDialog(() {
-                            error = e.toString().replaceFirst(
-                              'Bad state: ',
-                              '',
-                            );
+                            error = friendlyError(e);
                             busy = false;
                           });
                         }
@@ -164,7 +164,7 @@ class _DebtsPageState extends State<DebtsPage> {
                       '${money.format(p['amount'])} · ${p['method'] == 'cash' ? 'Tiền mặt' : 'Chuyển khoản'}',
                     ),
                     subtitle: Text(
-                      '${p['created_at']} · ${p['display_name']}\n${p['note']}',
+                      '${formatDateTime(p['created_at'])} · ${p['display_name']}\n${p['note']}',
                     ),
                   ),
                 for (final credit in credits)
@@ -174,7 +174,7 @@ class _DebtsPageState extends State<DebtsPage> {
                       'Cấn nợ ${money.format(-(credit['amount'] as int))}',
                     ),
                     subtitle: Text(
-                      '${credit['code']} · ${credit['created_at']}',
+                      '${credit['code']} · ${formatDateTime(credit['created_at'])}',
                     ),
                   ),
               ],
@@ -191,7 +191,7 @@ class _DebtsPageState extends State<DebtsPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
       }
     }
   }
@@ -225,23 +225,41 @@ class _DebtsPageState extends State<DebtsPage> {
           'Thu offline trên thiết bị lập hóa đơn. Mỗi lần thu có nhật ký riêng.',
         ),
         const SizedBox(height: 12),
+        TextField(
+          onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
+          decoration: const InputDecoration(
+            labelText: 'Tìm tên khách, số điện thoại hoặc mã hóa đơn',
+            prefixIcon: Icon(Icons.search),
+          ),
+        ),
+        const SizedBox(height: 12),
         Expanded(
           child: FutureBuilder(
             future: data,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
-                return Center(child: Text('${snapshot.error}'));
+                return Center(child: Text(friendlyError(snapshot.error!)));
               }
               if (!snapshot.hasData) {
                 return const Center(child: CircularProgressIndicator());
               }
-              final rows = snapshot.data!;
+              final rows = [
+                for (final r in snapshot.data!)
+                  if ('${r['name']} ${r['phone']} ${r['code']}'
+                      .toLowerCase()
+                      .contains(query))
+                    r,
+              ];
               if (rows.isEmpty) {
                 return const Center(
                   child: Text('Không có công nợ trong danh sách này.'),
                 );
               }
-              return ListView.separated(
+              final total = rows.fold<int>(
+                0,
+                (a, r) => a + (r['balance'] as int),
+              );
+              final list = ListView.separated(
                 itemCount: rows.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, i) {
@@ -257,7 +275,9 @@ class _DebtsPageState extends State<DebtsPage> {
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           const SizedBox(height: 8),
-                          Text('${r['phone']} · Hạn trả ${r['due_date']}'),
+                          Text(
+                            '${r['phone']} · Hạn trả ${formatDate(r['due_date'])}',
+                          ),
                           Text(
                             'Còn nợ ${money.format(r['balance'])}',
                             style: TextStyle(
@@ -266,6 +286,13 @@ class _DebtsPageState extends State<DebtsPage> {
                               fontWeight: FontWeight.bold,
                             ),
                           ),
+                          if (r['device_id'] != widget.service.deviceId)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                'Thu tiền tại máy đã lập hóa đơn này.',
+                              ),
+                            ),
                           Wrap(
                             spacing: 8,
                             children: [
@@ -293,6 +320,19 @@ class _DebtsPageState extends State<DebtsPage> {
                     ),
                   );
                 },
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '${rows.length} khoản · Tổng còn nợ ${money.format(total)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Expanded(child: list),
+                ],
               );
             },
           ),

@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s scripts -p "test_cloud_*.py" -v
+      - run: python -m unittest discover -s scripts -p "test_web_session_http_probe.py" -v
   flutter:
     runs-on: windows-latest
     steps:
@@ -35,6 +36,8 @@ jobs:
       - run: flutter test
         working-directory: app
       - run: python scripts/crash_recovery_test.py
+      - run: python -m unittest discover -s scripts -p "test_web_package.py" -v
+      - run: python -m unittest discover -s scripts -p "test_dev_launcher.py" -v
       - run: flutter build windows --release
         working-directory: app
       - run: flutter build web --release

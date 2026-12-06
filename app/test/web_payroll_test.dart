@@ -8,6 +8,53 @@ import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
 import 'package:ngoc_thanh_pos/features/web/web_payroll_page.dart';
 
 void main() {
+  for (final changeMonth in [false, true]) {
+    testWidgets(
+      'Lịch sử tiếp ${changeMonth ? 'đổi kỳ không dùng cursor cũ' : 'cùng kỳ giữ cursor'}',
+      (tester) async {
+        final calls = <Uri>[];
+        final api = CloudApi(
+          'https://fixture.test',
+          client: MockClient((req) async {
+            calls.add(req.url);
+            final data = req.url.queryParameters.containsKey('employee_id')
+                ? {'rows': [], 'cursor': 'old-period-last-id', 'has_more': true}
+                : {
+                    'employees': [
+                      {'id': 'u1', 'display_name': 'QA', 'active': 1},
+                    ],
+                    'cursor': 'u1',
+                    'has_more': false,
+                  };
+            return http.Response(jsonEncode(data), 200);
+          }),
+        );
+        addTearDown(api.close);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: WebPayrollPage(api: api)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '2026-11');
+        await tester.tap(find.text('Xem kỳ lương'));
+        await tester.pumpAndSettle();
+        if (changeMonth) {
+          await tester.enterText(find.byType(TextField), '2026-10');
+        }
+        await tester.tap(find.text('Lịch sử tiếp'));
+        await tester.pumpAndSettle();
+        expect(
+          calls.last.queryParameters['month'],
+          changeMonth ? '2026-10' : '2026-11',
+        );
+        expect(
+          calls.last.queryParameters['cursor'],
+          changeMonth ? isNull : 'old-period-last-id',
+        );
+      },
+    );
+  }
   testWidgets(
     'Web xem lương mobile hiển thị đúng hoa hồng/thưởng và chặn kỳ sai trước API',
     (tester) async {
@@ -61,6 +108,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('12.345'), findsOneWidget);
       expect(find.textContaining('67.890'), findsOneWidget);
+      expect(find.text('Hoa hồng: 12.345 đ'), findsOneWidget);
+      expect(find.text('Tổng lương: 280.235 đ'), findsOneWidget);
+      expect(find.textContaining('đ đ'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.enterText(find.byType(TextField), 'bad');
       await tester.tap(find.text('Xem kỳ lương'));

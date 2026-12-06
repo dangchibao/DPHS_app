@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/date_field.dart';
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import '../../core/money.dart';
 import '../../core/export/report_export.dart';
 import 'report_service.dart';
+import '../../core/friendly_error.dart';
 
 class ReportsPage extends StatefulWidget {
   const ReportsPage({super.key, required this.service});
@@ -66,7 +68,7 @@ class _ReportsPageState extends State<ReportsPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -113,7 +115,7 @@ class _ReportsPageState extends State<ReportsPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e.toString());
+        setState(() => error = friendlyError(e));
       }
     } finally {
       if (mounted) {
@@ -148,22 +150,18 @@ class _ReportsPageState extends State<ReportsPage> {
           children: [
             SizedBox(
               width: 180,
-              child: TextField(
+              child: DateField(
                 controller: from,
+                label: 'Từ ngày',
                 enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: 'Từ ngày YYYY-MM-DD',
-                ),
               ),
             ),
             SizedBox(
               width: 180,
-              child: TextField(
+              child: DateField(
                 controller: to,
+                label: 'Đến ngày',
                 enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: 'Đến ngày YYYY-MM-DD',
-                ),
               ),
             ),
             SizedBox(
@@ -172,7 +170,8 @@ class _ReportsPageState extends State<ReportsPage> {
                 controller: year,
                 enabled: !busy,
                 decoration: const InputDecoration(
-                  labelText: 'Năm học (để trống = tất cả)',
+                  labelText: 'Năm học',
+                  hintText: 'Trống = tất cả',
                 ),
               ),
             ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/sync/cloud_api.dart';
+import '../../core/friendly_error.dart';
 
 class CloudUsagePage extends StatefulWidget {
   const CloudUsagePage({super.key, required this.api, this.compact = false});
@@ -44,7 +45,7 @@ class _CloudUsagePageState extends State<CloudUsagePage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }

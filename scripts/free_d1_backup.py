@@ -1,5 +1,6 @@
 """Export an approved D1 database to encrypted LOCAL storage, without R2/AWS."""
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import json
 import os
@@ -10,6 +11,21 @@ import tempfile
 import time
 
 import cloud_backup as backup
+
+
+BACKUP_STEPS = frozenset({'prepare', 'lock', 'export', 'bundle', 'verify_bundle',
+                          'encrypt', 'persist', 'readback', 'sidecar', 'cleanup'})
+
+
+@contextmanager
+def backup_step(name):
+    try:
+        yield
+    except Exception as error:
+        # Preserve exception types and the closest step; never expose CLI output.
+        if not hasattr(error, 'backup_step'):
+            error.backup_step = name
+        raise
 
 
 def private_destination(path):
@@ -52,7 +68,9 @@ def run(config_path, destination, public_key_path, fingerprint, *, execute=False
     lock = destination / '.backup.lock'
     started = time.monotonic()
     # Exclusive lock also protects manual runs from overlapping a scheduled run.
-    with lock.open('xb') as lock_file:
+    with backup_step('lock'):
+        lock_file = lock.open('xb')
+    with lock_file:
         try:
             now = dt.datetime.now(dt.timezone.utc)
             target = destination / (now.strftime('%Y%m%dT%H%M%SZ') + '.tar.gz.gpg')
@@ -68,30 +86,37 @@ def run(config_path, destination, public_key_path, fingerprint, *, execute=False
                                       'database_id': database}]}), encoding='utf-8')
                 sql = folder / 'database.sql'
                 npx = shutil.which('npx') or 'npx'
-                backup.command([npx, '--no-install', 'wrangler', 'd1', 'export',
-                                'backup-target', '--remote', '--skip-confirmation',
-                                '--config', str(export_config), '--output', str(sql)],
-                               cwd=backup.ROOT / 'api')
+                with backup_step('export'):
+                    backup.command([npx, '--no-install', 'wrangler', 'd1', 'export',
+                                    'backup-target', '--remote', '--skip-confirmation',
+                                    '--config', str(export_config), '--output', str(sql)],
+                                   cwd=backup.ROOT / 'api')
                 archive = folder / 'database.tar.gz'
-                manifest = backup.make_bundle(sql, archive, now)
-                backup.verify_bundle(archive)
+                with backup_step('bundle'):
+                    manifest = backup.make_bundle(sql, archive, now)
+                with backup_step('verify_bundle'):
+                    backup.verify_bundle(archive)
                 encrypted = folder / 'database.gpg'
-                backup.encrypt(archive, encrypted, public_key, fingerprint)
-                size = encrypted.stat().st_size
-                if size == 0 or used + size + 66 > budget:
-                    raise ValueError('Vượt ngân sách ổ đĩa; không công nhận bản mới.')
-                checksum = backup.digest(encrypted)
-                with encrypted.open('rb') as source, target.open('xb') as output:
-                    shutil.copyfileobj(source, output)
-                    output.flush()
-                    os.fsync(output.fileno())
+                with backup_step('encrypt'):
+                    backup.encrypt(archive, encrypted, public_key, fingerprint)
+                with backup_step('persist'):
+                    size = encrypted.stat().st_size
+                    if size == 0 or used + size + 66 > budget:
+                        raise ValueError('Vượt ngân sách ổ đĩa; không công nhận bản mới.')
+                    checksum = backup.digest(encrypted)
+                    with encrypted.open('rb') as source, target.open('xb') as output:
+                        shutil.copyfileobj(source, output)
+                        output.flush()
+                        os.fsync(output.fileno())
                 # Read back the stored bytes before writing the completion marker.
-                if backup.digest(target) != checksum:
-                    raise ValueError('Checksum sau ghi không khớp; không công nhận bản mới.')
-                with sidecar.open('x', encoding='ascii') as output:
-                    output.write(checksum + '\n')
-                    output.flush()
-                    os.fsync(output.fileno())
+                with backup_step('readback'):
+                    if backup.digest(target) != checksum:
+                        raise ValueError('Checksum sau ghi không khớp; không công nhận bản mới.')
+                with backup_step('sidecar'):
+                    with sidecar.open('x', encoding='ascii') as output:
+                        output.write(checksum + '\n')
+                        output.flush()
+                        os.fsync(output.fileno())
                 return {'status': 'success', 'mode': 'local_encrypted_no_r2',
                         'created_at': now.isoformat(), 'database_id': database,
                         'schema_version': manifest['schema_version'],
@@ -103,8 +128,9 @@ def run(config_path, destination, public_key_path, fingerprint, *, execute=False
                         'duration_seconds': round(time.monotonic() - started, 1)}
         finally:
             # Only this run's exclusive lock; never recurse or delete backups.
-            lock_file.close()
-            lock.unlink()
+            with backup_step('cleanup'):
+                lock_file.close()
+                lock.unlink()
 
 
 def main():
@@ -118,10 +144,14 @@ def main():
     parser.add_argument('--report', required=True, type=Path)
     args = parser.parse_args()
     try:
-        result = run(args.config, args.destination, args.public_key, args.fingerprint,
-                     execute=args.execute_cloud, budget=args.budget_bytes)
+        with backup_step('prepare'):
+            result = run(args.config, args.destination, args.public_key, args.fingerprint,
+                         execute=args.execute_cloud, budget=args.budget_bytes)
     except Exception as error:
+        step = getattr(error, 'backup_step', 'unknown')
         result = {'status': 'failed', 'error_type': type(error).__name__,
+                  'failed_step': step if isinstance(step, str) and step in BACKUP_STEPS else 'unknown',
+                  'failed_at': dt.datetime.now(dt.timezone.utc).isoformat(),
                   'message': 'Backup chưa thành công; giữ nguyên bản cũ. Kiểm tra mạng, đăng nhập Cloudflare, ổ đĩa và cấu hình.'}
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')

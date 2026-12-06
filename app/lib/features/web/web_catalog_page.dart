@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/sync/cloud_api.dart';
 import '../../core/money.dart';
+import '../../core/friendly_error.dart';
 
 class WebCatalogPage extends StatefulWidget {
   const WebCatalogPage({
@@ -23,8 +24,8 @@ class WebCatalogPage extends StatefulWidget {
 class _WebCatalogPageState extends State<WebCatalogPage> {
   final search = TextEditingController();
   List<Map<String, dynamic>> rows = [];
-  String cursor = '', error = '';
-  bool busy = false, more = false, inactive = false;
+  String cursor = '', error = '', loadedSearch = '';
+  bool busy = false, more = false, inactive = false, loadedInactive = false;
   @override
   void initState() {
     super.initState();
@@ -39,6 +40,11 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
 
   Future<void> load({bool next = false}) async {
     if (busy) return;
+    final requestedSearch = search.text.trim(), requestedInactive = inactive;
+    final continuePage =
+        next &&
+        requestedSearch == loadedSearch &&
+        requestedInactive == loadedInactive;
     setState(() {
       busy = true;
       error = '';
@@ -46,9 +52,9 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
     try {
       final query = Uri(
         queryParameters: {
-          'search': search.text.trim(),
-          'inactive': inactive ? '1' : '0',
-          if (next) 'cursor': cursor,
+          'search': requestedSearch,
+          'inactive': requestedInactive ? '1' : '0',
+          if (continuePage) 'cursor': cursor,
         },
       ).query;
       final result = await widget.api.send('/web/catalog?$query');
@@ -57,10 +63,12 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
           rows = (result['rows'] as List).cast<Map<String, dynamic>>();
           cursor = result['cursor'] as String;
           more = result['has_more'] == true;
+          loadedSearch = requestedSearch;
+          loadedInactive = requestedInactive;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -132,13 +140,14 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
         ),
       Expanded(
         child: ListView.builder(
+          key: ValueKey((loadedSearch, loadedInactive, cursor)),
           itemCount: rows.length,
           itemBuilder: (context, i) {
             final r = rows[i];
             return ListTile(
               title: Text('${r['name']} · ${r['size']} · ${r['color']}'),
               subtitle: Text(
-                '${r['sku']} · ${formatWholeVnd(BigInt.from(r['price'] as int))} đ\nTồn ${r['quantity']} · Cảnh báo ≤ ${r['low_stock_threshold']}${r['active'] == 0 ? ' · Ngừng bán' : ''}',
+                '${r['sku']} · ${formatWholeVnd(BigInt.from(r['price'] as int))}\nTồn ${r['quantity']} · Cảnh báo ≤ ${r['low_stock_threshold']}${r['active'] == 0 ? ' · Ngừng bán' : ''}',
               ),
               onTap: () => edit(r),
               trailing: IconButton(
@@ -331,67 +340,70 @@ class _CatalogEditorState extends State<_CatalogEditor> {
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      widget.newVariant
-          ? 'Thêm biến thể'
-          : widget.row == null
-          ? 'Thêm sản phẩm'
-          : 'Sửa sản phẩm / biến thể',
-    ),
-    content: SizedBox(
-      width: 540,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Tên, loại đồ, cấp học và năm học áp dụng cho các biến thể cùng sản phẩm tại mọi cửa hàng.',
-            ),
-            for (final entry in labels.entries)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: TextField(
-                  controller: fields[entry.key],
-                  enabled: !busy,
-                  keyboardType:
-                      [
-                        'price',
-                        'cost',
-                        'low_stock_threshold',
-                      ].contains(entry.key)
-                      ? TextInputType.number
-                      : TextInputType.text,
-                  decoration: InputDecoration(labelText: entry.value),
-                ),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: AlertDialog(
+      title: Text(
+        widget.newVariant
+            ? 'Thêm biến thể'
+            : widget.row == null
+            ? 'Thêm sản phẩm'
+            : 'Sửa sản phẩm / biến thể',
+      ),
+      content: SizedBox(
+        width: 540,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Tên, loại đồ, cấp học và năm học áp dụng cho các biến thể cùng sản phẩm tại mọi cửa hàng.',
               ),
-            SwitchListTile(
-              title: const Text('Đang bán biến thể'),
-              value: active,
-              onChanged: busy ? null : (v) => setState(() => active = v),
-            ),
-            if (error != null)
-              Text(error!, style: const TextStyle(color: Colors.red)),
-          ],
+              for (final entry in labels.entries)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: TextField(
+                    controller: fields[entry.key],
+                    enabled: !busy,
+                    keyboardType:
+                        [
+                          'price',
+                          'cost',
+                          'low_stock_threshold',
+                        ].contains(entry.key)
+                        ? TextInputType.number
+                        : TextInputType.text,
+                    decoration: InputDecoration(labelText: entry.value),
+                  ),
+                ),
+              SwitchListTile(
+                title: const Text('Đang bán biến thể'),
+                value: active,
+                onChanged: busy ? null : (v) => setState(() => active = v),
+              ),
+              if (error != null)
+                Text(error!, style: const TextStyle(color: Colors.red)),
+            ],
+          ),
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context, false),
+          child: const Text('Đóng'),
+        ),
+        FilledButton(
+          onPressed: busy ? null : save,
+          child: Text(busy ? 'Đang lưu…' : 'Lưu online'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
-        child: const Text('Đóng'),
-      ),
-      FilledButton(
-        onPressed: busy ? null : save,
-        child: Text(busy ? 'Đang lưu…' : 'Lưu online'),
-      ),
-    ],
   );
 }

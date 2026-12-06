@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/local_service.dart';
+import '../../core/friendly_error.dart';
 
 Future<Uint8List> barcodeLabelsPdf(
   Map<String, Object?> variant, {
@@ -142,7 +143,7 @@ class _BarcodeLabelsPageState extends State<BarcodeLabelsPage> {
       );
       if (mounted) setState(() => bytes = result);
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -156,7 +157,7 @@ class _BarcodeLabelsPageState extends State<BarcodeLabelsPage> {
         FutureBuilder(
           future: variants,
           builder: (context, snapshot) {
-            if (snapshot.hasError) return Text('${snapshot.error}');
+            if (snapshot.hasError) return Text(friendlyError(snapshot.error!));
             if (!snapshot.hasData) return const LinearProgressIndicator();
             return DropdownButtonFormField<String>(
               isExpanded: true,
@@ -235,7 +236,7 @@ class _BarcodeLabelsPageState extends State<BarcodeLabelsPage> {
                             filename: 'tem-ma-vach.pdf',
                           );
                         } catch (e) {
-                          if (mounted) setState(() => error = '$e');
+                          if (mounted) setState(() => error = friendlyError(e));
                         }
                       },
                 icon: const Icon(Icons.save_alt),

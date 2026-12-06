@@ -5,6 +5,7 @@ import '../../core/auth/permissions.dart';
 import 'personnel_service.dart';
 import '../../core/sync/cloud_api.dart';
 import 'staff_handoffs_page.dart';
+import '../../core/friendly_error.dart';
 
 class EmployeesPage extends StatefulWidget {
   const EmployeesPage({super.key, required this.service}) : api = null;
@@ -163,7 +164,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(e.toString())));
+              .showSnackBar(SnackBar(content: Text(friendlyError(e))));
         }
       }
     }
@@ -179,13 +180,14 @@ class _EmployeesPageState extends State<EmployeesPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Expanded(
-              child: Text(
-                'Nhân viên & phân quyền',
-                style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-              ),
+            const Text(
+              'Nhân viên & phân quyền',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
             ),
             if ((widget.api ?? widget.service?.syncEngine?.api) != null)
               IconButton(
@@ -215,7 +217,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
           child: FutureBuilder(
             future: entries,
             builder: (context, snapshot) {
-              if (snapshot.hasError) return Text('${snapshot.error}');
+              if (snapshot.hasError) {
+                return Text(friendlyError(snapshot.error!));
+              }
               if (!snapshot.hasData) {
                 return const Center(child: CircularProgressIndicator());
               }
@@ -236,6 +240,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                         '${user['username']} · ${roleLabels[Role.values.byName(user['role'] as String)]} · ${user['active'] == 1 ? 'Đang làm việc' : 'Đã khóa'}',
                       ),
                       trailing: IconButton(
+                        tooltip: 'Sửa quyền / khóa tài khoản',
                         onPressed: () => edit(user),
                         icon: const Icon(Icons.manage_accounts_outlined),
                       ),

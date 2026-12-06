@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import '../../core/export/report_export.dart';
+import '../../core/friendly_error.dart';
 
 const actionLabels = {
   'AUDIT_ARCHIVE_PREPARE': 'Chuẩn bị lưu trữ nhật ký cũ',
@@ -192,7 +193,7 @@ class _AuditPageState extends State<AuditPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -270,7 +271,7 @@ class _AuditPageState extends State<AuditPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.toString())));
+            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
       }
     }
   }

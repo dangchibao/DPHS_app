@@ -7,6 +7,21 @@ if ($versionLine -notmatch '^version: ([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$') { th
 $previewVersion, $buildNumber = $Matches[1], $Matches[2]
 $built = Get-Content -LiteralPath (Join-Path $webRoot 'version.json') -Raw | ConvertFrom-Json
 if ($built.version -ne $previewVersion -or [string]$built.build_number -ne $buildNumber) { throw 'Web build khác version source.' }
+if ($Channel -eq 'staging') {
+  $configPath = Join-Path $repoRoot 'api/wrangler.staging.local.jsonc'
+  if (!(Test-Path -LiteralPath $configPath -PathType Leaf)) { throw 'Cần cấu hình staging local trước khi đóng gói staging.' }
+  $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+  $expectedOrigin = ([string]$config.vars.ALLOWED_ORIGIN).TrimEnd('/')
+  $origin = [Uri]$expectedOrigin
+  if (!$origin.IsAbsoluteUri -or $origin.Scheme -ne 'https' -or $origin.IsLoopback -or
+      $origin.UserInfo -or $origin.GetLeftPart([UriPartial]::Authority) -ine $expectedOrigin) {
+    throw 'ALLOWED_ORIGIN staging phải là HTTPS origin hợp lệ, không localhost.'
+  }
+  $compiled = [IO.File]::ReadAllText((Join-Path $webRoot 'main.dart.js'))
+  if (!$compiled.Contains($expectedOrigin, [StringComparison]::Ordinal)) {
+    throw 'Web build chưa chứa API staging đã cấu hình. Build lại với API_URL staging; không đóng gói bản QA/localhost.'
+  }
+}
 $releaseRoot = Join-Path $repoRoot 'artifacts/releases'
 $staging = Join-Path $releaseRoot ('web-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $staging -Force | Out-Null

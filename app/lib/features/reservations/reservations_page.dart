@@ -9,6 +9,8 @@ import '../../core/auth/permissions.dart';
 import '../pos/pos_page.dart';
 import '../pos/sales_service.dart';
 import 'reservation_service.dart';
+import '../../core/friendly_error.dart';
+import '../../core/format.dart';
 
 class ReservationsPage extends StatefulWidget {
   const ReservationsPage({super.key, required this.service});
@@ -34,12 +36,21 @@ class _ReservationsPageState extends State<ReservationsPage> {
     super.dispose();
   }
 
+  bool activeOnly = true;
+
+  bool isActive(Map<String, Object?> row) =>
+      row['resolution'] == null &&
+      DateTime.parse(
+        (jsonDecode(row['metadata_json'] as String) as Map)['expires_at']
+            as String,
+      ).isAfter(widget.service.clock());
+
   Future<void> load() async {
     try {
       final data = await widget.service.reservations();
       if (mounted) setState(() => rows = data);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
@@ -56,11 +67,24 @@ class _ReservationsPageState extends State<ReservationsPage> {
     final route = DialogRoute<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Giải phóng hàng giữ'),
-        content: TextField(
-          controller: reason,
-          maxLength: 200,
-          decoration: const InputDecoration(labelText: 'Lý do bắt buộc'),
+        title: const Text('Giải phóng hàng giữ?'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Hàng trở lại tồn để bán cho khách khác. Phiếu không giao được nữa.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reason,
+                maxLength: 200,
+                decoration: const InputDecoration(labelText: 'Lý do bắt buộc'),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -80,8 +104,13 @@ class _ReservationsPageState extends State<ReservationsPage> {
       try {
         await widget.service.releaseReservation(id, reason.text);
         await load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Đã giải phóng hàng giữ.')),
+          );
+        }
       } catch (e) {
-        if (mounted) setState(() => error = e.toString());
+        if (mounted) setState(() => error = friendlyError(e));
       }
     }
     reason.dispose();
@@ -103,90 +132,137 @@ class _ReservationsPageState extends State<ReservationsPage> {
                 icon: const Icon(Icons.add),
                 label: const Text('Tạo phiếu giữ hàng'),
               ),
-            IconButton(onPressed: load, icon: const Icon(Icons.refresh)),
+            IconButton(
+              tooltip: 'Tải lại',
+              onPressed: load,
+              icon: const Icon(Icons.refresh),
+            ),
+            FilterChip(
+              label: Text(
+                'Chỉ phiếu đang giữ (${rows.where(isActive).length})',
+              ),
+              selected: activeOnly,
+              onSelected: (v) => setState(() => activeOnly = v),
+            ),
           ],
         ),
       ),
       if (error != null)
         Padding(
           padding: const EdgeInsets.all(12),
-          child: Text(error!, style: const TextStyle(color: Colors.red)),
+          child: Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
         ),
       Expanded(
-        child: ListView.builder(
-          itemCount: rows.length,
-          itemBuilder: (context, i) {
-            final row = rows[i],
-                meta = jsonDecode(row['metadata_json'] as String) as Map;
-            final own = row['device_id'] == widget.service.deviceId;
-            final active =
-                row['resolution'] == null &&
-                DateTime.parse(meta['expires_at'] as String)
-                    .isAfter(widget.service.clock());
-            final state = row['resolution'] == 'consume'
-                ? 'Đã giao'
-                : row['resolution'] == 'release'
-                ? 'Đã giải phóng'
-                : active
-                ? 'Đang giữ'
-                : 'Hết hạn';
-            final expiry = DateTime.parse(meta['expires_at'] as String)
-                .toUtc()
-                .add(const Duration(hours: 7))
-                .toString()
-                .substring(0, 16);
-            return Card(
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${row['code']} · $state',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      '${meta['customer_name']} · ${meta['phone']}\nHạn giữ: $expiry (giờ Việt Nam)${own ? '' : ' · Thiết bị khác'}',
-                    ),
-                    DocumentAuditButton(
-                      service: widget.service,
-                      documentId: row['id'] as String,
-                    ),
-                    if (active && own)
-                      Wrap(
-                        spacing: 12,
-                        children: [
-                          if (widget.service.session!.can(Permission.sell))
-                            FilledButton(
-                              onPressed: () async {
-                                await Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => Scaffold(
-                                      appBar: AppBar(
-                                        title: Text('Giao ${row['code']}'),
-                                      ),
-                                      body: PosPage(
-                                        service: widget.service,
-                                        initialReservationId:
-                                            row['id'] as String,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                                await load();
-                              },
-                              child: const Text('Giao hàng · thanh toán'),
-                            ),
-                          TextButton(
-                            onPressed: () => release(row['id'] as String),
-                            child: const Text('Giải phóng'),
-                          ),
-                        ],
-                      ),
-                  ],
+        child: Builder(
+          builder: (context) {
+            final visible = activeOnly ? rows.where(isActive).toList() : rows;
+            if (visible.isEmpty) {
+              return Center(
+                child: Text(
+                  activeOnly
+                      ? 'Không có phiếu đang giữ.'
+                      : 'Chưa có phiếu giữ hàng.',
                 ),
-              ),
+              );
+            }
+            return ListView.builder(
+              itemCount: visible.length,
+              itemBuilder: (context, i) {
+                final row = visible[i],
+                    meta = jsonDecode(row['metadata_json'] as String) as Map;
+                final own = row['device_id'] == widget.service.deviceId;
+                final active =
+                    row['resolution'] == null &&
+                    DateTime.parse(meta['expires_at'] as String)
+                        .isAfter(widget.service.clock());
+                final state = row['resolution'] == 'consume'
+                    ? 'Đã giao'
+                    : row['resolution'] == 'release'
+                    ? 'Đã giải phóng'
+                    : active
+                    ? 'Đang giữ'
+                    : 'Hết hạn';
+                final expiry = formatDateTime(meta['expires_at']);
+                final stateColor = active
+                    ? const Color(0xff15803d)
+                    : row['resolution'] == 'consume'
+                    ? const Color(0xff1763c0)
+                    : const Color(0xff64748b);
+                return Card(
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 6,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              '${row['code']}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              state,
+                              style: TextStyle(
+                                color: stateColor,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          '${meta['customer_name']} · ${meta['phone']}\nHạn giữ: $expiry${own ? '' : ' · Lập ở máy khác, chỉ giao/giải phóng tại máy đó'}',
+                        ),
+                        DocumentAuditButton(
+                          service: widget.service,
+                          documentId: row['id'] as String,
+                        ),
+                        if (active && own)
+                          Wrap(
+                            spacing: 12,
+                            children: [
+                              if (widget.service.session!.can(Permission.sell))
+                                FilledButton(
+                                  onPressed: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => Scaffold(
+                                          appBar: AppBar(
+                                            title: Text('Giao ${row['code']}'),
+                                          ),
+                                          body: PosPage(
+                                            service: widget.service,
+                                            initialReservationId:
+                                                row['id'] as String,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                    await load();
+                                  },
+                                  child: const Text('Giao hàng · thanh toán'),
+                                ),
+                              TextButton(
+                                onPressed: () => release(row['id'] as String),
+                                child: const Text('Giải phóng'),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             );
           },
         ),
@@ -221,7 +297,7 @@ class _ReservationEditorState extends State<_ReservationEditor> {
       final data = await widget.service.catalog();
       if (mounted) setState(() => catalog = data);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
@@ -253,7 +329,7 @@ class _ReservationEditorState extends State<_ReservationEditor> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          error = e.toString();
+          error = friendlyError(e);
           busy = false;
         });
       }
