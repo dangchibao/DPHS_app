@@ -32,6 +32,7 @@ import 'web_attendance_page.dart';
 import 'web_backup_page.dart';
 import 'web_combos_page.dart';
 import 'web_schools_page.dart';
+import 'web_sizes_page.dart';
 import 'web_tailoring_page.dart';
 import 'web_transfers_page.dart';
 
@@ -355,6 +356,16 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Bảng giá & khuyến mãi',
           'Giá riêng cho trường, đại lý, ưu đãi',
           () => WebPricingPage(api: s.api, canEdit: s.can(Permission.catalog)),
+        ),
+      if (s.can(Permission.catalog) ||
+          s.can(Permission.sell) ||
+          s.can(Permission.stock))
+        _Page(
+          'Kinh doanh',
+          Icons.straighten_outlined,
+          'Bảng size',
+          'Gợi ý size theo chiều cao, cân nặng',
+          () => WebSizesPage(api: s.api, canEdit: s.can(Permission.catalog)),
         ),
       if (s.can(Permission.configure))
         _Page(
