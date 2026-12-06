@@ -19,6 +19,7 @@ import 'web_customers_page.dart';
 import 'web_data.dart';
 import 'web_debts_page.dart';
 import 'web_invoices_page.dart';
+import 'web_labels_page.dart';
 import 'web_pos_page.dart';
 import 'web_pricing_page.dart';
 import 'web_pages.dart';
@@ -375,6 +376,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Phụ thu may',
           'Cách tính tiền công may riêng',
           () => WebTailoringRulesPage(api: s.api, canEdit: true),
+        ),
+      if (s.can(Permission.catalog) || s.can(Permission.stock))
+        _Page(
+          'Kinh doanh',
+          Icons.qr_code_2_outlined,
+          'In tem mã vạch',
+          'Tem giá, mã vạch cho từng mặt hàng',
+          () => WebLabelsPage(api: s.api),
         ),
       if (s.can(Permission.configure))
         _Page(

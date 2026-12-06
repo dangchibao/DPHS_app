@@ -1075,7 +1075,7 @@ export async function webStock(
   const search = limitedSearch(url);
   const rows = await db
     .prepare(
-      `SELECT v.id,v.sku,v.size,v.color,v.unit,p.name,COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
+      `SELECT v.id,v.sku,v.barcode,v.price,v.size,v.color,v.unit,p.name,COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
       COALESCE(s.low_stock_threshold,5) low_stock_threshold
       FROM product_variants v JOIN products p ON p.id=v.product_id
       LEFT JOIN stock_balances b ON b.store_id=?1 AND b.variant_id=v.id
