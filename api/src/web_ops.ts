@@ -114,12 +114,29 @@ export function limitedSearch(url: URL): string {
   return search;
 }
 
+/** Giao dịch này đã được máy chủ ghi nhận (gửi lại sau khi mất mạng). */
+export async function processed(
+  db: D1Database,
+  actor: Actor,
+  mutationId: string,
+): Promise<boolean> {
+  return (
+    (await db
+      .prepare("SELECT 1 n FROM processed_mutations WHERE store_id=? AND id=?")
+      .bind(actor.store_id, mutationId)
+      .first()) !== null
+  );
+}
+
 export async function submit(
   db: D1Database,
   actor: Actor,
   mutationId: string,
   records: SyncRecord[],
 ): Promise<void> {
+  // Gửi lại cùng mã sau khi mất mạng: không ghi lần hai, cũng không báo xung
+  // đột vì nội dung (giờ, id dòng) được dựng lại khác lần đầu.
+  if (await processed(db, actor, mutationId)) return;
   const response = await push(db, actor, {
     mutations: [{ id: mutationId, records }],
   });
@@ -188,6 +205,8 @@ export async function webSellProducts(
 // ------------------------------------------------------------- bán hàng
 
 interface Checkout {
+  school_id: string | null;
+  student_id: string | null;
   combos: { rule_id: string; picks: string[]; quantity: number }[];
   price_list_id: string | null;
   promotion_id: string | null;
@@ -253,6 +272,9 @@ function parseCheckout(body: Record<string, unknown>): Checkout {
   return {
     id: id(body.id, "Mã giao dịch"),
     combos,
+    school_id: body.school_id == null ? null : id(body.school_id, "Trường"),
+    student_id:
+      body.student_id == null ? null : id(body.student_id, "Học sinh"),
     items: [...merged].map(([variant_id, quantity]) => ({
       variant_id,
       quantity,
@@ -305,6 +327,73 @@ export async function nextCode(
     .bind(prefix.length + 1, actor.store_id, `${like(prefix).slice(1, -1)}%`)
     .first<{ n: number | null }>();
   return `${prefix}${String((last?.n ?? 0) + 1).padStart(3, "0")}`;
+}
+
+export interface SchoolSale {
+  customer_id: string;
+  school_id: string;
+  academic_year: string | null;
+  context: Record<string, unknown>;
+}
+
+/**
+ * Bán theo học sinh (phụ huynh trả) hoặc bán tập thể cho trường (công nợ của
+ * trường). Giống ngữ cảnh native để báo cáo và đối soát trường dùng chung.
+ */
+export async function schoolSaleContext(
+  db: D1Database,
+  actor: Actor,
+  schoolId: string | null,
+  studentId: string | null,
+): Promise<SchoolSale | null> {
+  if (studentId) {
+    const st = await db
+      .prepare(
+        `SELECT st.id,st.name,st.customer_id,cl.name class_name,cl.academic_year,s.id school_id,s.name school_name
+        FROM students st JOIN school_classes cl ON cl.id=st.class_id AND cl.store_id=st.store_id
+        JOIN schools s ON s.id=cl.school_id AND s.store_id=cl.store_id
+        WHERE st.store_id=? AND st.id=? AND st.active=1 AND cl.active=1 AND s.active=1`,
+      )
+      .bind(actor.store_id, studentId)
+      .first<Record<string, string>>();
+    if (!st)
+      throw new ApiError(409, "Học sinh, lớp hoặc trường đã ngừng hoạt động.");
+    if (schoolId && schoolId !== st.school_id)
+      throw new ApiError(400, "Học sinh không thuộc trường đã chọn.");
+    return {
+      customer_id: st.customer_id,
+      school_id: st.school_id,
+      academic_year: st.academic_year,
+      context: {
+        student_id: studentId,
+        student_name: st.name,
+        class_name: st.class_name,
+        academic_year: st.academic_year,
+        school_id: st.school_id,
+        school_name: st.school_name,
+      },
+    };
+  }
+  if (schoolId) {
+    const school = await db
+      .prepare(
+        "SELECT name,customer_id FROM schools WHERE store_id=? AND id=? AND active=1",
+      )
+      .bind(actor.store_id, schoolId)
+      .first<Record<string, string>>();
+    if (!school) throw new ApiError(409, "Trường đã ngừng hoạt động.");
+    return {
+      customer_id: school.customer_id,
+      school_id: schoolId,
+      academic_year: null,
+      context: {
+        school_id: schoolId,
+        school_name: school.name,
+        group_order: true,
+      },
+    };
+  }
+  return null;
 }
 
 /** Quy tắc giá đang áp dụng của cửa hàng (bảng giá hoặc khuyến mãi). */
@@ -365,6 +454,7 @@ export async function webRules(db: D1Database, webActor: Actor) {
             value: c.value,
             customer_kind: c.customer_kind,
             school_only: c.school_id !== null,
+            school_id: c.school_id,
           },
         ];
       } catch {
@@ -451,6 +541,17 @@ export async function webCheckout(
         throw new ApiError(400, "Hóa đơn phải giao đủ số hàng đã giữ.");
     input.customer_id = held.customer_id;
   }
+  const school = await schoolSaleContext(
+    db,
+    actor,
+    input.school_id,
+    input.student_id,
+  );
+  if (school) {
+    if (input.reservation_id)
+      throw new ApiError(400, "Không giao hàng giữ kèm đơn theo trường.");
+    input.customer_id = school.customer_id;
+  }
   const reservedNow = await Promise.all(
     input.items.map((item) =>
       reservedQuantity(
@@ -500,7 +601,7 @@ export async function webCheckout(
     quantity,
   }));
   const conditions = {
-    school: null,
+    school: school?.school_id ?? null,
     customerKind: customerRow?.kind ?? "parent",
     issuedAt: nowIso,
     quantity: pricingItems.reduce((n, i) => n + i.quantity, 0),
@@ -621,8 +722,9 @@ export async function webCheckout(
       subtotal: pricing.subtotal,
       discount: extraDiscount + pricing.roundingDiscount,
       total,
-      school_year: String(lines[0].v.school_year),
+      school_year: school?.academic_year ?? String(lines[0].v.school_year),
       metadata_json: JSON.stringify({
+        ...school?.context,
         customer_name: customerName,
         phone,
         held_cart_id: null,
@@ -900,6 +1002,8 @@ export async function webStock(
   const actor = await counterActor(db, webActor);
   if (body) {
     checkPermission(actor.role, "stock", actor.issued_role);
+    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
+      return Response.json({ ok: true, repeated: true });
     const kind = body.kind;
     if (kind !== "receipt" && kind !== "adjustment")
       throw new ApiError(400, "Loại nhập/điều chỉnh kho không hợp lệ.");
@@ -997,6 +1101,8 @@ export async function webDebts(
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
   if (body) {
+    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
+      return Response.json({ ok: true, repeated: true });
     const documentId = id(body.document_id, "Hóa đơn"),
       amount = money(body.amount),
       method = body.method ?? "cash";

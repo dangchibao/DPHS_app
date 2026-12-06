@@ -8,7 +8,14 @@ import {
   type Permission,
 } from "./security";
 import type { SyncRecord } from "./sync";
-import { counterActor, id, requireWeb, submit, uuidv7 } from "./web_ops";
+import {
+  counterActor,
+  id,
+  processed,
+  requireWeb,
+  submit,
+  uuidv7,
+} from "./web_ops";
 
 /** Combo đồng phục trên Web: xem để bán, tạo/sửa/ngừng bán (quyền danh mục). */
 export async function webCombos(
@@ -21,6 +28,8 @@ export async function webCombos(
   const actor = await counterActor(db, webActor);
   if (body) {
     checkPermission(actor.role, "catalog", actor.issued_role);
+    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
+      return Response.json({ ok: true, repeated: true });
     const comboId = id(body.combo_id, "Combo"),
       name = text(body.name, "Tên combo", 160),
       price = money(body.price),

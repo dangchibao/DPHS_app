@@ -49,6 +49,11 @@ class _WebPosPageState extends State<WebPosPage> {
   final voucher = TextEditingController();
   List<Map<String, Object?>> rules = [], comboRules = [];
   final comboGroups = <ComboChoice>[];
+  // Bán lẻ / theo học sinh / tập thể cho trường.
+  String saleMode = 'retail';
+  Map<String, Object?>? student;
+  String? schoolId;
+  List<Map<String, Object?>> schools = [];
   String? priceListId, promotionId;
   Map<String, Object?>? quote;
   String ruleError = '';
@@ -112,15 +117,23 @@ class _WebPosPageState extends State<WebPosPage> {
     try {
       final data = await client.get('/web/rules');
       if (mounted) {
+        setState(() => rules = [for (final r in rowsOf(data)) r]);
+      }
+    } catch (_) {
+      /* Không có ưu đãi thì bán giá niêm yết. */
+    }
+    try {
+      final data = await client.get('/web/schools');
+      if (mounted) {
         setState(
-          () => rules = [
-            for (final r in rowsOf(data))
-              if (r['school_only'] != true) r,
+          () => schools = [
+            for (final s in rowsOf(data, 'schools'))
+              if (s['active'] == 1) s,
           ],
         );
       }
     } catch (_) {
-      /* Không có ưu đãi thì bán giá niêm yết. */
+      /* Không xem được danh bạ trường thì chỉ bán lẻ. */
     }
     try {
       final data = await client.get('/web/combos');
@@ -196,8 +209,47 @@ class _WebPosPageState extends State<WebPosPage> {
     }
   }
 
+  bool get schoolSale => saleMode != 'retail';
+  bool get schoolReady =>
+      saleMode == 'student' ? student != null : schoolId != null;
+  String? get activeSchoolId =>
+      saleMode == 'student' ? '${student?['school_id']}' : schoolId;
+
+  /// Bảng giá/khuyến mãi dành riêng cho một trường chỉ hiện khi đã chọn đúng trường.
+  bool ruleVisible(Map<String, Object?> r) =>
+      r['school_only'] != true ||
+      (schoolSale && r['school_id'] == activeSchoolId);
+
+  void setSaleMode(String mode) => setState(() {
+    saleMode = mode;
+    student = null;
+    schoolId = null;
+    priceListId = null;
+    promotionId = null;
+    cartChanged();
+  });
+
+  Future<void> pickStudent() async {
+    final picked = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (_) => _StudentPicker(client: client),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      student = picked;
+      priceListId = null;
+      promotionId = null;
+      cartChanged();
+    });
+  }
+
   bool get hasRule =>
       priceListId != null || promotionId != null || comboGroups.isNotEmpty;
+
+  Map<String, Object?> schoolBody() => {
+    if (saleMode == 'student' && student != null) 'student_id': student!['id'],
+    if (saleMode == 'school' && schoolId != null) 'school_id': schoolId,
+  };
 
   void scheduleQuote() {
     quoteTimer?.cancel();
@@ -230,10 +282,14 @@ class _WebPosPageState extends State<WebPosPage> {
     'items': [
       for (final l in cart) {'variant_id': l.variantId, 'quantity': l.quantity},
     ],
-    if (customer.id != null) 'customer_id': customer.id,
-    if (customer.id == null && customer.name.trim().isNotEmpty) ...{
-      'customer_name': customer.name.trim(),
-      'phone': customer.phone.trim(),
+    if (schoolSale)
+      ...schoolBody()
+    else ...{
+      if (customer.id != null) 'customer_id': customer.id,
+      if (customer.id == null && customer.name.trim().isNotEmpty) ...{
+        'customer_name': customer.name.trim(),
+        'phone': customer.phone.trim(),
+      },
     },
     'manual_discount': discountValue,
     'received': receivedValue,
@@ -296,7 +352,15 @@ class _WebPosPageState extends State<WebPosPage> {
       setState(() => error = 'Chưa có hàng trong giỏ.');
       return;
     }
-    if (debt > 0 && customer.isEmpty) {
+    if (schoolSale && !schoolReady) {
+      setState(
+        () => error = saleMode == 'student'
+            ? 'Chọn học sinh trước khi thanh toán.'
+            : 'Chọn trường trước khi thanh toán.',
+      );
+      return;
+    }
+    if (debt > 0 && customer.isEmpty && !schoolSale) {
       setState(
         () => error =
             'Khách còn nợ ${vnd(debt)}. Chọn hoặc nhập tên khách để ghi công nợ.',
@@ -370,6 +434,9 @@ class _WebPosPageState extends State<WebPosPage> {
         voucher.clear();
         priceListId = null;
         promotionId = null;
+        saleMode = 'retail';
+        student = null;
+        schoolId = null;
         quote = null;
         ruleError = '';
         receivedTouched = false;
@@ -396,7 +463,8 @@ class _WebPosPageState extends State<WebPosPage> {
   ];
 
   List<Widget> _rulesUi() {
-    final lists = rulesOf('price_list'), promos = rulesOf('promotion');
+    final lists = rulesOf('price_list').where(ruleVisible).toList(),
+        promos = rulesOf('promotion').where(ruleVisible).toList();
     if (lists.isEmpty && promos.isEmpty) return const [];
     final promo = promos.where((r) => r['id'] == promotionId).firstOrNull;
     final needsVoucher = promo?['needs_voucher'] == true;
@@ -567,12 +635,68 @@ class _WebPosPageState extends State<WebPosPage> {
             ),
           ),
         const SizedBox(height: 12),
-        CustomerPicker(
-          client: client,
-          choice: customer,
-          locked: widget.reservationId != null,
-          onChanged: () => setState(() {}),
-        ),
+        if (widget.reservationId == null && schools.isNotEmpty) ...[
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 'retail', label: Text('Bán lẻ')),
+              ButtonSegment(value: 'student', label: Text('Theo học sinh')),
+              ButtonSegment(value: 'school', label: Text('Cả trường')),
+            ],
+            selected: {saleMode},
+            onSelectionChanged: busy ? null : (v) => setSaleMode(v.first),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (saleMode == 'student')
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.school_outlined),
+            title: Text(
+              student == null
+                  ? 'Chưa chọn học sinh'
+                  : '${student!['name']} · ${student!['class_name']}',
+            ),
+            subtitle: Text(
+              student == null
+                  ? 'Phụ huynh là người thanh toán và ghi nợ.'
+                  : '${student!['school_name']} · phụ huynh ${student!['parent_name']}',
+            ),
+            trailing: OutlinedButton(
+              onPressed: busy ? null : pickStudent,
+              child: Text(student == null ? 'Chọn' : 'Đổi'),
+            ),
+          )
+        else if (saleMode == 'school')
+          DropdownButtonFormField<String>(
+            initialValue: schoolId,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Trường (công nợ ghi vào trường)',
+            ),
+            items: [
+              for (final s in schools)
+                DropdownMenuItem(
+                  value: '${s['id']}',
+                  child: Text('${s['name']}', overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: busy
+                ? null
+                : (v) => setState(() {
+                    schoolId = v;
+                    priceListId = null;
+                    promotionId = null;
+                    cartChanged();
+                  }),
+          )
+        else
+          CustomerPicker(
+            client: client,
+            choice: customer,
+            locked: widget.reservationId != null,
+            onChanged: () => setState(() {}),
+          ),
         ..._rulesUi(),
         const SizedBox(height: 12),
         Row(
@@ -675,5 +799,104 @@ class _WebPosPageState extends State<WebPosPage> {
         ],
       );
     },
+  );
+}
+
+/// Chọn học sinh theo mã, tên, phụ huynh hoặc số điện thoại.
+class _StudentPicker extends StatefulWidget {
+  const _StudentPicker({required this.client});
+  final OpsClient client;
+  @override
+  State<_StudentPicker> createState() => _StudentPickerState();
+}
+
+class _StudentPickerState extends State<_StudentPicker> {
+  final search = TextEditingController();
+  List<Map<String, Object?>> rows = [];
+  bool busy = false;
+  String error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final data = await widget.client.get('/web/schools', {
+        'search': search.text.trim(),
+      });
+      if (mounted) {
+        setState(
+          () => rows = [
+            for (final r in rowsOf(data, 'students'))
+              if (r['active'] == 1) r,
+          ],
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: 'Chọn học sinh',
+    width: 560,
+    busy: busy,
+    error: error,
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Đóng'),
+      ),
+    ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SearchBox(
+          controller: search,
+          hint: 'Mã, tên học sinh, phụ huynh, SĐT (Enter để tìm)',
+          onChanged: (_) {},
+          onSubmitted: (_) => load(),
+        ),
+        BusyBar(busy),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320),
+          child: rows.isEmpty && !busy
+              ? const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('Không có học sinh phù hợp.'),
+                )
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final r in rows)
+                      ListTile(
+                        dense: true,
+                        title: Text('${r['name']} · ${r['student_code']}'),
+                        subtitle: Text(
+                          '${r['class_name']} · ${r['school_name']} · ${r['parent_name']} ${r['phone']}',
+                        ),
+                        onTap: () => Navigator.pop(context, r),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    ),
   );
 }

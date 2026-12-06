@@ -105,6 +105,7 @@ export async function authenticate(
       "/web/tailoring",
       "/web/transfers",
       "/web/combos",
+      "/web/schools",
       "/usage",
       "/audit/read",
       "/audit/options",

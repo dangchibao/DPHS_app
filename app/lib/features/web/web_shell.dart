@@ -28,6 +28,7 @@ import 'web_returns_page.dart';
 import 'web_session.dart';
 import 'web_stock_page.dart';
 import 'web_combos_page.dart';
+import 'web_schools_page.dart';
 import 'web_tailoring_page.dart';
 import 'web_transfers_page.dart';
 
@@ -226,6 +227,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Kho hàng',
           'Còn bao nhiêu hàng',
           () => stockPage(hub),
+        ),
+      if (s.can(Permission.catalog) || s.can(Permission.sell))
+        _Page(
+          'Kinh doanh',
+          Icons.school_outlined,
+          'Trường học',
+          'Trường, lớp, học sinh',
+          () => WebSchoolsPage(api: s.api, canEdit: s.can(Permission.catalog)),
         ),
       if (s.can(Permission.catalog) || s.can(Permission.sell))
         _Page(
