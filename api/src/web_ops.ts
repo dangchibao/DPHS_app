@@ -52,21 +52,39 @@ export async function counterActor(
     .bind(actor.store_id, counterId)
     .first<{ id: string; status: string }>();
   if (!found) {
-    const secret = crypto.getRandomValues(new Uint8Array(32));
-    await db
-      .prepare(
-        "INSERT OR IGNORE INTO devices(id,store_id,code,name,status,created_at,kind,installation_hash) VALUES (?,?,?,?,'approved',?,'native',?)",
-      )
-      .bind(
-        counterId,
-        actor.store_id,
-        "WEB",
-        "Quầy trình duyệt",
-        new Date().toISOString(),
-        [...secret].map((b) => b.toString(16).padStart(2, "0")).join(""),
-      )
-      .run();
-    found = { id: counterId, status: "approved" };
+    const store = await db
+      .prepare("SELECT code FROM stores WHERE id=?")
+      .bind(actor.store_id)
+      .first<{ code: string }>();
+    if (!store) throw new ApiError(409, "Không tìm thấy cửa hàng.");
+    // Mã máy là duy nhất toàn hệ thống: cửa hàng đầu dùng "WEB", các cửa hàng
+    // sau thêm mã cửa hàng (không dùng dấu "-" vì mã chứng từ tách theo "-").
+    const suffix = store.code
+      .replace(/^NT-/, "")
+      .replace(/[^A-Za-z0-9]/g, "")
+      .toUpperCase();
+    for (const code of ["WEB", `WEB${suffix}`]) {
+      const secret = crypto.getRandomValues(new Uint8Array(32));
+      const result = await db
+        .prepare(
+          "INSERT OR IGNORE INTO devices(id,store_id,code,name,status,created_at,kind,installation_hash) VALUES (?,?,?,?,'approved',?,'native',?)",
+        )
+        .bind(
+          counterId,
+          actor.store_id,
+          code,
+          "Quầy trình duyệt",
+          new Date().toISOString(),
+          [...secret].map((b) => b.toString(16).padStart(2, "0")).join(""),
+        )
+        .run();
+      if (result.meta.changes > 0) break;
+    }
+    found = await db
+      .prepare("SELECT id,status FROM devices WHERE store_id=? AND id=?")
+      .bind(actor.store_id, counterId)
+      .first<{ id: string; status: string }>();
+    if (!found) throw new ApiError(409, "Không tạo được quầy trình duyệt.");
   }
   if (found.status !== "approved")
     throw new ApiError(409, "Quầy trình duyệt đang bị khóa.");

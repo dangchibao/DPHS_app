@@ -1,0 +1,521 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/friendly_error.dart';
+import '../../core/sync/cloud_api.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
+import 'web_ops_widgets.dart';
+
+List<Map<String, Object?>> _items(Object? json) {
+  try {
+    return [
+      for (final r in jsonDecode('$json') as List)
+        Map<String, Object?>.from(r as Map),
+    ];
+  } catch (_) {
+    return [];
+  }
+}
+
+String _itemText(Map<String, Object?> i) =>
+    '${i['name']} · ${i['size']}/${i['color']}';
+
+/// Chuyển kho: gửi hàng từ quầy trình duyệt sang máy/quầy cửa hàng khác và
+/// nhận hàng được gửi tới quầy (có đối chiếu số thực nhận).
+class WebTransfersPage extends StatefulWidget {
+  const WebTransfersPage({super.key, required this.api});
+  final CloudApi api;
+  @override
+  State<WebTransfersPage> createState() => _WebTransfersPageState();
+}
+
+class _WebTransfersPageState extends State<WebTransfersPage> {
+  late final client = OpsClient(widget.api);
+  List<Map<String, Object?>> targets = [], outgoing = [], incoming = [];
+  bool busy = false;
+  String error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final data = await client.get('/web/transfers');
+      if (mounted) {
+        setState(() {
+          targets = rowsOf(data, 'targets');
+          outgoing = rowsOf(data, 'outgoing');
+          incoming = rowsOf(data, 'incoming');
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> send() async {
+    final done = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _SendDialog(client: client, targets: targets),
+    );
+    if (done == true && mounted) {
+      toast(context, 'Đã gửi hàng. Bên nhận cần xác nhận số thực nhận.');
+      load();
+    }
+  }
+
+  Future<void> receive(Map<String, Object?> offer) async {
+    final done = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ReceiveDialog(client: client, offer: offer),
+    );
+    if (done == true && mounted) {
+      toast(context, 'Đã nhận hàng vào quầy trình duyệt.');
+      load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final waiting = [
+      for (final o in incoming)
+        if (o['receipt_id'] == null) o,
+    ];
+    return PageBody(
+      children: [
+        PageHeader(
+          title: 'Chuyển kho',
+          subtitle: 'Gửi hàng từ quầy trình duyệt sang cửa hàng khác và nhận hàng gửi tới quầy.',
+          actions: [
+            FilledButton.icon(
+              onPressed: busy || targets.isEmpty ? null : send,
+              icon: const Icon(Icons.local_shipping_outlined),
+              label: const Text('Chuyển hàng đi'),
+            ),
+          ],
+        ),
+        BusyBar(busy),
+        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (targets.isEmpty && !busy && error.isEmpty)
+          const InlineMessage(
+            'Chưa có cửa hàng hoặc máy nhận nào được duyệt ở chi nhánh khác.',
+            tone: Tone.warning,
+          ),
+        SectionCard(
+          title: 'Hàng gửi tới quầy, chờ nhận (${waiting.length})',
+          child: waiting.isEmpty
+              ? const EmptyState(
+                  icon: Icons.inbox_outlined,
+                  title: 'Không có hàng nào đang chờ nhận',
+                )
+              : Column(
+                  children: [
+                    for (final o in waiting)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          '${o['source_code']} · từ ${o['source_store_code']} / ${o['source_device_code']}',
+                        ),
+                        subtitle: Text(
+                          '${_items(o['items_json']).map((i) => '${_itemText(i)} ×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
+                        ),
+                        isThreeLine: true,
+                        trailing: FilledButton(
+                          onPressed: busy ? null : () => receive(o),
+                          child: const Text('Nhận hàng'),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: Gap.md),
+        SectionCard(
+          title: 'Phiếu đã gửi',
+          child: outgoing.isEmpty
+              ? const EmptyState(
+                  icon: Icons.local_shipping_outlined,
+                  title: 'Chưa gửi phiếu nào',
+                )
+              : AppTable(
+                  columns: const [
+                    'Phiếu',
+                    'Ngày',
+                    'Nơi nhận',
+                    'Hàng',
+                    'Tình trạng',
+                  ],
+                  rows: [for (final d in outgoing) _outRow(d)],
+                  badge: (c, v) => c == 4
+                      ? StatusPill(
+                          v,
+                          tone: v.startsWith('Đã nhận')
+                              ? Tone.success
+                              : v == 'Chờ nhận'
+                              ? Tone.warning
+                              : Tone.neutral,
+                        )
+                      : Text(v),
+                ),
+        ),
+      ],
+    );
+  }
+
+  List<String> _outRow(Map<String, Object?> d) {
+    final meta = jsonDecode('${d['metadata_json']}') as Map;
+    final sent = _items(d['items_json']);
+    final got = d['received_counts'] == null
+        ? null
+        : {
+            for (final c in _items(d['received_counts']))
+              '${c['variant_id']}': intOf(c['quantity']),
+          };
+    final short =
+        got != null &&
+        sent.any(
+          (i) => (got['${i['variant_id']}'] ?? 0) != intOf(i['quantity']),
+        );
+    return [
+      '${d['code']}',
+      dayText(d['issued_at']),
+      '${meta['target_store_code']} / ${meta['target_device_code']}',
+      sent.map((i) => '${_itemText(i)} ×${i['quantity']}').join('; '),
+      got != null
+          ? (short ? 'Đã nhận, có chênh lệch' : 'Đã nhận đủ')
+          : d['dispatched'] == 1
+          ? 'Chờ nhận'
+          : 'Chưa gửi',
+    ];
+  }
+}
+
+class _SendLine {
+  _SendLine(this.row) : controller = TextEditingController(text: '1');
+  final Map<String, Object?> row;
+  final TextEditingController controller;
+  int get quantity => int.tryParse(controller.text) ?? 0;
+  int get free =>
+      intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
+}
+
+class _SendDialog extends StatefulWidget {
+  const _SendDialog({required this.client, required this.targets});
+  final OpsClient client;
+  final List<Map<String, Object?>> targets;
+  @override
+  State<_SendDialog> createState() => _SendDialogState();
+}
+
+class _SendDialogState extends State<_SendDialog> {
+  final lines = <_SendLine>[];
+  final reason = TextEditingController();
+  final requestId = const Uuid().v7();
+  String? targetDevice;
+  bool busy = false;
+  String error = '';
+
+  @override
+  void dispose() {
+    reason.dispose();
+    for (final l in lines) {
+      l.controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    final target = widget.targets
+        .where((t) => t['device_id'] == targetDevice)
+        .firstOrNull;
+    if (target == null) {
+      setState(() => error = 'Chọn nơi nhận.');
+      return;
+    }
+    if (lines.isEmpty) {
+      setState(() => error = 'Chọn ít nhất một mặt hàng.');
+      return;
+    }
+    if (reason.text.trim().isEmpty) {
+      setState(() => error = 'Nhập lý do chuyển.');
+      return;
+    }
+    final bad = lines
+        .where((l) => l.quantity < 1 || l.quantity > l.free)
+        .firstOrNull;
+    if (bad != null) {
+      setState(
+        () => error =
+            '${_itemText(bad.row)}: số chuyển phải từ 1 đến ${bad.free} (tồn quầy có thể chuyển).',
+      );
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await widget.client.post('/web/transfers', {
+        'action': 'send',
+        'id': requestId,
+        'target_store_id': target['store_id'],
+        'target_device_id': target['device_id'],
+        'reason': reason.text.trim(),
+        'items': [
+          for (final l in lines)
+            {'variant_id': '${l.row['id']}', 'quantity': l.quantity},
+        ],
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = friendlyError(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: 'Chuyển hàng đi',
+    width: 640,
+    busy: busy,
+    error: error,
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context, false),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: const Text('Gửi hàng'),
+      ),
+    ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const InlineMessage(
+          'Hàng được trừ khỏi quầy ngay khi gửi. Bên nhận đếm và xác nhận số thực nhận; chênh lệch được ghi lại.',
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          initialValue: targetDevice,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Nơi nhận'),
+          items: [
+            for (final t in widget.targets)
+              DropdownMenuItem(
+                value: '${t['device_id']}',
+                child: Text(
+                  '${t['store_name']} (${t['store_code']}) · ${t['device_name']} ${t['device_code']}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: busy ? null : (v) => setState(() => targetDevice = v),
+        ),
+        const SizedBox(height: 8),
+        ProductPicker(
+          client: widget.client,
+          path: '/web/sell/products',
+          maxHeight: 200,
+          hint: 'Tìm sản phẩm cần chuyển',
+          onPick: (r) {
+            if (lines.any((l) => l.row['id'] == r['id'])) return;
+            if (lines.length >= 20) return;
+            setState(() => lines.add(_SendLine(r)));
+          },
+        ),
+        const SizedBox(height: 8),
+        for (final l in lines)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('${_itemText(l.row)}\nCó thể chuyển ${l.free}'),
+                ),
+                SizedBox(
+                  width: 110,
+                  child: TextField(
+                    controller: l.controller,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Số lượng',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Bỏ dòng',
+                  onPressed: busy
+                      ? null
+                      : () => setState(() => lines.remove(l)),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: reason,
+          maxLength: 200,
+          decoration: const InputDecoration(labelText: 'Lý do chuyển'),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ReceiveDialog extends StatefulWidget {
+  const _ReceiveDialog({required this.client, required this.offer});
+  final OpsClient client;
+  final Map<String, Object?> offer;
+  @override
+  State<_ReceiveDialog> createState() => _ReceiveDialogState();
+}
+
+class _ReceiveDialogState extends State<_ReceiveDialog> {
+  late final items = _items(widget.offer['items_json']);
+  late final controllers = {
+    for (final i in items)
+      '${i['variant_id']}': TextEditingController(text: '${i['quantity']}'),
+  };
+  final reason = TextEditingController(text: 'Nhận đủ');
+  final requestId = const Uuid().v7();
+  bool busy = false;
+  String error = '';
+
+  @override
+  void dispose() {
+    reason.dispose();
+    for (final c in controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  int count(Map<String, Object?> i) =>
+      int.tryParse(controllers['${i['variant_id']}']!.text) ?? -1;
+
+  bool get differs => items.any((i) => count(i) != intOf(i['quantity']));
+
+  Future<void> save() async {
+    for (final i in items) {
+      final n = count(i);
+      if (n < 0 || n > intOf(i['quantity'])) {
+        setState(
+          () => error =
+              '${_itemText(i)}: số nhận phải từ 0 đến ${i['quantity']}.',
+        );
+        return;
+      }
+    }
+    if (reason.text.trim().isEmpty) {
+      setState(() => error = 'Nhập lý do nhận hoặc chênh lệch.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await widget.client.post('/web/transfers', {
+        'action': 'receive',
+        'id': requestId,
+        'offer_id': widget.offer['id'],
+        'reason': reason.text.trim(),
+        'counts': {for (final i in items) '${i['variant_id']}': count(i)},
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = friendlyError(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: 'Nhận hàng ${widget.offer['source_code']}',
+    width: 560,
+    busy: busy,
+    error: error,
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context, false),
+        child: const Text('Đóng'),
+      ),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: const Text('Xác nhận đã nhận'),
+      ),
+    ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const InlineMessage(
+          'Đếm hàng thực tế và nhập số nhận được cho từng món (có thể bằng 0). Hàng nhận được cộng vào quầy trình duyệt.',
+        ),
+        for (final i in items)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('${_itemText(i)}\nĐã gửi ${i['quantity']}'),
+                ),
+                SizedBox(
+                  width: 110,
+                  child: TextField(
+                    controller: controllers['${i['variant_id']}'],
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Thực nhận',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (differs)
+          const InlineMessage(
+            'Số nhận khác số gửi. Ghi rõ lý do chênh lệch bên dưới.',
+            tone: Tone.warning,
+          ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: reason,
+          maxLength: 200,
+          decoration: const InputDecoration(
+            labelText: 'Lý do nhận / chênh lệch',
+          ),
+        ),
+      ],
+    ),
+  );
+}

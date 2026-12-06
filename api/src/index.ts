@@ -12,6 +12,7 @@ import {
 } from "./web_ops";
 import { webReturns } from "./web_returns";
 import { webReservations, webTailoring } from "./web_orders";
+import { webTransfers } from "./web_transfers";
 import { auditRead } from "./audit_reader";
 import {
   authenticate,
@@ -359,6 +360,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     return webTailoring(
       env.DB,
       await authenticate(request, env, "tailoring"),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (
+    url.pathname === "/web/transfers" &&
+    ["GET", "POST"].includes(request.method)
+  )
+    return webTransfers(
+      env.DB,
+      await authenticate(request, env, "stock"),
       url,
       request.method === "POST" ? await readBody() : undefined,
     );

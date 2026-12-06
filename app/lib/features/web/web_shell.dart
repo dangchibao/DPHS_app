@@ -28,6 +28,7 @@ import 'web_returns_page.dart';
 import 'web_session.dart';
 import 'web_stock_page.dart';
 import 'web_tailoring_page.dart';
+import 'web_transfers_page.dart';
 
 class _Page {
   const _Page(this.group, this.icon, this.title, this.hint, this.build);
@@ -224,6 +225,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Kho hàng',
           'Còn bao nhiêu hàng',
           () => stockPage(hub),
+        ),
+      if (s.can(Permission.stock))
+        _Page(
+          'Kinh doanh',
+          Icons.local_shipping_outlined,
+          'Chuyển kho',
+          'Gửi và nhận hàng giữa cửa hàng',
+          () => WebTransfersPage(api: s.api),
         ),
       if (s.can(Permission.collect))
         _Page(

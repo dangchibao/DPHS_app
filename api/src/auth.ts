@@ -103,6 +103,7 @@ export async function authenticate(
       "/web/returns",
       "/web/reservations",
       "/web/tailoring",
+      "/web/transfers",
       "/usage",
       "/audit/read",
       "/audit/options",
