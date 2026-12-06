@@ -51,7 +51,8 @@ class _Api extends CloudApi {
 
 Future<_Api> _login(WidgetTester tester, String role) async {
   FlutterSecureStorage.setMockInitialValues({});
-  tester.view.physicalSize = const Size(1280, 1500);
+  // Menu chủ cửa hàng dài; danh sách cuộn chỉ dựng phần đang thấy.
+  tester.view.physicalSize = const Size(1280, 2600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);

@@ -236,7 +236,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.sell))
         _Page(
-          'Kinh doanh',
+          'Danh mục',
           Icons.school_outlined,
           'Trường học',
           'Trường, lớp, học sinh',
@@ -244,7 +244,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.sell))
         _Page(
-          'Kinh doanh',
+          'Danh mục',
           Icons.inventory_outlined,
           'Combo',
           'Bộ đồng phục bán theo một giá',
@@ -288,7 +288,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog))
         _Page(
-          'Kinh doanh',
+          'Danh mục',
           Icons.checkroom,
           'Sản phẩm',
           'Giá, size, màu, ngừng bán',
@@ -353,7 +353,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.reports))
         _Page(
-          'Kinh doanh',
+          'Danh mục',
           Icons.sell_outlined,
           'Bảng giá & khuyến mãi',
           'Giá riêng cho trường, đại lý, ưu đãi',
@@ -363,7 +363,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
           s.can(Permission.sell) ||
           s.can(Permission.stock))
         _Page(
-          'Kinh doanh',
+          'Danh mục',
           Icons.straighten_outlined,
           'Bảng size',
           'Gợi ý size theo chiều cao, cân nặng',
@@ -371,7 +371,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog))
         _Page(
-          'Kinh doanh',
+          'Danh mục',
           Icons.content_cut_outlined,
           'Phụ thu may',
           'Cách tính tiền công may riêng',
@@ -379,7 +379,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.stock))
         _Page(
-          'Kinh doanh',
+          'Danh mục',
           Icons.qr_code_2_outlined,
           'In tem mã vạch',
           'Tem giá, mã vạch cho từng mặt hàng',

@@ -62,11 +62,46 @@ dùng trang thao tác khi có quyền, ngược lại rơi về trang báo cáo 
 - Flutter: `flutter analyze` sạch; `web_ops_pages_test`, `web_menu_test`, `web_session_test` đạt (12 test).
 - `flutter build web --release` đạt; ZIP staging `artifacts/releases/ngoc-thanh-web-0.7.0-staging.zip` (78 file) đã đóng gói lại. Chưa deploy.
 
-## 7. Chưa có trên Web (chưa hoàn tất phạm vi — bàn giao việc tiếp)
-1. Chuyển kho giữa quầy/cửa hàng (`transfers.ts`: đề nghị, nhận, chênh lệch) — hiện hàng vào quầy bằng "Nhập hàng".
-2. Combo (`combos.ts`) trong Bán hàng — `conditions.combos` đang để `false` ở checkout Web.
-3. Trường/lớp/học sinh và bán theo trường (`schools`): luật chỉ dành cho trường bị loại khỏi Web.
-4. Chấm công (`attendance.ts`); tính lương thủ công mới có xem.
-5. In/xuất PDF hóa đơn, trạng thái sao lưu.
-6. Kiểm thử trình duyệt thật với API staging có dữ liệu QA (chưa chạy: không deploy, không dùng dữ liệu thật); chưa có widget test riêng cho khối "Ưu đãi" ở Bán hàng (API đã có test).
-Thay đổi chưa commit/push trên nhánh `web-pwa-redesign-20261206` (PR #2).
+## 7. Mô-đun đã bổ sung sau đó (cùng nhánh, PR #2)
+Mọi API ghi đều nhận `id` UUID v7 do trình duyệt sinh; `processed()` (web_ops.ts) trả lại kết quả cũ nếu mã đã xử lý,
+nên mất mạng rồi gửi lại không tạo giao dịch trùng. Chuyển kho dùng kiểm tra chứng từ đã tồn tại thay cho `processed()`.
+
+| Mô-đun | API | Trang Web | Ghi chú nghiệp vụ |
+|---|---|---|---|
+| Chuyển kho | `web_transfers.ts` `/web/transfers` (quyền stock) | Chuyển kho | Gửi: kiểm tồn khả dụng của quầy (trừ hàng đang giữ), tạo phiếu CK `transfer_out` + `transfer_events` (dispatch). Nhận: phải kiểm đủ từng dòng, chặn nhận vượt số gửi (`TRANSFER_EXCESS`). Đích gửi chỉ là máy native đã duyệt ở cửa hàng khác; quầy Web chỉ nhận đề nghị gửi đúng quầy. |
+| Combo | `web_commerce.ts` `/web/combos` | Combo + chọn size/màu khi bán | Tạo/sửa/ngừng bán (quyền catalog), lịch sử `combo_versions` giữ nguyên; checkout xác minh phiên bản combo hiện hành và giá lẻ/combo ở máy chủ. |
+| Trường, lớp, học sinh | `web_schools.ts` `/web/schools` | Trường học; Bán hàng chế độ "Học sinh" / "Đơn của trường" | Khách trường/phụ huynh tạo bằng id suy ra (SHA-256) nên gửi lại không nhân đôi; mã học sinh trùng → 409 `STUDENT_CODE`; chỉ owner/manager tạo khách loại trường. Luật giá dành riêng cho trường chỉ hiện khi bán đúng trường đó. |
+| Chấm công | `web_attendance.ts` `/web/attendance` (quyền attendance) | Chấm công | Công theo nửa ngày (0/1/2), bản mới nhất của ngày thắng; chặn ngày tương lai; kỳ lương đã chốt → `PAYROLL_LOCKED`. |
+| In / PDF hóa đơn | (dùng `/web/invoices?id=`) | Hóa đơn, hộp thoại sau khi bán | `web_invoice_pdf.dart`: A5, font Noto Sans có sẵn, gồm combo, trường/học sinh, đã thu/hoàn/còn nợ; in bằng hộp thoại của trình duyệt hoặc lưu PDF. |
+| Bảng giá & khuyến mãi | `web_pricing.ts` `/web/pricing` (quyền catalog để ghi) | Bảng giá & khuyến mãi | Dùng `parseRule` + validator đồng bộ như native; giá theo trường/loại khách/thời gian/số lượng/voucher; lịch sử phiên bản bất biến nên hóa đơn cũ giữ giá đã bán. |
+| Bảng size | `web_sizes.ts` `/web/sizes` | Bảng size (gợi ý theo cm/kg) | Chỉ tư vấn, không đổi hàng trong hóa đơn. |
+| Phụ thu may | `web_tailoring_rules.ts` `/web/tailoring-rules` | Phụ thu may | Phí cơ bản, phụ thu khi số đo vượt bậc, yêu cầu may thêm; trước đó Web không tạo được bảng nên không nhận được đơn may nếu chưa có bảng từ máy native. |
+| In tem mã vạch | (dùng `/web/stock` có thêm `barcode`, `price`) | In tem mã vạch | Dùng lại `barcodeLabelsPdf` của native (Code128). |
+| Sao lưu & dữ liệu | `web_backup.ts` `/web/backup` (quyền configure) | Sao lưu & dữ liệu | Xem số lượng bản ghi, lần thay đổi gần nhất, phiên bản dữ liệu; tải bản xuất Excel (khách+nợ, hàng+tồn, hóa đơn, dòng hàng, sổ kho), mỗi lần tải ghi nhật ký `DATA_EXPORT_REQUEST` và idempotent. |
+
+Menu Web: nhóm **Kinh doanh** (kho, chuyển kho, công nợ, báo cáo) và nhóm **Danh mục** (trường học, combo, sản phẩm, bảng giá,
+bảng size, phụ thu may, in tem).
+
+Sửa lỗi nền tảng trong lượt này: mã thiết bị quầy `WEB` là UNIQUE toàn hệ thống nên cửa hàng thứ hai được đặt mã `WEB<MÃ CỬA HÀNG>`
+(không có dấu gạch vì mã chứng từ được tách theo `-`).
+
+## 8. Sao lưu và khôi phục trên Web — vì sao chỉ có "xem + xuất"
+Sao lưu D1 là tác vụ định kỳ trên máy chủ của chủ (`scripts/free_d1_backup.py`, mã hóa GPG); khôi phục là quy trình cô lập có
+chủ cho phép (`scripts/cloud_restore.py`, xem `docs/operations/cloud-restore.md`) trên cơ sở dữ liệu mới. Trình duyệt không được
+và không nên làm hai việc này, nên Web chỉ cung cấp tình trạng dữ liệu, bản xuất Excel có nhật ký và hướng dẫn rõ ràng.
+
+## 9. Kiểm chứng (lượt cuối)
+- API: `npx vitest run` 53 file / 200 test đạt, `npx tsc --noEmit` sạch (thêm web_transfers, web_combos, web_schools,
+  web_attendance, web_backup, web_pricing, web_sizes, web_tailoring_rules).
+- Flutter: `flutter analyze` toàn dự án sạch; 33 test `web_*` đạt (menu chủ dùng cửa sổ cao 2600 px vì danh sách cuộn chỉ dựng phần đang thấy).
+- CI trên PR #2 chạy toàn bộ bộ test.
+
+## 10. Còn thiếu so với native (ghi thật, chưa làm)
+1. Tài khoản chuyển khoản/QR thanh toán của cửa hàng (`bank_accounts`) — chưa cấu hình/hiển thị QR trên Web.
+2. Bàn giao nhân viên giữa máy (`staff_handoffs`) và kho lưu nhật ký (`audit_archives`) — gắn chặt với máy native.
+3. Mời/duyệt thiết bị native: đã có ở "Cửa hàng và máy" (Web); thu hồi/cấp lại từ máy nằm ở native.
+4. Giữ hàng/giải phóng/giao chỉ cho phiếu do Web lập; phiếu của máy khác chỉ xem.
+5. Bảng size: native lưu `lww_key` rỗng nên bản sửa từ native sau khi Web đã sửa có thể không thắng; sửa bảng size ở một nơi.
+6. Chưa kiểm thử trình duyệt thật với API staging có dữ liệu QA (không deploy, không dùng dữ liệu thật); chưa widget test riêng cho
+   khối "Ưu đãi" ở Bán hàng và cho trang Bảng giá/Bảng size/Phụ thu may (API đã có test; có test cho `ruleScope`).
+Chưa merge main, chưa deploy production.
