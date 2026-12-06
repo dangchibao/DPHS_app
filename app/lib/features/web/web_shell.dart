@@ -28,6 +28,7 @@ import 'web_returns_page.dart';
 import 'web_session.dart';
 import 'web_stock_page.dart';
 import 'web_attendance_page.dart';
+import 'web_backup_page.dart';
 import 'web_combos_page.dart';
 import 'web_schools_page.dart';
 import 'web_tailoring_page.dart';
@@ -345,6 +346,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Giới hạn sử dụng',
           'Mức dùng dịch vụ trong ngày',
           () => CloudUsagePage(api: s.api),
+        ),
+      if (s.can(Permission.configure))
+        _Page(
+          'Hệ thống',
+          Icons.cloud_download_outlined,
+          'Sao lưu & dữ liệu',
+          'Tình trạng dữ liệu, tải bản xuất',
+          () => WebBackupPage(api: s.api),
         ),
       _Page(
         'Tài khoản',
