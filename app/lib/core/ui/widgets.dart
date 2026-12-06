@@ -376,7 +376,11 @@ class AppTable extends StatelessWidget {
     required this.rows,
     this.rightAligned = const {},
     this.badge,
+    this.onRowTap,
   });
+
+  /// Bấm vào một dòng (chỉ số trong [rows]); null thì dòng không bấm được.
+  final void Function(int row)? onRowTap;
   final List<String> columns;
   final List<List<String>> rows;
   final Set<int> rightAligned;
@@ -390,44 +394,48 @@ class AppTable extends StatelessWidget {
       if (box.maxWidth < Breakpoints.phone) {
         return Column(
           children: [
-            for (final row in rows)
+            for (var r = 0; r < rows.length; r++)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        DefaultTextStyle.merge(
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onRowTap == null ? null : () => onRowTap!(r),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          DefaultTextStyle.merge(
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            child: cell(0, rows[r][0]),
                           ),
-                          child: cell(0, row[0]),
-                        ),
-                        const SizedBox(height: 6),
-                        for (var c = 1; c < columns.length; c++)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 3),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(
-                                  width: 112,
-                                  child: Text(
-                                    columns[c],
-                                    style: const TextStyle(
-                                      color: AppColors.muted,
-                                      fontSize: 13,
+                          const SizedBox(height: 6),
+                          for (var c = 1; c < columns.length; c++)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 112,
+                                    child: Text(
+                                      columns[c],
+                                      style: const TextStyle(
+                                        color: AppColors.muted,
+                                        fontSize: 13,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                Expanded(child: cell(c, row[c])),
-                              ],
+                                  Expanded(child: cell(c, rows[r][c])),
+                                ],
+                              ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -453,11 +461,14 @@ class AppTable extends StatelessWidget {
                   ),
               ],
               rows: [
-                for (final row in rows)
+                for (var r = 0; r < rows.length; r++)
                   DataRow(
+                    onSelectChanged: onRowTap == null
+                        ? null
+                        : (_) => onRowTap!(r),
                     cells: [
-                      for (var c = 0; c < row.length; c++)
-                        DataCell(cell(c, row[c])),
+                      for (var c = 0; c < rows[r].length; c++)
+                        DataCell(cell(c, rows[r][c])),
                     ],
                   ),
               ],

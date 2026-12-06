@@ -7,6 +7,7 @@ import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
+import 'web_combos_page.dart';
 import 'web_ops_widgets.dart';
 
 class _CartLine {
@@ -46,7 +47,8 @@ class _WebPosPageState extends State<WebPosPage> {
   String requestId = const Uuid().v7();
   Key pickerKey = UniqueKey();
   final voucher = TextEditingController();
-  List<Map<String, Object?>> rules = [];
+  List<Map<String, Object?>> rules = [], comboRules = [];
+  final comboGroups = <ComboChoice>[];
   String? priceListId, promotionId;
   Map<String, Object?>? quote;
   String ruleError = '';
@@ -120,9 +122,82 @@ class _WebPosPageState extends State<WebPosPage> {
     } catch (_) {
       /* Không có ưu đãi thì bán giá niêm yết. */
     }
+    try {
+      final data = await client.get('/web/combos');
+      if (mounted) {
+        setState(
+          () => comboRules = [
+            for (final r in rowsOf(data))
+              if (r['active'] == 1) r,
+          ],
+        );
+      }
+    } catch (_) {
+      /* Không xem được combo thì không hiện nút thêm combo. */
+    }
   }
 
-  bool get hasRule => priceListId != null || promotionId != null;
+  Future<void> addCombo() async {
+    final choice = await showDialog<ComboChoice>(
+      context: context,
+      builder: (_) => ComboPickDialog(client: client, combos: comboRules),
+    );
+    if (choice == null || !mounted) return;
+    setState(() {
+      error = '';
+      for (var i = 0; i < choice.picks.length; i++) {
+        final row = choice.picks[i];
+        final at = cart.indexWhere((l) => l.variantId == '${row['id']}');
+        if (at >= 0) {
+          cart[at].quantity += choice.need(i);
+        } else {
+          cart.add(_CartLine(row, choice.need(i)));
+        }
+      }
+      comboGroups.add(choice);
+      cartChanged();
+    });
+  }
+
+  void removeCombo(ComboChoice group) => setState(() {
+    comboGroups.remove(group);
+    for (var i = 0; i < group.picks.length; i++) {
+      final at = cart.indexWhere(
+        (l) => l.variantId == '${group.picks[i]['id']}',
+      );
+      if (at < 0) continue;
+      cart[at].quantity -= group.need(i);
+      if (cart[at].quantity <= 0) cart.removeAt(at);
+    }
+    cartChanged();
+  });
+
+  /// Giỏ bị bớt hàng thì bỏ nhóm combo không còn đủ món (giá về giá lẻ).
+  void pruneCombos() {
+    final left = <String, int>{for (final l in cart) l.variantId: l.quantity};
+    final dropped = <ComboChoice>[];
+    for (final g in comboGroups) {
+      final ok = [
+        for (var i = 0; i < g.picks.length; i++)
+          (left['${g.picks[i]['id']}'] ?? 0) >= g.need(i),
+      ].every((v) => v);
+      if (!ok) {
+        dropped.add(g);
+        continue;
+      }
+      for (var i = 0; i < g.picks.length; i++) {
+        left.update('${g.picks[i]['id']}', (n) => n - g.need(i));
+      }
+    }
+    if (dropped.isNotEmpty) {
+      comboGroups.removeWhere(dropped.contains);
+      error =
+          'Giỏ không còn đủ món nên đã bỏ combo ${dropped.map((g) => g.rule['name']).join(', ')}.';
+    }
+  }
+
+  bool get hasRule =>
+      priceListId != null || promotionId != null || comboGroups.isNotEmpty;
 
   void scheduleQuote() {
     quoteTimer?.cancel();
@@ -163,6 +238,8 @@ class _WebPosPageState extends State<WebPosPage> {
     'manual_discount': discountValue,
     'received': receivedValue,
     'method': method,
+    if (comboGroups.isNotEmpty)
+      'combos': [for (final g in comboGroups) g.toJson()],
     if (priceListId != null) 'price_list_id': priceListId,
     if (promotionId != null) 'promotion_id': promotionId,
     if (voucher.text.trim().isNotEmpty) 'voucher': voucher.text.trim(),
@@ -187,6 +264,7 @@ class _WebPosPageState extends State<WebPosPage> {
 
   /// Giỏ hoặc ưu đãi đổi: tính lại tổng ở máy chủ (khuyến mãi/bảng giá).
   void cartChanged() {
+    pruneCombos();
     syncReceived();
     scheduleQuote();
   }
@@ -286,6 +364,7 @@ class _WebPosPageState extends State<WebPosPage> {
       if (!mounted) return;
       setState(() {
         cart.clear();
+        comboGroups.clear();
         discount.clear();
         received.clear();
         voucher.clear();
@@ -384,6 +463,7 @@ class _WebPosPageState extends State<WebPosPage> {
                 ? null
                 : () => setState(() {
                     cart.clear();
+                    comboGroups.clear();
                     cartChanged();
                   }),
             child: const Text('Xóa hết'),
@@ -460,6 +540,32 @@ class _WebPosPageState extends State<WebPosPage> {
           ),
           const Divider(height: 1),
         ],
+        if (comboRules.isNotEmpty && widget.reservationId == null) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: busy ? null : addCombo,
+              icon: const Icon(Icons.inventory_outlined),
+              label: const Text('Thêm combo'),
+            ),
+          ),
+        ],
+        for (final g in comboGroups)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: const Icon(Icons.inventory_outlined),
+            title: Text('${g.rule['name']} ×${g.quantity}'),
+            subtitle: Text(
+              'Giá bộ ${vnd(intOf(g.rule['price']))} · ${g.picks.map((p) => '${p['size']}/${p['color']}').join(', ')}',
+            ),
+            trailing: IconButton(
+              tooltip: 'Bỏ combo (giữ hàng trong giỏ lại bớt đi)',
+              onPressed: busy ? null : () => removeCombo(g),
+              icon: const Icon(Icons.close),
+            ),
+          ),
         const SizedBox(height: 12),
         CustomerPicker(
           client: client,

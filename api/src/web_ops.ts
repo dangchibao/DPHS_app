@@ -6,6 +6,7 @@ import {
   promotionDiscount,
   type Rule,
 } from "./commercial";
+import { loadComboSelections } from "./combos";
 import { priceCart, splitMoney } from "./pricing";
 import { ApiError, checkPermission, money, text } from "./security";
 import { push, type SyncRecord } from "./sync";
@@ -170,7 +171,7 @@ export async function webSellProducts(
       FROM product_variants v JOIN products p ON p.id=v.product_id
       LEFT JOIN stock_balances b ON b.store_id=?3 AND b.variant_id=v.id
       LEFT JOIN device_stock_allocations a ON a.store_id=?3 AND a.device_id=?4 AND a.variant_id=v.id
-      WHERE v.active=1 AND p.active=1 ${where} ORDER BY p.name,v.size,v.color LIMIT 60`,
+      WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6) ${where} ORDER BY p.name,v.size,v.color LIMIT 60`,
     )
     .bind(
       search ? like(search) : "",
@@ -178,6 +179,7 @@ export async function webSellProducts(
       actor.store_id,
       actor.device_id,
       new Date().toISOString(),
+      url.searchParams.get("product_id") ?? "",
     )
     .all<Record<string, unknown>>();
   return Response.json({ rows: rows.results });
@@ -186,6 +188,7 @@ export async function webSellProducts(
 // ------------------------------------------------------------- bán hàng
 
 interface Checkout {
+  combos: { rule_id: string; picks: string[]; quantity: number }[];
   price_list_id: string | null;
   promotion_id: string | null;
   voucher: string;
@@ -226,8 +229,30 @@ function parseCheckout(body: Record<string, unknown>): Checkout {
   const method = body.method ?? "cash";
   if (method !== "cash" && method !== "bank")
     throw new ApiError(400, "Hình thức thanh toán không hợp lệ.");
+  const rawCombos = body.combos ?? [];
+  if (!Array.isArray(rawCombos) || rawCombos.length > 20)
+    throw new ApiError(400, "Danh sách combo không hợp lệ.");
+  const combos = rawCombos.map((raw) => {
+    const c = (raw ?? {}) as Record<string, unknown>;
+    if (
+      !Array.isArray(c.picks) ||
+      c.picks.length < 1 ||
+      c.picks.length > 20 ||
+      typeof c.quantity !== "number" ||
+      !Number.isSafeInteger(c.quantity) ||
+      c.quantity < 1 ||
+      c.quantity > 100000
+    )
+      throw new ApiError(400, "Số lượng hoặc lựa chọn combo không hợp lệ.");
+    return {
+      rule_id: id(c.rule_id, "Combo"),
+      picks: c.picks.map((p) => id(p, "Món trong combo")),
+      quantity: c.quantity,
+    };
+  });
   return {
     id: id(body.id, "Mã giao dịch"),
+    combos,
     items: [...merged].map(([variant_id, quantity]) => ({
       variant_id,
       quantity,
@@ -480,10 +505,39 @@ export async function webCheckout(
     issuedAt: nowIso,
     quantity: pricingItems.reduce((n, i) => n + i.quantity, 0),
     amount: priceCart(pricingItems, []).amount,
-    combos: false,
+    combos: input.combos.length > 0,
   };
   if (priceList) eligible(priceList, conditions);
-  const pricing = priceCart(priceListItems(priceList, pricingItems), []);
+  // Combo: chứng minh phiên bản hiện hành của bộ, máy chủ kiểm lại như native.
+  const comboRows = await db.batch(
+    input.combos.map((c) =>
+      db
+        .prepare(
+          "SELECT lww_key FROM combo_rules WHERE store_id=? AND id=? AND active=1",
+        )
+        .bind(actor.store_id, c.rule_id),
+    ),
+  );
+  const comboProofs = input.combos.map((c, i) => {
+    const row = comboRows[i]?.results?.[0] as { lww_key: string } | undefined;
+    if (!row)
+      throw new ApiError(
+        409,
+        "Combo đã ngừng bán hoặc không tồn tại. Chọn lại combo.",
+        "COMBO_VERSION",
+      );
+    return { ...c, version: row.lww_key };
+  });
+  const comboSelections = await loadComboSelections(
+    db,
+    actor,
+    comboProofs,
+    nowIso,
+  );
+  const pricing = priceCart(
+    priceListItems(priceList, pricingItems),
+    comboSelections,
+  );
   if (promotion)
     eligible(
       promotion,
@@ -585,8 +639,17 @@ export async function webCheckout(
         price_list_name: priceList?.name ?? null,
         promotion_name: promotion?.name ?? null,
         regular_subtotal: pricing.regularSubtotal,
-        combo_groups: [],
-        combo_snapshots: [],
+        combo_groups: comboProofs.map((c) => ({
+          rule_id: c.rule_id,
+          version: c.version,
+          picks: c.picks,
+          quantity: c.quantity,
+        })),
+        combo_snapshots: comboSelections.map((g) => ({
+          name: g.rule.name,
+          price: g.rule.price,
+          quantity: g.quantity,
+        })),
         paid,
         change: input.received - paid,
         source: "web",
