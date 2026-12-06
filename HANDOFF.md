@@ -1,4 +1,4 @@
-# HANDOFF — Đồng phục Ngọc Thanh (cập nhật 05/12/2026)
+# HANDOFF — Đồng phục Ngọc Thanh (cập nhật 06/12/2026)
 
 ## Mục tiêu
 Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift/SQLite), Web quản lý online, API Cloudflare Workers + D1. Hoàn thiện tính năng, nghiệp vụ, UI/UX cho người dùng không rành công nghệ. Quy tắc gốc: [AGENTS.md](AGENTS.md), lệnh: [README.md](README.md).
@@ -24,9 +24,13 @@ Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift
 - Ảnh giao diện: `app/test/screenshots_test.dart` (xem phase 05/12). Đã bỏ ký tự "→" (font không có), thêm nút lịch cho ô ngày báo cáo (`app/lib/core/date_field.dart`). analyze sạch, 252/252 test đạt.
 - Lượt cuối 05/12: ngày giờ thô còn sót (backup, nhật ký lưu trữ, bàn giao, trường, phiếu lương) dùng `formatDateTime`; banner đổi mật khẩu rút gọn. Đã rà hết các màn native/Web, không còn việc UI/UX nào chắc chắn cần sửa.
 
+- **06/12 — mục tiêu mới: ưu tiên Web PWA** (Android/Windows tạm dừng, không cài SDK/NDK). PR #1 đã merge (CI 2/2). Đã làm: service worker tối giản + trang mất mạng, banner mất mạng/phiên bản mới (`web_status.dart`), manifest đủ trường, thông báo lỗi mạng, đóng gói `artifacts/releases/ngoc-thanh-web-0.7.0-staging.zip`. Chi tiết: [web-pwa-20261206.md](docs/phases/web-pwa-20261206.md). Cần PowerShell 7 (`pwsh`) để chạy script đóng gói — đã cài.
+
+- **06/12 — thiết kế lại toàn diện Web PWA** (nhánh `web-pwa-redesign-20261206`, chưa commit): hệ thống thiết kế `app/lib/core/ui/`, đăng nhập mới, menu nhóm theo quyền, trang mới Tổng quan/Kho hàng/Công nợ/May riêng, làm lại Báo cáo, Sản phẩm, Nhân viên, Lương, Cửa hàng và máy, Nhật ký, Giới hạn sử dụng, Đổi mật khẩu. analyze sạch, test trọng điểm đạt, trình duyệt thật đã kiểm đăng nhập/PWA. ZIP staging đã đóng gói lại (SHA-256 trong doc). Chi tiết và danh sách nghiệp vụ chưa có API Web: [web-redesign-20261206.md](docs/phases/web-redesign-20261206.md).
+
 ## Công việc còn thiếu
-Phần mã đã xong; còn lại đều cần chủ hoặc máy/dữ liệu QA riêng:
-1. Kiểm GUI thật Windows/Web bằng dữ liệu QA (không chạy EXE trên máy có dữ liệu thật vì thư mục dữ liệu không đổi được).
+Phần mã Web PWA đã xong; còn lại cần chủ hoặc thiết bị/QA riêng:
+1. Thử cài PWA trên Android Chrome/iOS Safari thật với API staging (cần HTTPS khi deploy) và đăng nhập bằng tài khoản QA. Windows/Android native: tạm dừng.
 2. Nghiệm thu thiết bị (máy in, máy quét, máy sạch), sao lưu ngoài máy, Android toolchain (NDK/licenses) — xem docs/phases/remaining-requested.md.
 3. Commit/đóng gói/deploy khi chủ cho phép.
 

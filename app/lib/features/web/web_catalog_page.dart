@@ -6,6 +6,8 @@ import 'package:uuid/uuid.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/money.dart';
 import '../../core/friendly_error.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
 
 class WebCatalogPage extends StatefulWidget {
   const WebCatalogPage({
@@ -93,31 +95,38 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => PageBody(
+    key: ValueKey((loadedSearch, loadedInactive, cursor)),
     children: [
-      Padding(
-        padding: const EdgeInsets.all(12),
+      PageHeader(
+        title: 'Sản phẩm',
+        subtitle: 'Danh mục dùng chung cho mọi cửa hàng. Tồn kho và mức báo sắp hết tính riêng từng cửa hàng.',
+        actions: [
+          FilledButton.icon(
+            onPressed: busy ? null : () => edit(),
+            icon: const Icon(Icons.add),
+            label: const Text('Thêm sản phẩm'),
+          ),
+        ],
+      ),
+      SectionCard(
         child: Wrap(
-          spacing: 12,
-          runSpacing: 8,
+          spacing: Gap.md,
+          runSpacing: Gap.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
-              width: 250,
-              child: TextField(
+              width: 360,
+              child: SearchBox(
                 controller: search,
+                hint: 'Tìm theo tên, mã, mã vạch, size, màu',
+                onChanged: (_) {},
                 onSubmitted: (_) => load(),
-                decoration: const InputDecoration(
-                  labelText: 'Tên, SKU, mã vạch, size, màu',
-                ),
               ),
             ),
-            FilledButton(
-              onPressed: busy ? null : () => load(),
-              child: const Text('Tìm sản phẩm'),
-            ),
             OutlinedButton(
-              onPressed: busy ? null : () => edit(),
-              child: const Text('Thêm sản phẩm'),
+              onPressed: busy ? null : () => load(),
+              child: const Text('Tìm'),
             ),
             FilterChip(
               label: const Text('Gồm hàng ngừng bán'),
@@ -132,47 +141,98 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
           ],
         ),
       ),
-      if (busy) const LinearProgressIndicator(),
-      if (error.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Text(error, style: const TextStyle(color: Colors.red)),
+      const SizedBox(height: Gap.md),
+      BusyBar(busy),
+      if (error.isNotEmpty) ...[
+        InlineMessage(error, tone: Tone.danger),
+        const SizedBox(height: Gap.md),
+      ],
+      if (rows.isEmpty && !busy && error.isEmpty)
+        const EmptyState(
+          icon: Icons.checkroom_outlined,
+          title: 'Chưa có sản phẩm',
+          message: 'Đổi từ khóa tìm kiếm hoặc thêm sản phẩm mới.',
+        )
+      else if (rows.isNotEmpty)
+        SectionCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) const Divider(),
+                _VariantTile(
+                  row: rows[i],
+                  onEdit: () => edit(rows[i]),
+                  onAdd: () => edit(rows[i], true),
+                ),
+              ],
+            ],
+          ),
         ),
-      Expanded(
-        child: ListView.builder(
-          key: ValueKey((loadedSearch, loadedInactive, cursor)),
-          itemCount: rows.length,
-          itemBuilder: (context, i) {
-            final r = rows[i];
-            return ListTile(
-              title: Text('${r['name']} · ${r['size']} · ${r['color']}'),
-              subtitle: Text(
-                '${r['sku']} · ${formatWholeVnd(BigInt.from(r['price'] as int))}\nTồn ${r['quantity']} · Cảnh báo ≤ ${r['low_stock_threshold']}${r['active'] == 0 ? ' · Ngừng bán' : ''}',
-              ),
-              onTap: () => edit(r),
-              trailing: IconButton(
-                tooltip: 'Thêm biến thể cùng sản phẩm',
-                onPressed: () => edit(r, true),
-                icon: const Icon(Icons.add),
-              ),
-            );
-          },
-        ),
-      ),
-      const Padding(
-        padding: EdgeInsets.all(8),
-        child: Text(
-          'Danh mục dùng chung · Tồn và ngưỡng theo cửa hàng · Chỉ lưu khi online. Có thể cần Trang tiếp khi tìm kiếm chưa có kết quả.',
-        ),
-      ),
-      SafeArea(
+      const SizedBox(height: Gap.md),
+      Align(
+        alignment: Alignment.centerLeft,
         child: OutlinedButton(
           onPressed: more && !busy ? () => load(next: true) : null,
           child: const Text('Trang tiếp'),
         ),
       ),
+      const SizedBox(height: Gap.sm),
+      const Text(
+        'Thay đổi chỉ lưu khi có mạng. Nếu tìm chưa thấy, bấm Trang tiếp để xem tiếp.',
+        style: TextStyle(color: AppColors.muted, fontSize: 13),
+      ),
     ],
   );
+}
+
+class _VariantTile extends StatelessWidget {
+  const _VariantTile({
+    required this.row,
+    required this.onEdit,
+    required this.onAdd,
+  });
+  final Map<String, dynamic> row;
+  final VoidCallback onEdit, onAdd;
+  @override
+  Widget build(BuildContext context) {
+    final qty = (row['quantity'] as num?)?.toInt() ?? 0;
+    final low = (row['low_stock_threshold'] as num?)?.toInt() ?? 0;
+    final off = row['active'] == 0;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      onTap: onEdit,
+      title: Text(
+        '${row['name']} · ${row['size']} · ${row['color']}',
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '${row['sku']} · ${formatWholeVnd(BigInt.from(row['price'] as int))}',
+            ),
+            Text('Tồn $qty · Báo khi còn $low trở xuống'),
+            if (off)
+              const StatusPill('Ngừng bán')
+            else if (qty <= 0)
+              const StatusPill('Hết hàng', tone: Tone.danger)
+            else if (qty <= low)
+              const StatusPill('Sắp hết', tone: Tone.warning),
+          ],
+        ),
+      ),
+      trailing: IconButton(
+        tooltip: 'Thêm biến thể cùng sản phẩm',
+        onPressed: onAdd,
+        icon: const Icon(Icons.add_circle_outline),
+      ),
+    );
+  }
 }
 
 class _CatalogEditor extends StatefulWidget {
@@ -217,7 +277,7 @@ class _CatalogEditorState extends State<_CatalogEditor> {
     'barcode': 'Mã vạch',
     'price': 'Giá bán (VND)',
     'cost': 'Giá vốn (VND)',
-    'low_stock_threshold': 'Ngưỡng cảnh báo cửa hàng',
+    'low_stock_threshold': 'Báo sắp hết khi tồn kho còn (số lượng)',
     'reason': 'Lý do thay đổi',
   };
   @override
@@ -335,7 +395,7 @@ class _CatalogEditorState extends State<_CatalogEditor> {
       final ack = await widget.api.send('/web/catalog', body: pending);
       if ((ack['acknowledged'] as List?)?.contains(pending!['id']) != true) {
         throw StateError(
-          'Cloud chưa xác nhận thay đổi. Có thể bấm Lưu online để thử lại.',
+          'Máy chủ chưa xác nhận thay đổi. Bấm Lưu sản phẩm để thử lại.',
         );
       }
       if (mounted) Navigator.pop(context, true);
@@ -346,64 +406,119 @@ class _CatalogEditorState extends State<_CatalogEditor> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: AlertDialog(
-      title: Text(
-        widget.newVariant
-            ? 'Thêm biến thể'
-            : widget.row == null
-            ? 'Thêm sản phẩm'
-            : 'Sửa sản phẩm / biến thể',
-      ),
-      content: SizedBox(
-        width: 540,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Tên, loại đồ, cấp học và năm học áp dụng cho các biến thể cùng sản phẩm tại mọi cửa hàng.',
-              ),
-              for (final entry in labels.entries)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: TextField(
-                    controller: fields[entry.key],
-                    enabled: !busy,
-                    keyboardType:
-                        [
-                          'price',
-                          'cost',
-                          'low_stock_threshold',
-                        ].contains(entry.key)
-                        ? TextInputType.number
-                        : TextInputType.text,
-                    decoration: InputDecoration(labelText: entry.value),
-                  ),
-                ),
-              SwitchListTile(
-                title: const Text('Đang bán biến thể'),
-                value: active,
-                onChanged: busy ? null : (v) => setState(() => active = v),
-              ),
-              if (error != null)
-                Text(error!, style: const TextStyle(color: Colors.red)),
-            ],
+  static const _numeric = ['price', 'cost', 'low_stock_threshold'];
+
+  Widget _field(String key) => TextField(
+    controller: fields[key],
+    enabled: !busy,
+    keyboardType: _numeric.contains(key)
+        ? TextInputType.number
+        : TextInputType.text,
+    decoration: InputDecoration(labelText: labels[key]),
+  );
+
+  Widget _group(String title, List<List<String>> lines, bool wide) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 20, bottom: 4),
+        child: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primaryDark,
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context, false),
-          child: const Text('Đóng'),
+      for (final line in lines)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: wide && line.length > 1
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < line.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 12),
+                      Expanded(child: _field(line[i])),
+                    ],
+                  ],
+                )
+              : Column(
+                  children: [
+                    for (var i = 0; i < line.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 12),
+                      _field(line[i]),
+                    ],
+                  ],
+                ),
         ),
-        FilledButton(
-          onPressed: busy ? null : save,
-          child: Text(busy ? 'Đang lưu…' : 'Lưu online'),
-        ),
-      ],
-    ),
+    ],
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= Breakpoints.phone;
+    return PopScope(
+      canPop: !busy,
+      child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        title: Text(
+          widget.newVariant
+              ? 'Thêm biến thể'
+              : widget.row == null
+              ? 'Thêm sản phẩm'
+              : 'Sửa sản phẩm',
+        ),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Tên, loại đồ, cấp học và năm học dùng chung cho mọi biến thể của sản phẩm ở mọi cửa hàng.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 13),
+                ),
+                _group('Sản phẩm', const [
+                  ['name'],
+                  ['category', 'gender'],
+                  ['school_level', 'school_year'],
+                ], wide),
+                _group('Size, màu và mã', const [
+                  ['size', 'color'],
+                  ['sku', 'barcode'],
+                  ['unit'],
+                ], wide),
+                _group('Giá và cảnh báo', const [
+                  ['price', 'cost'],
+                  ['low_stock_threshold'],
+                ], wide),
+                _group('Ghi chú thay đổi', const [
+                  ['reason'],
+                ], wide),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Đang bán biến thể này'),
+                  value: active,
+                  onChanged: busy ? null : (v) => setState(() => active = v),
+                ),
+                if (error != null) InlineMessage(error!, tone: Tone.danger),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: busy ? null : () => Navigator.pop(context, false),
+            child: const Text('Đóng'),
+          ),
+          FilledButton(
+            onPressed: busy ? null : save,
+            child: Text(busy ? 'Đang lưu…' : 'Lưu sản phẩm'),
+          ),
+        ],
+      ),
+    );
+  }
 }

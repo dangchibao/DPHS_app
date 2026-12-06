@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1763c0">
+  <title>Mất kết nối · Đồng phục Ngọc Thanh</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #f4f7fb; color: #0f172a; font-family: "Segoe UI", Roboto, Arial, sans-serif; }
+    main { max-width: 420px; margin: 24px; padding: 28px; background: #fff; border: 1px solid #e2e8f0;
+      border-radius: 12px; text-align: center; }
+    h1 { font-size: 22px; margin: 0 0 12px; }
+    p { line-height: 1.5; margin: 0 0 20px; color: #334155; }
+    button { min-height: 48px; padding: 0 28px; border: 0; border-radius: 12px; background: #1763c0;
+      color: #fff; font-size: 16px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Chưa có kết nối mạng</h1>
+    <p>Trang quản lý Web cần Internet. Bán hàng khi mất mạng dùng ứng dụng trên máy tính hoặc điện thoại của cửa hàng.</p>
+    <button type="button" onclick="location.reload()">Thử lại</button>
+  </main>
+  <script>window.addEventListener('online', function () { location.reload(); });</script>
+</body>
+</html>

@@ -7,6 +7,8 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
 import '../../core/friendly_error.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
 
 class ManagementPage extends StatefulWidget {
   const ManagementPage({super.key, required this.service})
@@ -41,9 +43,7 @@ class _ManagementPageState extends State<ManagementPage> {
     widget.service?.require(Permission.configure);
     final api = widget.api ?? widget.service?.syncEngine?.api;
     if (api == null) {
-      throw StateError(
-        'Cần kết nối API và đăng nhập online để quản trị hệ thống.',
-      );
+      throw StateError('Cần có mạng và đăng nhập để quản trị hệ thống.');
     }
     return api.send('/management', body: body);
   }
@@ -97,12 +97,12 @@ class _ManagementPageState extends State<ManagementPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Mã chỉ hiện một lần, hiệu lực 1 giờ. Nhập trên máy mới rồi tải lại danh sách để duyệt. Không gửi mã cho người khác.',
+                      'Mã chỉ hiện một lần và dùng được trong 1 giờ. Nhập mã trên máy mới, rồi quay lại đây bấm Tải lại để duyệt. Không gửi mã cho người lạ.',
                     ),
                     const SizedBox(height: 16),
                     SelectableText(token),
                     Text(
-                      'API: ${(widget.api ?? widget.service?.syncEngine?.api)?.baseUrl}',
+                      'Địa chỉ máy chủ: ${(widget.api ?? widget.service?.syncEngine?.api)?.baseUrl}',
                     ),
                   ],
                 ),
@@ -146,7 +146,7 @@ class _ManagementPageState extends State<ManagementPage> {
 
   Future<void> invite({bool web = false}) async {
     final values = await form('Đăng ký máy tại chi nhánh', [
-      ('code', 'Mã máy (B3, không tái dùng)'),
+      ('code', 'Mã máy (không dùng lại)'),
       ('name', 'Tên máy'),
       ('reason', 'Lý do'),
     ]);
@@ -165,7 +165,7 @@ class _ManagementPageState extends State<ManagementPage> {
     final values = await form(
       status == 'approved'
           ? 'Duyệt máy đã đăng ký'
-          : 'Thu hồi vĩnh viễn · đồng bộ hết giao dịch trước',
+          : 'Thu hồi máy vĩnh viễn (đồng bộ hết giao dịch trước)',
       [('reason', 'Lý do')],
     );
     if (values == null || !mounted) return;
@@ -192,137 +192,221 @@ class _ManagementPageState extends State<ManagementPage> {
     });
   }
 
+  (String, Tone) _deviceState(Map<String, Object?> d) =>
+      d['status'] == 'revoked'
+      ? ('Đã thu hồi', Tone.danger)
+      : d['status'] == 'approved'
+      ? ('Đã duyệt', Tone.success)
+      : d['claimed'] == 1
+      ? ('Chờ duyệt', Tone.warning)
+      : ('Chờ nhập mã đăng ký', Tone.neutral);
+
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(20),
-    children: [
-      const Text(
-        'Cửa hàng · thiết bị',
-        style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-      ),
-      const Text(
-        'Quản trị online dành cho chủ. Máy mới phải nhận mã đăng ký và được duyệt. Thu hồi máy chặn các phiên cloud; máy offline biết thay đổi khi kết nối lại hoặc lease hết hạn. Đồng bộ hết giao dịch trước khi thu hồi.',
-      ),
-      const SizedBox(height: 16),
-      Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        children: [
-          FilledButton(
-            onPressed: busy ? null : createStore,
-            child: const Text('Thêm cửa hàng'),
-          ),
-          OutlinedButton(
-            onPressed: busy ? null : load,
-            child: const Text('Tải lại'),
-          ),
-        ],
-      ),
-      if (error != null)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: SelectableText(
-            error!,
-            style: const TextStyle(color: Colors.red),
-          ),
-        ),
-      if (busy) const LinearProgressIndicator(),
-      const SizedBox(height: 16),
-      if (stores.isNotEmpty)
-        DropdownButtonFormField<String>(
-          initialValue: selected,
-          decoration: const InputDecoration(labelText: 'Chi nhánh'),
-          items: [
-            for (final s in stores)
-              DropdownMenuItem(
-                value: s['id'] as String,
-                child: Text('${s['code']} · ${s['name']}'),
-              ),
-          ],
-          onChanged: busy ? null : (v) => setState(() => selected = v),
-        ),
-      const SizedBox(height: 16),
-      if (selected != null)
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            FilledButton.icon(
-              onPressed: busy ? null : () => invite(),
-              icon: const Icon(Icons.add),
-              label: const Text('Mời máy mới'),
-            ),
-            OutlinedButton.icon(
-              onPressed: busy ? null : () => invite(web: true),
-              icon: const Icon(Icons.language),
-              label: const Text('Mời trình duyệt online'),
-            ),
+  Widget build(BuildContext context) {
+    final here = widget.deviceId ?? widget.service?.deviceId;
+    final storeDevices = devices.where((d) => d['store_id'] == selected);
+    final staff = assignments.where((a) => a['store_id'] == selected);
+    return PageBody(
+      children: [
+        PageHeader(
+          title: 'Cửa hàng và máy',
+          subtitle: 'Chỉ chủ hệ thống dùng. Máy mới cần mã đăng ký rồi được duyệt. Thu hồi máy sẽ chặn máy đó đăng nhập; hãy đồng bộ hết giao dịch trước khi thu hồi.',
+          actions: [
             OutlinedButton(
-              onPressed: busy ? null : assign,
-              child: const Text('Gán nhân viên vào chi nhánh'),
+              onPressed: busy ? null : load,
+              child: const Text('Tải lại'),
+            ),
+            FilledButton(
+              onPressed: busy ? null : createStore,
+              child: const Text('Thêm cửa hàng'),
             ),
           ],
         ),
-      const SizedBox(height: 16),
-      for (final d in devices.where((d) => d['store_id'] == selected))
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+        BusyBar(busy),
+        if (error != null) ...[
+          InlineMessage(error!, tone: Tone.danger),
+          const SizedBox(height: Gap.md),
+        ],
+        if (stores.isNotEmpty)
+          SectionCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${d['code']} · ${d['name']}',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                DropdownButtonFormField<String>(
+                  initialValue: selected,
+                  decoration: const InputDecoration(labelText: 'Chi nhánh'),
+                  items: [
+                    for (final s in stores)
+                      DropdownMenuItem(
+                        value: s['id'] as String,
+                        child: Text('${s['code']} · ${s['name']}'),
+                      ),
+                  ],
+                  onChanged: busy ? null : (v) => setState(() => selected = v),
                 ),
-                Text(
-                  d['status'] == 'revoked'
-                      ? 'Đã thu hồi'
-                      : d['status'] == 'approved'
-                      ? 'Đã duyệt'
-                      : d['claimed'] == 1
-                      ? 'Đã đăng ký · chờ duyệt'
-                      : 'Chờ máy nhận mã đăng ký',
-                ),
-                if (d['id'] != (widget.deviceId ?? widget.service?.deviceId) &&
-                    d['status'] != 'revoked')
+                if (selected != null) ...[
+                  const SizedBox(height: Gap.md),
                   Wrap(
-                    spacing: 12,
+                    spacing: Gap.sm,
+                    runSpacing: Gap.sm,
                     children: [
-                      if (d['status'] == 'pending' && d['claimed'] == 1)
-                        FilledButton(
-                          onPressed: busy ? null : () => status(d, 'approved'),
-                          child: const Text('Duyệt máy'),
-                        ),
-                      TextButton(
-                        onPressed: busy ? null : () => status(d, 'revoked'),
-                        child: const Text('Thu hồi máy'),
+                      FilledButton.icon(
+                        onPressed: busy ? null : () => invite(),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Mời máy mới'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: busy ? null : () => invite(web: true),
+                        icon: const Icon(Icons.language),
+                        label: const Text('Mời trình duyệt web'),
+                      ),
+                      OutlinedButton(
+                        onPressed: busy ? null : assign,
+                        child: const Text('Gán nhân viên vào chi nhánh'),
                       ),
                     ],
                   ),
+                ],
               ],
             ),
           ),
-        ),
-      const SizedBox(height: 16),
-      const Text(
-        'Nhân viên tại chi nhánh',
-        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-      ),
-      for (final a in assignments.where((a) => a['store_id'] == selected))
-        ListTile(
-          title: Text(
-            users
-                        .where((u) => u['id'] == a['user_id'])
-                        .firstOrNull?['display_name']
-                    as String? ??
-                a['user_id'] as String,
+        if (selected != null) ...[
+          const SizedBox(height: Gap.md),
+          _ListCard(
+            title: 'Máy tại chi nhánh',
+            child: storeDevices.isEmpty
+                ? const EmptyState(
+                    icon: Icons.devices_other_outlined,
+                    title: 'Chưa có máy',
+                    message: 'Bấm Mời máy mới để lấy mã đăng ký.',
+                  )
+                : Column(
+                    children: [
+                      for (final (i, d) in storeDevices.indexed) ...[
+                        if (i > 0) const Divider(),
+                        ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 6,
+                          ),
+                          title: Text(
+                            '${d['code']} · ${d['name']}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                StatusPill(
+                                  _deviceState(d).$1,
+                                  tone: _deviceState(d).$2,
+                                ),
+                                if (d['id'] == here)
+                                  const StatusPill('Máy đang dùng'),
+                                if (d['id'] != here && d['status'] != 'revoked')
+                                  if (d['status'] == 'pending' &&
+                                      d['claimed'] == 1)
+                                    FilledButton(
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(80, 36),
+                                      ),
+                                      onPressed: busy
+                                          ? null
+                                          : () => status(d, 'approved'),
+                                      child: const Text('Duyệt máy'),
+                                    ),
+                                if (d['id'] != here && d['status'] != 'revoked')
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppColors.danger,
+                                      minimumSize: const Size(80, 36),
+                                    ),
+                                    onPressed: busy
+                                        ? null
+                                        : () => status(d, 'revoked'),
+                                    child: const Text('Thu hồi máy'),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
           ),
-          subtitle: Text(
-            '${_roleName(a['role'] as String)} · ${a['active'] == 1 ? 'Đang phân công' : 'Đã ngừng'}',
+          const SizedBox(height: Gap.md),
+          _ListCard(
+            title: 'Nhân viên tại chi nhánh',
+            child: staff.isEmpty
+                ? const EmptyState(
+                    icon: Icons.group_outlined,
+                    title: 'Chưa gán nhân viên',
+                  )
+                : Column(
+                    children: [
+                      for (final (i, a) in staff.indexed) ...[
+                        if (i > 0) const Divider(),
+                        ListTile(
+                          title: Text(
+                            users
+                                        .where((u) => u['id'] == a['user_id'])
+                                        .firstOrNull?['display_name']
+                                    as String? ??
+                                a['user_id'] as String,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Wrap(
+                              spacing: 8,
+                              children: [
+                                StatusPill(_roleName(a['role'] as String)),
+                                StatusPill(
+                                  a['active'] == 1
+                                      ? 'Đang phân công'
+                                      : 'Đã ngừng',
+                                  tone: a['active'] == 1
+                                      ? Tone.success
+                                      : Tone.neutral,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ListCard extends StatelessWidget {
+  const _ListCard({required this.title, required this.child});
+  final String title;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => SectionCard(
+    padding: EdgeInsets.zero,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+          child: Text(
+            title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
         ),
-    ],
+        const Divider(),
+        child,
+      ],
+    ),
   );
 }
 

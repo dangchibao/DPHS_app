@@ -58,6 +58,7 @@ void main() {
             return http.Response(
               jsonEncode({'error': 'Thu hồi', 'code': 'UNAUTHENTICATED'}),
               401,
+              headers: {'content-type': 'application/json; charset=utf-8'},
             );
           }
           return http.Response(
@@ -79,6 +80,13 @@ void main() {
       expect(session.can(Permission.reports), isTrue);
       if (mode == 'expired') clock = now.add(const Duration(hours: 9));
       await session.verify();
+      if (mode == 'offline') {
+        // Chớp mạng ngắn không đóng phiên; mất liên tục đủ số lần mới đóng.
+        expect(session.active, isTrue, reason: 'lần 1');
+        await session.verify();
+        expect(session.active, isTrue, reason: 'lần 2');
+        await session.verify();
+      }
       expect(session.active, isFalse, reason: mode);
       expect(session.user, isNull);
       expect(api.token, isNull);
@@ -153,13 +161,14 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: WebPortal()));
       await tester.pumpAndSettle();
       expect(find.text('Đồng phục Ngọc Thanh'), findsOneWidget);
-      expect(find.text('Địa chỉ API HTTPS'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Đăng nhập online'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('Đăng nhập online'), findsOneWidget);
+      // Trình duyệt chưa đăng ký: chỉ hỏi mã mời, cấu hình kỹ thuật ở riêng.
+      expect(find.text('Kết nối trình duyệt này'), findsOneWidget);
+      expect(find.text('Mã mời trình duyệt'), findsOneWidget);
+      expect(find.text('Địa chỉ máy chủ'), findsNothing);
+      expect(find.text('Mã cửa hàng'), findsNothing);
+      await tester.tap(find.text('Cài đặt kết nối'));
+      await tester.pumpAndSettle();
+      expect(find.text('Địa chỉ máy chủ'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

@@ -181,7 +181,7 @@ void main() {
         } else {
           offline = true;
         }
-        await tester.tap(find.text('Xem báo cáo online'));
+        await tester.tap(find.text('Xem báo cáo'));
         await tester.pumpAndSettle();
         expect(find.text('Xuất Excel'), findsNothing);
         expect(find.text('Xuất PDF'), findsNothing);
@@ -192,7 +192,7 @@ void main() {
         } else {
           offline = false;
         }
-        await tester.tap(find.text('Xem báo cáo online'));
+        await tester.tap(find.text('Xem báo cáo'));
         await tester.pumpAndSettle();
         expect(find.text('Xuất Excel'), findsOneWidget);
         expect(find.text('200 đ'), findsWidgets);
@@ -288,7 +288,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Dashboard cloud · nhiều cửa hàng'), findsOneWidget);
+      expect(find.text('Báo cáo'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Doanh thu thuần'),
         300,

@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ngoc_thanh_pos/core/auth/permissions.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
+import 'package:ngoc_thanh_pos/core/ui/app_theme.dart';
 import 'package:ngoc_thanh_pos/features/shell/workspace.dart';
 import 'package:ngoc_thanh_pos/features/web/web_portal.dart';
 
@@ -19,16 +20,7 @@ import 'fixtures.dart';
 const enabled = bool.fromEnvironment('SCREENSHOTS');
 final frame = GlobalKey();
 
-ThemeData theme() => ThemeData(
-  fontFamily: 'NotoSans',
-  colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff1763c0)),
-  scaffoldBackgroundColor: const Color(0xfff4f7fb),
-  inputDecorationTheme: const InputDecorationTheme(
-    border: OutlineInputBorder(),
-    filled: true,
-    fillColor: Colors.white,
-  ),
-);
+ThemeData theme() => buildAppTheme();
 
 Future<void> loadFonts() async {
   Future<void> load(String family, List<String> files) async {
@@ -103,6 +95,11 @@ Widget app(Widget home) => RepaintBoundary(
 class _WebApi extends CloudApi {
   _WebApi(this.role) : super('https://fixture.test');
   final String role;
+  static String vn(DateTime d) => d
+      .toUtc()
+      .add(const Duration(hours: 7))
+      .toIso8601String()
+      .substring(0, 10);
   @override
   Future<Map<String, Object?>> loginWeb(
     String username,
@@ -128,6 +125,33 @@ class _WebApi extends CloudApi {
     };
   }
 
+  Map<String, Object?> day(DateTime d, int i) {
+    final revenue = 1500000 + (i * 370000) % 2200000;
+    final cost = (revenue * 0.62).round();
+    return {
+      'store_id': 's1',
+      'day': vn(d),
+      'school_year': '2026–2027',
+      'school_id': '',
+      'metrics': {
+        'revenue': '$revenue',
+        'cost': '$cost',
+        'quantity': '${3 + i % 5}',
+        'payment_in': '$revenue',
+        'payment_out': '0',
+        'invoices': '${2 + i % 4}',
+        'p|p1|revenue': '${(revenue * 0.6).round()}',
+        'p|p1|cost': '${(cost * 0.6).round()}',
+        'p|p1|quantity': '3',
+        'p|p2|revenue': '${(revenue * 0.4).round()}',
+        'p|p2|cost': '${(cost * 0.4).round()}',
+        'p|p2|quantity': '2',
+        'label|p|p1': 'Áo sơ mi trắng học sinh',
+        'label|p|p2': 'Quần tây xanh than',
+      },
+    };
+  }
+
   @override
   Future<Map<String, Object?>> send(
     String path, {
@@ -135,7 +159,169 @@ class _WebApi extends CloudApi {
     bool authenticated = true,
     String? tokenOverride,
   }) async {
-    if (path == '/auth/logout') return {'ok': true};
+    final route = path.split('?').first;
+    final stores = [
+      {'id': 's1', 'code': 'NT-CN01', 'name': 'Cửa hàng Ngọc Thanh'},
+    ];
+    final now = DateTime.now();
+    switch (route) {
+      case '/auth/logout':
+        return {'ok': true};
+      case '/web/catalog':
+        return {
+          'rows': [
+            for (final (i, v) in [
+              ('Áo sơ mi trắng học sinh', 'M', 'Trắng', 12, 150000),
+              ('Áo sơ mi trắng học sinh', 'L', 'Trắng', 3, 150000),
+              ('Quần tây xanh than', '30', 'Xanh than', 0, 220000),
+              ('Váy đồng phục', 'S', 'Xám', 8, 185000),
+            ].indexed)
+              {
+                'id': 'v$i',
+                'product_id': 'p${v.$1.hashCode}',
+                'name': v.$1,
+                'size': v.$2,
+                'color': v.$3,
+                'sku': 'SP-00${i + 1}',
+                'price': v.$5,
+                'quantity': v.$4,
+                'low_stock_threshold': 5,
+                'active': i == 3 ? 0 : 1,
+              },
+          ],
+          'cursor': '',
+          'has_more': false,
+        };
+      case '/staff':
+        return {
+          'users': [
+            {
+              'id': 'u1',
+              'username': 'chu',
+              'display_name': 'Ngọc Thanh',
+              'role': 'owner',
+              'active': 1,
+            },
+            {
+              'id': 'u2',
+              'username': 'thungan1',
+              'display_name': 'Lan Anh',
+              'role': 'cashier',
+              'active': 1,
+            },
+            {
+              'id': 'u3',
+              'username': 'kho1',
+              'display_name': 'Minh Tuấn',
+              'role': 'warehouse',
+              'active': 0,
+            },
+          ],
+        };
+      case '/management':
+        return {
+          'stores': stores,
+          'devices': [
+            {
+              'id': 'w1',
+              'store_id': 's1',
+              'code': 'B1',
+              'name': 'Quầy thu ngân',
+              'status': 'approved',
+              'claimed': 1,
+            },
+            {
+              'id': 'w2',
+              'store_id': 's1',
+              'code': 'B2',
+              'name': 'Máy kho',
+              'status': 'pending',
+              'claimed': 1,
+            },
+          ],
+          'users': [
+            {
+              'id': 'u2',
+              'display_name': 'Lan Anh',
+              'username': 'thungan1',
+              'active': 1,
+            },
+          ],
+          'assignments': [
+            {'store_id': 's1', 'user_id': 'u2', 'role': 'cashier', 'active': 1},
+          ],
+        };
+      case '/reports/options':
+        return {'stores': stores, 'schools': [], 'can_all_stores': false};
+      case '/reports/daily':
+        return {
+          'rows': [
+            for (var i = 0; i < 12; i++)
+              day(now.subtract(Duration(days: 11 - i)), i),
+          ],
+          'next_cursor': null,
+          'feed_cursor': '1',
+          'stores': stores,
+        };
+      case '/reports/refresh':
+        return {'rows': [], 'generated_at': now.toUtc().toIso8601String()};
+      case '/reports/details':
+        final kind = Uri.parse('http://x/$path').queryParameters['kind'];
+        final rows = switch (kind) {
+          'stock' => [
+            for (final (n, sz, q, r) in [
+              ('Áo sơ mi trắng học sinh', 'M', 24, 2),
+              ('Áo sơ mi trắng học sinh', 'L', 3, 1),
+              ('Quần tây xanh than', '30', 0, 0),
+              ('Váy xếp ly đồng phục', 'S', 12, 0),
+            ])
+              {
+                'store_id': 's1',
+                'id': '$n$sz',
+                'name': n,
+                'size': sz,
+                'color': 'Trắng',
+                'quantity': '$q',
+                'reserved': '$r',
+                'unit_cost': '85000',
+              },
+          ],
+          'debts' => [
+            {
+              'store_id': 's1',
+              'id': 'd1',
+              'code': 'HD-20261120-001',
+              'customer_name': 'Trần Văn Minh',
+              'amount': '1250000',
+              'due_date': vn(now.subtract(const Duration(days: 9))),
+            },
+            {
+              'store_id': 's1',
+              'id': 'd2',
+              'code': 'HD-20261203-004',
+              'customer_name': 'Lê Thị Hoa',
+              'amount': '480000',
+              'due_date': vn(now.add(const Duration(days: 12))),
+            },
+          ],
+          _ => [
+            {
+              'store_id': 's1',
+              'id': 't1',
+              'code': 'MR-0012',
+              'customer_name': 'Phạm Quốc Anh',
+              'due_date': vn(now.subtract(const Duration(days: 2))),
+              'status': 1,
+              'amount': '650000',
+            },
+          ],
+        };
+        return {
+          'rows': rows,
+          'next_cursor': null,
+          'generated_at': now.toUtc().toIso8601String(),
+        };
+    }
     throw const CloudError(503, 'FIXTURE', 'Không có dữ liệu mẫu cho mục này.');
   }
 }
@@ -207,46 +393,65 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final (role, w, h) in [
-    ('owner', 1280.0, 800.0),
-    ('accountant', 390.0, 844.0),
-  ]) {
-    testWidgets('Web: $role ${w.toInt()}', skip: !enabled, (tester) async {
-      FlutterSecureStorage.setMockInitialValues({});
-      size(tester, w, h);
-      final api = _WebApi(role);
-      await tester.pumpWidget(
-        app(
-          WebPortal(
-            initialEndpoint: 'https://fixture.test',
-            apiFactory: (_) => api,
-          ),
+  Future<void> webLogin(
+    WidgetTester tester,
+    String role,
+    double w,
+    double h,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    size(tester, w, h);
+    final api = _WebApi(role);
+    await tester.pumpWidget(
+      app(
+        WebPortal(
+          initialEndpoint: 'https://fixture.test',
+          apiFactory: (_) => api,
         ),
-      );
-      await settle(tester);
-      await shot(tester, 'web_login_${w.toInt()}');
-      Finder field(String label) => find.widgetWithText(TextField, label);
-      await tester.enterText(field('ID cửa hàng (tự điền sau đăng ký)'), 's1');
-      await tester.enterText(field('ID trình duyệt đã được duyệt'), 'w1');
-      await tester.enterText(field('Mật khẩu'), 'fixture-password-only');
-      await tester.scrollUntilVisible(
-        find.text('Đăng nhập online'),
-        150,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Đăng nhập online'));
-      await shot(tester, 'web_${role}_${w.toInt()}');
-      if (w < 1000) {
-        await tester.tap(find.byIcon(Icons.menu));
-        await shot(tester, 'web_${role}_drawer_${w.toInt()}');
-        await tester.tap(find.text('Đổi mật khẩu').last);
-        await settle(tester);
-      }
-      await tester.tap(find.byTooltip('Đăng xuất'));
-      await shot(tester, 'web_${role}_logout_${w.toInt()}');
-      await tester.tap(find.widgetWithText(FilledButton, 'Đăng xuất'));
-      await settle(tester);
-      await tester.pumpWidget(const SizedBox());
-    });
+      ),
+    );
+    await settle(tester);
+    await shot(tester, 'web_enroll_${w.toInt()}');
+    Finder field(String label) => find.widgetWithText(TextField, label);
+    await tester.tap(find.text('Cài đặt kết nối'));
+    await settle(tester);
+    await shot(tester, 'web_settings_${w.toInt()}');
+    await tester.enterText(field('Mã cửa hàng'), 's1');
+    await tester.enterText(field('Mã trình duyệt'), 'w1');
+    await tester.tap(find.text('Xong'));
+    await settle(tester);
+    await shot(tester, 'web_login_${w.toInt()}');
+    await tester.enterText(field('Tài khoản'), 'lan.nguyen');
+    await tester.enterText(field('Mật khẩu'), 'fixture-password-only');
+    await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
+    await settle(tester);
   }
+
+  testWidgets('Web: chủ 1280', skip: !enabled, (tester) async {
+    await webLogin(tester, 'owner', 1280, 800);
+    await shot(tester, 'web_dashboard_1280');
+    for (final (page, name) in [
+      ('Kho hàng', 'stock'),
+      ('Công nợ', 'debts'),
+      ('May riêng', 'tailoring'),
+      ('Báo cáo', 'reports'),
+      ('Sản phẩm', 'catalog'),
+      ('Nhân viên', 'staff'),
+      ('Cửa hàng và máy', 'devices'),
+    ]) {
+      await tester.tap(find.text(page).first);
+      await shot(tester, 'web_${name}_1280');
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Web: kế toán 390', skip: !enabled, (tester) async {
+    await webLogin(tester, 'accountant', 390, 844);
+    await shot(tester, 'web_dashboard_390');
+    await tester.tap(find.text('Menu'));
+    await shot(tester, 'web_menu_390');
+    await tester.tap(find.text('Kho hàng').last);
+    await shot(tester, 'web_stock_390');
+    await tester.pumpWidget(const SizedBox());
+  });
 }

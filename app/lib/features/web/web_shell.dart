@@ -1,0 +1,458 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/auth/permissions.dart';
+import '../../core/export/report_export.dart';
+import '../../core/export/xlsx_export.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
+import '../audit/cloud_audit_page.dart';
+import '../devices/management_page.dart';
+import '../employees/employees_page.dart';
+import '../employees/personnel_service.dart' show roleLabels;
+import '../reports/online_reports_page.dart';
+import '../reports/report_service.dart';
+import '../settings/cloud_usage_page.dart';
+import 'web_catalog_page.dart';
+import 'web_data.dart';
+import 'web_pages.dart';
+import 'web_password_page.dart';
+import 'web_payroll_page.dart';
+import 'web_session.dart';
+
+class _Page {
+  const _Page(this.group, this.icon, this.title, this.hint, this.build);
+  final String group, title, hint;
+  final IconData icon;
+  final Widget Function() build;
+}
+
+/// Khung làm việc của Web: menu nhóm theo nghiệp vụ và quyền, thanh tài khoản.
+class WebWorkspace extends StatefulWidget {
+  const WebWorkspace({super.key, required this.session});
+  final WebSession session;
+  @override
+  State<WebWorkspace> createState() => _WebWorkspaceState();
+}
+
+class _WebWorkspaceState extends State<WebWorkspace>
+    with WidgetsBindingObserver {
+  // Giữ theo tiêu đề để danh sách quyền thay đổi không mở nhầm trang.
+  String? selected;
+  bool passwordReminderHidden = false;
+  late final hub = WebDataHub(
+    widget.session.api,
+    homeStore: widget.session.storeId,
+  );
+  final pageCache = <String, Widget>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    hub.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) widget.session.verify();
+  }
+
+  Future<void> export(String name, ReportTable table, bool pdf) async {
+    final s = widget.session, expected = s.api.token;
+    if (!s.can(Permission.reports)) {
+      throw StateError('Phiên không có quyền báo cáo.');
+    }
+    final bytes = pdf
+        ? await buildReportPdf(name, table.headers, table.pdfRows())
+        : buildXlsx(
+            table.headers,
+            table.excelRows(),
+            moneyColumns: table.moneyColumns,
+          );
+    await s.api.send(
+      '/reports/export',
+      body: {
+        'id': const Uuid().v7(),
+        'name': name,
+        'format': pdf ? 'PDF' : 'XLSX',
+      },
+    );
+    if (!mounted || !s.active || s.api.token != expected) {
+      throw StateError('Phiên đã thay đổi.');
+    }
+    await FilePicker.saveFile(
+      fileName: '${safeReportFilename(name)}.${pdf ? 'pdf' : 'xlsx'}',
+      bytes: bytes,
+      mimeType: pdf
+          ? 'application/pdf'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      dialogTitle: 'Lưu báo cáo',
+    );
+  }
+
+  List<_Page> buildPages() {
+    final s = widget.session;
+    return [
+      _Page(
+        'Tổng quan',
+        Icons.dashboard_outlined,
+        'Tổng quan',
+        'Tình hình hôm nay',
+        () => DashboardPage(
+          hub: hub,
+          userName: '${s.user!['name']}',
+          hasReports: s.can(Permission.reports),
+          shortcuts: [
+            for (final p in buildPages().skip(1))
+              if (p.group != 'Tài khoản')
+                (icon: p.icon, title: p.title, hint: p.hint),
+          ],
+          onOpen: open,
+        ),
+      ),
+      if (s.can(Permission.reports)) ...[
+        _Page(
+          'Kinh doanh',
+          Icons.bar_chart,
+          'Báo cáo',
+          'Doanh thu, lãi, xuất Excel/PDF',
+          () => OnlineReportsPage(
+            api: s.api,
+            storeId: s.storeId,
+            exportAction: export,
+          ),
+        ),
+        _Page(
+          'Kinh doanh',
+          Icons.inventory_2_outlined,
+          'Kho hàng',
+          'Còn bao nhiêu hàng',
+          () => stockPage(hub),
+        ),
+        _Page(
+          'Kinh doanh',
+          Icons.receipt_long_outlined,
+          'Công nợ',
+          'Khách còn nợ, nợ quá hạn',
+          () => debtPage(hub),
+        ),
+        _Page(
+          'Kinh doanh',
+          Icons.content_cut,
+          'May riêng',
+          'Đơn may và hẹn trả',
+          () => tailoringPage(hub),
+        ),
+      ],
+      if (s.can(Permission.catalog))
+        _Page(
+          'Kinh doanh',
+          Icons.checkroom,
+          'Sản phẩm',
+          'Giá, size, màu, ngừng bán',
+          () => WebCatalogPage(
+            api: s.api,
+            storeId: s.storeId!,
+            deviceId: s.deviceId!,
+            userId: s.user!['id'] as String,
+          ),
+        ),
+      if (s.can(Permission.staff))
+        _Page(
+          'Nhân sự',
+          Icons.people_outline,
+          'Nhân viên',
+          'Tài khoản và quyền',
+          () => EmployeesPage.online(api: s.api),
+        ),
+      if (s.can(Permission.payroll))
+        _Page(
+          'Nhân sự',
+          Icons.account_balance_wallet_outlined,
+          'Lương',
+          'Dự tính và lịch sử lương',
+          () => WebPayrollPage(api: s.api),
+        ),
+      if (s.can(Permission.configure))
+        _Page(
+          'Hệ thống',
+          Icons.store_outlined,
+          'Cửa hàng và máy',
+          'Chi nhánh, trình duyệt, máy bán hàng',
+          () => ManagementPage.online(api: s.api, deviceId: s.deviceId),
+        ),
+      if (s.can(Permission.audit))
+        _Page(
+          'Hệ thống',
+          Icons.manage_search,
+          'Nhật ký hoạt động',
+          'Ai đã làm gì, lúc nào',
+          () => CloudAuditPage(
+            api: s.api,
+            storeId: s.storeId!,
+            canArchive: s.can(Permission.configure),
+          ),
+        ),
+      if (s.can(Permission.configure))
+        _Page(
+          'Hệ thống',
+          Icons.data_usage,
+          'Giới hạn sử dụng',
+          'Mức dùng dịch vụ trong ngày',
+          () => CloudUsagePage(api: s.api),
+        ),
+      _Page(
+        'Tài khoản',
+        Icons.key_outlined,
+        'Đổi mật khẩu',
+        'Đổi mật khẩu đăng nhập',
+        () => WebPasswordPage(session: s),
+      ),
+    ];
+  }
+
+  void open(String title) => setState(() => selected = title);
+
+  String roleLabel(Object? role) {
+    final value = Role.values.where((r) => r.name == role);
+    return value.isEmpty ? '$role' : roleLabels[value.single]!;
+  }
+
+  Future<void> confirmLogout() async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Đăng xuất?'),
+        content: const Text('Thay đổi chưa lưu trên trang hiện tại sẽ mất.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Ở lại'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Đăng xuất'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true) await widget.session.logout();
+  }
+
+  Widget navList(List<_Page> pages, _Page current, {bool sheet = false}) {
+    final groups = {for (final p in pages) p.group};
+    return ListView(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      children: [
+        for (final group in groups) ...[
+          if (group != 'Tổng quan')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 16, 6),
+              child: Text(
+                group.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                  color: AppColors.muted,
+                ),
+              ),
+            ),
+          for (final page in pages.where((p) => p.group == group))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+              child: ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                leading: Icon(page.icon),
+                title: Text(page.title),
+                selected: page.title == current.title,
+                onTap: () {
+                  open(page.title);
+                  if (sheet) Navigator.pop(context);
+                },
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget accountMenu(WebSession s) {
+    final name = '${s.user!['name']}';
+    return PopupMenuButton<String>(
+      tooltip: 'Tài khoản',
+      offset: const Offset(0, 48),
+      onSelected: (value) {
+        if (value == 'password') open('Đổi mật khẩu');
+        if (value == 'logout') confirmLogout();
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          enabled: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text,
+                ),
+              ),
+              Text(
+                roleLabel(s.user!['role']),
+                style: const TextStyle(color: AppColors.muted, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(
+          value: 'password',
+          child: ListTile(
+            dense: true,
+            leading: Icon(Icons.key_outlined),
+            title: Text('Đổi mật khẩu'),
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'logout',
+          child: ListTile(
+            dense: true,
+            leading: Icon(Icons.logout),
+            title: Text('Đăng xuất'),
+          ),
+        ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: CircleAvatar(
+          radius: 18,
+          backgroundColor: AppColors.primarySoft,
+          child: Text(
+            name.trim().isEmpty
+                ? '?'
+                : String.fromCharCode(name.trim().split(' ').last.runes.first)
+                      .toUpperCase(),
+            style: const TextStyle(
+              color: AppColors.primaryDark,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.session;
+    final pages = buildPages();
+    final found = pages.indexWhere((p) => p.title == selected);
+    final index = found < 0 ? 0 : found;
+    final current = pages[index];
+    final showReminder =
+        s.user!['must_change_password'] == true &&
+        !passwordReminderHidden &&
+        current.title != 'Đổi mật khẩu';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 900;
+        final content = Column(
+          children: [
+            if (showReminder)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: InlineMessage(
+                  'Bạn đang dùng mật khẩu ban đầu.',
+                  tone: Tone.warning,
+                  action: TextButton(
+                    onPressed: () => open('Đổi mật khẩu'),
+                    child: const Text('Đổi ngay'),
+                  ),
+                  onClose: () => setState(() => passwordReminderHidden = true),
+                ),
+              ),
+            Expanded(
+              child: KeyedSubtree(
+                key: ValueKey(current.title),
+                child: pageCache[current.title] ??= current.build(),
+              ),
+            ),
+          ],
+        );
+        final appBar = AppBar(
+          titleSpacing: wide ? 24 : null,
+          title: Text(current.title, overflow: TextOverflow.ellipsis),
+          actions: [accountMenu(s), const SizedBox(width: 8)],
+        );
+        if (wide) {
+          return Scaffold(
+            appBar: appBar,
+            body: Row(
+              children: [
+                SizedBox(
+                  width: 264,
+                  child: Material(
+                    color: Colors.white,
+                    child: navList(pages, current),
+                  ),
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(child: content),
+              ],
+            ),
+          );
+        }
+        final main = pages.take(3).toList();
+        final navIndex = index < main.length ? index : main.length;
+        return Scaffold(
+          appBar: appBar,
+          body: content,
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: navIndex,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            onDestinationSelected: (i) {
+              if (i < main.length) {
+                open(main[i].title);
+              } else {
+                showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+                  ),
+                  builder: (context) =>
+                      SafeArea(child: navList(pages, current, sheet: true)),
+                );
+              }
+            },
+            destinations: [
+              for (final p in main)
+                NavigationDestination(
+                  icon: Icon(p.icon),
+                  selectedIcon: Icon(p.icon, color: AppColors.primaryDark),
+                  label: p.title,
+                ),
+              const NavigationDestination(
+                icon: Icon(Icons.menu),
+                label: 'Menu',
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
