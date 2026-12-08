@@ -1,0 +1,682 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/friendly_error.dart';
+import '../../core/sync/cloud_api.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
+import 'web_ops_widgets.dart';
+
+const _levels = ['Mầm non', 'Tiểu học', 'THCS', 'THPT'];
+
+/// Trường, lớp, học sinh: danh bạ phục vụ bán theo trường và theo học sinh.
+class WebSchoolsPage extends StatefulWidget {
+  const WebSchoolsPage({super.key, required this.api, required this.canEdit});
+  final CloudApi api;
+  final bool canEdit;
+  @override
+  State<WebSchoolsPage> createState() => _WebSchoolsPageState();
+}
+
+class _WebSchoolsPageState extends State<WebSchoolsPage> {
+  late final client = OpsClient(widget.api);
+  final search = TextEditingController();
+  List<Map<String, Object?>> schools = [], classes = [], students = [];
+  String? schoolFilter;
+  bool busy = false;
+  String error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final data = await client.get('/web/schools', {
+        'search': search.text.trim(),
+        'school_id': ?schoolFilter,
+      });
+      if (mounted) {
+        setState(() {
+          schools = rowsOf(data, 'schools');
+          classes = rowsOf(data, 'classes');
+          students = rowsOf(data, 'students');
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> run(Widget Function() dialog, String done) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => dialog(),
+    );
+    if (saved == true && mounted) {
+      toast(context, done);
+      load();
+    }
+  }
+
+  Future<void> history(Map<String, Object?> student) async {
+    try {
+      final data = await client.get('/web/schools', {
+        'student_id': '${student['id']}',
+      });
+      if (!mounted) return;
+      final rows = rowsOf(data);
+      final edit = await showDialog<bool>(
+        context: context,
+        builder: (_) => OpsDialog(
+          title: 'Lịch sử mua · ${student['name']}',
+          width: 560,
+          actions: [
+            if (widget.canEdit)
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Sửa thông tin'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Đóng'),
+            ),
+          ],
+          child: rows.isEmpty
+              ? const Text('Chưa có hóa đơn nào.')
+              : Column(
+                  children: [
+                    for (final r in rows)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('${r['code']}'),
+                        subtitle: Text(dayText(r['issued_at'])),
+                        trailing: Text(
+                          vnd(intOf(r['total'])),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      );
+      if (edit == true && mounted) {
+        await run(
+          () => _StudentDialog(
+            client: client,
+            classes: [
+              for (final c in classes)
+                if (c['active'] == 1) c,
+            ],
+            row: student,
+          ),
+          'Đã lưu học sinh.',
+        );
+      }
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final yearClasses = [
+      for (final c in classes)
+        if (c['active'] == 1) c,
+    ];
+    return PageBody(
+      children: [
+        PageHeader(
+          title: 'Trường, lớp, học sinh',
+          subtitle: 'Danh bạ để bán theo học sinh hoặc bán tập thể cho trường (công nợ ghi vào trường).',
+          actions: [
+            if (widget.canEdit) ...[
+              FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => run(
+                        () => _SchoolDialog(client: client),
+                        'Đã lưu trường.',
+                      ),
+                icon: const Icon(Icons.add_business_outlined),
+                label: const Text('Thêm trường'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy || schools.isEmpty
+                    ? null
+                    : () => run(
+                        () => _ClassDialog(client: client, schools: schools),
+                        'Đã lưu lớp.',
+                      ),
+                icon: const Icon(Icons.class_outlined),
+                label: const Text('Thêm lớp'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy || yearClasses.isEmpty
+                    ? null
+                    : () => run(
+                        () => _StudentDialog(
+                          client: client,
+                          classes: yearClasses,
+                        ),
+                        'Đã lưu học sinh.',
+                      ),
+                icon: const Icon(Icons.person_add_alt),
+                label: const Text('Thêm học sinh'),
+              ),
+            ],
+          ],
+        ),
+        BusyBar(busy),
+        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        SectionCard(
+          title: 'Trường (${schools.length})',
+          child: schools.isEmpty
+              ? const EmptyState(
+                  icon: Icons.school_outlined,
+                  title: 'Chưa có trường nào',
+                )
+              : AppTable(
+                  columns: const [
+                    'Trường',
+                    'Cấp',
+                    'Số lớp',
+                    'Công nợ',
+                    'Trạng thái',
+                  ],
+                  rightAligned: const {2, 3},
+                  onRowTap: widget.canEdit
+                      ? (i) => run(
+                          () => _SchoolDialog(client: client, row: schools[i]),
+                          'Đã lưu trường.',
+                        )
+                      : null,
+                  rows: [
+                    for (final s in schools)
+                      [
+                        '${s['name']}',
+                        '${s['level']}',
+                        '${s['class_count']}',
+                        vnd(intOf(s['debt'])),
+                        s['active'] == 1 ? 'Đang hoạt động' : 'Ngừng',
+                      ],
+                  ],
+                  badge: (c, v) => c == 4
+                      ? StatusPill(
+                          v,
+                          tone: v == 'Ngừng' ? Tone.neutral : Tone.success,
+                        )
+                      : Text(v),
+                ),
+        ),
+        const SizedBox(height: Gap.md),
+        SectionCard(
+          title: 'Lớp (${classes.length})',
+          child: classes.isEmpty
+              ? const EmptyState(
+                  icon: Icons.class_outlined,
+                  title: 'Chưa có lớp nào',
+                )
+              : AppTable(
+                  columns: const ['Lớp', 'Trường', 'Niên khóa', 'Học sinh'],
+                  rightAligned: const {3},
+                  onRowTap: widget.canEdit
+                      ? (i) => run(
+                          () => _ClassDialog(
+                            client: client,
+                            schools: schools,
+                            row: classes[i],
+                          ),
+                          'Đã lưu lớp.',
+                        )
+                      : null,
+                  rows: [
+                    for (final c in classes)
+                      [
+                        '${c['name']}${c['active'] == 1 ? '' : ' (ngừng)'}',
+                        '${c['school_name']}',
+                        '${c['academic_year']}',
+                        '${c['student_count']}',
+                      ],
+                  ],
+                ),
+        ),
+        const SizedBox(height: Gap.md),
+        SectionCard(
+          title: 'Học sinh',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: Gap.md,
+                runSpacing: Gap.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 320,
+                    child: SearchBox(
+                      controller: search,
+                      hint: 'Tìm mã, tên học sinh, phụ huynh, SĐT',
+                      onChanged: (_) {},
+                      onSubmitted: (_) => load(),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 240,
+                    child: DropdownButtonFormField<String?>(
+                      initialValue: schoolFilter,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Lọc theo trường',
+                        isDense: true,
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Tất cả trường'),
+                        ),
+                        for (final s in schools)
+                          DropdownMenuItem<String?>(
+                            value: '${s['id']}',
+                            child: Text(
+                              '${s['name']}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        schoolFilter = v;
+                        load();
+                      },
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: busy ? null : load,
+                    child: const Text('Tìm'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Gap.sm),
+              if (students.isEmpty && !busy)
+                const EmptyState(
+                  icon: Icons.person_outline,
+                  title: 'Không có học sinh phù hợp',
+                )
+              else
+                AppTable(
+                  columns: const ['Mã', 'Học sinh', 'Lớp', 'Phụ huynh', 'SĐT'],
+                  onRowTap: (i) => history(students[i]),
+                  rows: [
+                    for (final s in students)
+                      [
+                        '${s['student_code']}',
+                        '${s['name']}${s['active'] == 1 ? '' : ' (ngừng)'}',
+                        '${s['class_name']} · ${s['school_name']}',
+                        '${s['parent_name']}',
+                        '${s['phone']}',
+                      ],
+                  ],
+                ),
+              if (students.length >= 200)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('Chỉ hiện 200 học sinh đầu. Hãy tìm hoặc lọc.'),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+mixin _Save<T extends StatefulWidget> on State<T> {
+  bool busy = false;
+  String error = '';
+  Future<void> send(OpsClient client, Map<String, Object?> body) async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await client.post('/web/schools', body);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = friendlyError(e);
+        });
+      }
+    }
+  }
+}
+
+class _SchoolDialog extends StatefulWidget {
+  const _SchoolDialog({required this.client, this.row});
+  final OpsClient client;
+  final Map<String, Object?>? row;
+  @override
+  State<_SchoolDialog> createState() => _SchoolDialogState();
+}
+
+class _SchoolDialogState extends State<_SchoolDialog> with _Save {
+  late final name = TextEditingController(text: '${widget.row?['name'] ?? ''}');
+  late final phone = TextEditingController(
+    text: '${widget.row?['phone'] ?? ''}',
+  );
+  late String level = '${widget.row?['level'] ?? 'Tiểu học'}';
+  late bool active = widget.row?['active'] != 0;
+  late final schoolId = '${widget.row?['id'] ?? const Uuid().v7()}';
+  final requestId = const Uuid().v7();
+
+  @override
+  void dispose() {
+    name.dispose();
+    phone.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: widget.row == null ? 'Thêm trường' : 'Sửa trường',
+    width: 480,
+    busy: busy,
+    error: error,
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context, false),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: busy
+            ? null
+            : () {
+                if (name.text.trim().isEmpty) {
+                  setState(() => error = 'Nhập tên trường.');
+                  return;
+                }
+                send(widget.client, {
+                  'action': 'save_school',
+                  'id': requestId,
+                  'update': widget.row != null,
+                  'school_id': schoolId,
+                  'name': name.text.trim(),
+                  'level': level,
+                  'phone': phone.text.trim(),
+                  'active': active,
+                });
+              },
+        child: const Text('Lưu'),
+      ),
+    ],
+    child: Column(
+      children: [
+        TextField(
+          controller: name,
+          maxLength: 160,
+          decoration: const InputDecoration(labelText: 'Tên trường'),
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: level,
+          decoration: const InputDecoration(labelText: 'Cấp học'),
+          items: [
+            for (final l in _levels) DropdownMenuItem(value: l, child: Text(l)),
+          ],
+          onChanged: busy ? null : (v) => setState(() => level = v ?? level),
+        ),
+        TextField(
+          controller: phone,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Số điện thoại liên hệ'),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Đang hoạt động'),
+          subtitle: const Text('Trường ngừng hoạt động không bán được nữa.'),
+          value: active,
+          onChanged: busy ? null : (v) => setState(() => active = v),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ClassDialog extends StatefulWidget {
+  const _ClassDialog({required this.client, required this.schools, this.row});
+  final OpsClient client;
+  final List<Map<String, Object?>> schools;
+  final Map<String, Object?>? row;
+  @override
+  State<_ClassDialog> createState() => _ClassDialogState();
+}
+
+class _ClassDialogState extends State<_ClassDialog> with _Save {
+  late final name = TextEditingController(text: '${widget.row?['name'] ?? ''}');
+  late final year = TextEditingController(
+    text: '${widget.row?['academic_year'] ?? ''}',
+  );
+  late String? schoolId = widget.row == null
+      ? null
+      : '${widget.row!['school_id']}';
+  late bool active = widget.row?['active'] != 0;
+  late final classId = '${widget.row?['id'] ?? const Uuid().v7()}';
+  final requestId = const Uuid().v7();
+
+  @override
+  void dispose() {
+    name.dispose();
+    year.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: widget.row == null ? 'Thêm lớp' : 'Sửa lớp',
+    width: 480,
+    busy: busy,
+    error: error,
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context, false),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: busy
+            ? null
+            : () {
+                if (schoolId == null ||
+                    name.text.trim().isEmpty ||
+                    year.text.trim().isEmpty) {
+                  setState(
+                    () => error = 'Chọn trường, nhập tên lớp và niên khóa.',
+                  );
+                  return;
+                }
+                send(widget.client, {
+                  'action': 'save_class',
+                  'id': requestId,
+                  'update': widget.row != null,
+                  'class_id': classId,
+                  'school_id': schoolId,
+                  'name': name.text.trim(),
+                  'year': year.text.trim(),
+                  'active': active,
+                });
+              },
+        child: const Text('Lưu'),
+      ),
+    ],
+    child: Column(
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: schoolId,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Trường'),
+          items: [
+            for (final s in widget.schools)
+              if (s['active'] == 1 || s['id'] == schoolId)
+                DropdownMenuItem(
+                  value: '${s['id']}',
+                  child: Text('${s['name']}', overflow: TextOverflow.ellipsis),
+                ),
+          ],
+          onChanged: busy ? null : (v) => setState(() => schoolId = v),
+        ),
+        TextField(
+          controller: name,
+          decoration: const InputDecoration(labelText: 'Tên lớp (VD: 1A)'),
+        ),
+        TextField(
+          controller: year,
+          decoration: const InputDecoration(
+            labelText: 'Niên khóa (VD: 2026–2027)',
+          ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Đang hoạt động'),
+          value: active,
+          onChanged: busy ? null : (v) => setState(() => active = v),
+        ),
+      ],
+    ),
+  );
+}
+
+class _StudentDialog extends StatefulWidget {
+  const _StudentDialog({required this.client, required this.classes, this.row});
+  final OpsClient client;
+  final List<Map<String, Object?>> classes;
+  final Map<String, Object?>? row;
+  @override
+  State<_StudentDialog> createState() => _StudentDialogState();
+}
+
+class _StudentDialogState extends State<_StudentDialog> with _Save {
+  late final code = TextEditingController(
+    text: '${widget.row?['student_code'] ?? ''}',
+  );
+  late final name = TextEditingController(text: '${widget.row?['name'] ?? ''}');
+  late final parent = TextEditingController(
+    text: '${widget.row?['parent_name'] ?? ''}',
+  );
+  late final phone = TextEditingController(
+    text: '${widget.row?['phone'] ?? ''}',
+  );
+  late String? classId = widget.row == null
+      ? null
+      : '${widget.row!['class_id']}';
+  late bool active = widget.row?['active'] != 0;
+  late final studentId = '${widget.row?['id'] ?? const Uuid().v7()}';
+  final requestId = const Uuid().v7();
+
+  @override
+  void dispose() {
+    code.dispose();
+    name.dispose();
+    parent.dispose();
+    phone.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: widget.row == null ? 'Thêm học sinh' : 'Sửa học sinh',
+    width: 520,
+    busy: busy,
+    error: error,
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context, false),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: busy
+            ? null
+            : () {
+                if (classId == null ||
+                    [code, name, parent].any((c) => c.text.trim().isEmpty)) {
+                  setState(
+                    () => error =
+                        'Chọn lớp, nhập mã, họ tên học sinh và phụ huynh.',
+                  );
+                  return;
+                }
+                send(widget.client, {
+                  'action': 'save_student',
+                  'id': requestId,
+                  'update': widget.row != null,
+                  'student_id': studentId,
+                  'class_id': classId,
+                  'code': code.text.trim(),
+                  'name': name.text.trim(),
+                  'parent_name': parent.text.trim(),
+                  'phone': phone.text.trim(),
+                  'active': active,
+                });
+              },
+        child: const Text('Lưu'),
+      ),
+    ],
+    child: Column(
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: classId,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Lớp'),
+          items: [
+            for (final c in widget.classes)
+              DropdownMenuItem(
+                value: '${c['id']}',
+                child: Text(
+                  '${c['name']} · ${c['school_name']} · ${c['academic_year']}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: busy ? null : (v) => setState(() => classId = v),
+        ),
+        TextField(
+          controller: code,
+          decoration: const InputDecoration(labelText: 'Mã học sinh'),
+        ),
+        TextField(
+          controller: name,
+          decoration: const InputDecoration(labelText: 'Họ tên học sinh'),
+        ),
+        TextField(
+          controller: parent,
+          decoration: const InputDecoration(labelText: 'Phụ huynh'),
+        ),
+        TextField(
+          controller: phone,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Số điện thoại'),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Đang học'),
+          value: active,
+          onChanged: busy ? null : (v) => setState(() => active = v),
+        ),
+      ],
+    ),
+  );
+}

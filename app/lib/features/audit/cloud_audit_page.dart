@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/sync/cloud_api.dart';
 import 'audit_page.dart' show actionLabels;
 import '../../core/friendly_error.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
 
 class CloudAuditPage extends StatefulWidget {
   const CloudAuditPage({
@@ -123,14 +125,18 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
+  Widget build(BuildContext context) => PageBody(
     key: ValueKey((loadedFilter, cursor)),
     children: [
-      Padding(
-        padding: const EdgeInsets.all(12),
+      const PageHeader(
+        title: 'Nhật ký hoạt động',
+        subtitle: 'Ai đã làm gì và lúc nào. Chỉ xem được, không sửa hay xóa. Mỗi lần xem tối đa 31 ngày.',
+      ),
+      SectionCard(
         child: Wrap(
-          spacing: 12,
-          runSpacing: 8,
+          spacing: Gap.md,
+          runSpacing: Gap.md,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
               width: 240,
@@ -153,22 +159,11 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
                 onChanged: busy ? null : (v) => setState(() => store = v!),
               ),
             ),
-            OutlinedButton(
+            OutlinedButton.icon(
               onPressed: busy ? null : dates,
-              child: Text('${day(from)} - ${day(to)}'),
+              icon: const Icon(Icons.date_range_outlined),
+              label: Text('${day(from)} - ${day(to)}'),
             ),
-            for (final entry in [
-              (user, 'ID nhân viên'),
-              (device, 'ID thiết bị'),
-              (entity, 'ID chứng từ/đối tượng'),
-            ])
-              SizedBox(
-                width: 200,
-                child: TextField(
-                  controller: entry.$1,
-                  decoration: InputDecoration(labelText: entry.$2),
-                ),
-              ),
             SizedBox(
               width: 240,
               child: DropdownButtonFormField<String>(
@@ -204,6 +199,18 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
                 onChanged: busy ? null : (v) => setState(() => severity = v!),
               ),
             ),
+            for (final entry in [
+              (user, 'ID nhân viên'),
+              (device, 'ID thiết bị'),
+              (entity, 'ID chứng từ/đối tượng'),
+            ])
+              SizedBox(
+                width: 200,
+                child: TextField(
+                  controller: entry.$1,
+                  decoration: InputDecoration(labelText: entry.$2),
+                ),
+              ),
             FilledButton(
               onPressed: busy ? null : () => load(),
               child: const Text('Xem nhật ký'),
@@ -228,46 +235,56 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
           ],
         ),
       ),
-      const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 12),
-        child: Text(
-          'Chỉ dữ liệu đã lên cloud · Tối đa 31 ngày/lần · Xếp theo cửa hàng, thời gian và ID. Dùng Trang tiếp khi bộ lọc chưa có kết quả.',
-        ),
-      ),
-      if (busy) const LinearProgressIndicator(),
-      if (error.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Text(error, style: const TextStyle(color: Colors.red)),
-        ),
-      for (final r in rows)
-        ExpansionTile(
-          key: ValueKey(r['id']),
-          title: Text(
-            '${actionLabels[r['action']] ?? r['action']} · ${r['document_code'] ?? r['entity_id']}',
-          ),
-          subtitle: Text(
-            '${r['store_id']} · ${r['client_time']}\n${r['user_id'] ?? 'Hệ thống'} · ${r['device_id']}',
-          ),
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SelectableText(
-                  'Lý do: ${r['reason']}\n${const JsonEncoder.withIndent('  ').convert(jsonDecode(r['changes_json'] as String))}',
+      const SizedBox(height: Gap.md),
+      BusyBar(busy),
+      if (error.isNotEmpty) ...[
+        InlineMessage(error, tone: Tone.danger),
+        const SizedBox(height: Gap.md),
+      ],
+      if (rows.isEmpty && !busy && error.isEmpty)
+        const EmptyState(
+          icon: Icons.history_outlined,
+          title: 'Không có hoạt động trong khoảng này',
+          message: 'Đổi ngày hoặc bộ lọc rồi bấm Xem nhật ký. Nếu chưa thấy, bấm Trang tiếp.',
+        )
+      else
+        for (final r in rows)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Gap.sm),
+            child: Card(
+              clipBehavior: Clip.antiAlias,
+              child: ExpansionTile(
+                key: ValueKey(r['id']),
+                shape: const Border(),
+                collapsedShape: const Border(),
+                title: Text(
+                  '${actionLabels[r['action']] ?? r['action']} · ${r['document_code'] ?? r['entity_id']}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
+                subtitle: Text(
+                  '${r['client_time']}\n${r['user_id'] ?? 'Hệ thống'} · ${r['store_id']}',
+                ),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SelectableText(
+                        'Lý do: ${r['reason']}\n${const JsonEncoder.withIndent('  ').convert(jsonDecode(r['changes_json'] as String))}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-      SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: OutlinedButton(
-            onPressed: more && !busy ? () => load(next: true) : null,
-            child: const Text('Trang tiếp'),
           ),
+      const SizedBox(height: Gap.md),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(
+          onPressed: more && !busy ? () => load(next: true) : null,
+          child: const Text('Trang tiếp'),
         ),
       ),
     ],

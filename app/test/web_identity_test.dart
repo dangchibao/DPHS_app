@@ -42,18 +42,33 @@ class _LoginApi extends CloudApi {
 }
 
 Finder field(String label) => find.widgetWithText(TextField, label);
-const storeLabel = 'ID cửa hàng (tự điền sau đăng ký)';
-const deviceLabel = 'ID trình duyệt đã được duyệt';
+const storeLabel = 'Mã cửa hàng';
+const deviceLabel = 'Mã trình duyệt';
 const endpoint = 'https://fixture.test';
 
+/// Mã cửa hàng/trình duyệt nằm trong "Cài đặt kết nối", không ở màn đăng nhập.
+Future<void> setIdentity(
+  WidgetTester tester,
+  String store,
+  String device, {
+  String? server,
+}) async {
+  await tester.tap(find.text('Cài đặt kết nối'));
+  await tester.pumpAndSettle();
+  if (server != null) await tester.enterText(field('Địa chỉ máy chủ'), server);
+  await tester.enterText(field(storeLabel), store);
+  await tester.enterText(field(deviceLabel), device);
+  await tester.tap(find.text('Xong'));
+  await tester.pumpAndSettle();
+}
+
 Future<void> submit(WidgetTester tester) async {
+  if (field('Tài khoản').evaluate().isNotEmpty &&
+      tester.widget<TextField>(field('Tài khoản')).controller!.text.isEmpty) {
+    await tester.enterText(field('Tài khoản'), 'admin');
+  }
   await tester.enterText(field('Mật khẩu'), 'fixture-password-only');
-  await tester.scrollUntilVisible(
-    find.text('Đăng nhập online'),
-    150,
-    scrollable: find.byType(Scrollable).first,
-  );
-  await tester.tap(find.text('Đăng nhập online'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
   await tester.pumpAndSettle();
 }
 
@@ -70,15 +85,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(field(storeLabel), 's1');
-      await tester.enterText(field(deviceLabel), 'w1');
+      await setIdentity(tester, 's1', 'w1');
+      await tester.enterText(field('Tài khoản'), 'admin');
       await tester.enterText(field('Mật khẩu'), 'fixture-password-only');
-      await tester.scrollUntilVisible(
-        find.text('Đăng nhập online'),
-        150,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Đăng nhập online'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
       await tester.pump();
       expect(api.calls, 1);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -100,17 +110,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(field(storeLabel), 's1');
-      await tester.enterText(field(deviceLabel), 'w1');
+      await setIdentity(tester, 's1', 'w1');
       await submit(tester);
       expect(first.calls, 1);
       const storage = FlutterSecureStorage();
       final values = await storage.readAll();
-      expect(values.keys, ['web_identity:$endpoint']);
-      expect(jsonDecode(values.values.single), {
+      expect(values.keys.toSet(), {
+        'web_identity:$endpoint',
+        'web_user:$endpoint',
+      });
+      expect(jsonDecode(values['web_identity:$endpoint']!), {
         'store_id': 's1',
         'device_id': 'w1',
       });
+      expect(values['web_user:$endpoint'], 'admin');
       await tester.pumpWidget(const SizedBox.shrink());
       final second = _LoginApi(endpoint);
       await tester.pumpWidget(
@@ -119,13 +132,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // Đã đăng ký: vào thẳng form đăng nhập, tên được nhớ, mật khẩu thì không.
+      expect(find.text('Mã mời trình duyệt'), findsNothing);
       expect(
-        tester.widget<TextField>(field(storeLabel)).controller!.text,
-        's1',
-      );
-      expect(
-        tester.widget<TextField>(field(deviceLabel)).controller!.text,
-        'w1',
+        tester.widget<TextField>(field('Tài khoản')).controller!.text,
+        'admin',
       );
       expect(
         tester.widget<TextField>(field('Mật khẩu')).controller!.text,
@@ -153,9 +164,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.enterText(field('Địa chỉ API HTTPS'), endpoint);
-    await tester.enterText(field(storeLabel), 'chosen-store');
-    await tester.enterText(field(deviceLabel), 'chosen-device');
+    await setIdentity(
+      tester,
+      'chosen-store',
+      'chosen-device',
+      server: endpoint,
+    );
     await submit(tester);
     expect(api.store, 'chosen-store');
     expect(api.device, 'chosen-device');
@@ -177,18 +191,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<TextField>(field(storeLabel)).controller!.text,
-        's1',
-      );
-      await tester.enterText(field(storeLabel), 'not-saved');
-      await tester.enterText(field(deviceLabel), 'not-saved-device');
+      expect(find.text('Mã mời trình duyệt'), findsNothing);
+      await setIdentity(tester, 'not-saved', 'not-saved-device');
       await submit(tester);
       expect(await const FlutterSecureStorage().readAll(), legacy);
       expect(
         tester.widget<TextField>(field('Mật khẩu')).controller!.text,
         isEmpty,
       );
+      expect(find.text('Sai thông tin thử'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

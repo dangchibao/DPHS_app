@@ -51,7 +51,8 @@ class _Api extends CloudApi {
 
 Future<_Api> _login(WidgetTester tester, String role) async {
   FlutterSecureStorage.setMockInitialValues({});
-  tester.view.physicalSize = const Size(1280, 900);
+  // Menu chủ cửa hàng dài; danh sách cuộn chỉ dựng phần đang thấy.
+  tester.view.physicalSize = const Size(1280, 2600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -66,15 +67,15 @@ Future<_Api> _login(WidgetTester tester, String role) async {
   );
   await tester.pumpAndSettle();
   Finder field(String label) => find.widgetWithText(TextField, label);
-  await tester.enterText(field('ID cửa hàng (tự điền sau đăng ký)'), 's1');
-  await tester.enterText(field('ID trình duyệt đã được duyệt'), 'w1');
+  await tester.tap(find.text('Cài đặt kết nối'));
+  await tester.pumpAndSettle();
+  await tester.enterText(field('Mã cửa hàng'), 's1');
+  await tester.enterText(field('Mã trình duyệt'), 'w1');
+  await tester.tap(find.text('Xong'));
+  await tester.pumpAndSettle();
+  await tester.enterText(field('Tài khoản'), 'nguoi.thu');
   await tester.enterText(field('Mật khẩu'), 'fixture-password-only');
-  await tester.scrollUntilVisible(
-    find.text('Đăng nhập online'),
-    150,
-    scrollable: find.byType(Scrollable).first,
-  );
-  await tester.tap(find.text('Đăng nhập online'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
   await tester.pumpAndSettle();
   return api;
 }
@@ -85,20 +86,23 @@ void main() {
   ) async {
     final api = await _login(tester, 'accountant');
     for (final visible in [
-      'Kinh doanh',
+      'Tổng quan',
+      'Kinh doanh'.toUpperCase(),
       'Báo cáo',
-      'Nhân sự',
-      'Lương online',
-      'Tài khoản',
+      'Kho hàng',
+      'Công nợ',
+      'May riêng',
+      'Nhân sự'.toUpperCase(),
+      'Lương',
     ]) {
       expect(find.text(visible), findsWidgets, reason: visible);
     }
     for (final hidden in [
       'Sản phẩm',
       'Nhân viên',
-      'Cửa hàng · thiết bị',
-      'Hạn mức cloud',
-      'Nhật ký cloud',
+      'Cửa hàng và máy',
+      'Giới hạn sử dụng',
+      'Nhật ký hoạt động',
     ]) {
       expect(find.text(hidden), findsNothing, reason: hidden);
     }
@@ -108,20 +112,26 @@ void main() {
     // Đang ở trang đổi mật khẩu thì không nhắc lại.
     expect(find.textContaining('mật khẩu ban đầu'), findsNothing);
 
-    await tester.tap(find.byTooltip('Đăng xuất'));
-    await tester.pumpAndSettle();
+    await logout(tester);
     expect(find.text('Đăng xuất?'), findsOneWidget);
     await tester.tap(find.text('Ở lại'));
     await tester.pumpAndSettle();
     expect(api.loggedOut, false);
-    expect(find.text('Lương online'), findsOneWidget);
+    expect(find.text('Lương'), findsWidgets);
 
-    await tester.tap(find.byTooltip('Đăng xuất'));
-    await tester.pumpAndSettle();
+    await logout(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Đăng xuất'));
     await tester.pumpAndSettle();
     expect(api.loggedOut, true);
-    expect(find.text('Đăng nhập online'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Đăng nhập'), findsOneWidget);
+    // Tên đăng nhập được nhớ, mật khẩu thì không.
+    expect(
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Tài khoản'))
+          .controller!
+          .text,
+      'nguoi.thu',
+    );
   });
 
   testWidgets('Chủ thấy đủ nhóm hệ thống, ẩn nhắc nhở được', (tester) async {
@@ -129,25 +139,35 @@ void main() {
     for (final visible in [
       'Sản phẩm',
       'Nhân viên',
-      'Cửa hàng · thiết bị',
-      'Nhật ký cloud',
-      'Hạn mức cloud',
-      'Hệ thống',
+      'Cửa hàng và máy',
+      'Nhật ký hoạt động',
+      'Giới hạn sử dụng',
+      'Hệ thống'.toUpperCase(),
     ]) {
       expect(find.text(visible), findsWidgets, reason: visible);
     }
-    await tester.tap(find.byTooltip('Ẩn nhắc nhở'));
+    await tester.tap(find.byTooltip('Ẩn'));
     await tester.pumpAndSettle();
     expect(find.textContaining('mật khẩu ban đầu'), findsNothing);
-    await tester.tap(find.text('Nhân viên'));
+    await tester.tap(find.text('Nhân viên').first);
     await tester.pumpAndSettle();
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('Nhân viên')),
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Nhân viên'),
+      ),
       findsOneWidget,
     );
-    await tester.tap(find.byTooltip('Đăng xuất'));
-    await tester.pumpAndSettle();
+    await logout(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Đăng xuất'));
     await tester.pumpAndSettle();
   });
+}
+
+/// Mở menu tài khoản rồi chọn Đăng xuất.
+Future<void> logout(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Tài khoản'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Đăng xuất').last);
+  await tester.pumpAndSettle();
 }

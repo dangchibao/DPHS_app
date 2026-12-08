@@ -1,0 +1,529 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/friendly_error.dart';
+import '../../core/money.dart';
+import '../../core/sync/cloud_api.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
+
+/// Cận trên số tiền (2^52). Không viết `1 << 52`: trên trình duyệt phép dịch bit
+/// chỉ có 32 bit nên kết quả là 0 và làm mọi khoản phải thu bằng 0.
+const int maxVnd = 4503599627370496;
+
+/// Bỏ dấu tiếng Việt để so sánh tên.
+String foldVi(String text) {
+  const groups = {
+    'a': 'àáảãạăằắẳẵặâầấẩẫậ',
+    'e': 'èéẻẽẹêềếểễệ',
+    'i': 'ìíỉĩị',
+    'o': 'òóỏõọôồốổỗộơờớởỡợ',
+    'u': 'ùúủũụưừứửữự',
+    'y': 'ỳýỷỹỵ',
+    'd': 'đ',
+  };
+  final map = <String, String>{
+    for (final e in groups.entries)
+      for (final c in e.value.split('')) c: e.key,
+  };
+  return text.toLowerCase().split('').map((c) => map[c] ?? c).join();
+}
+
+/// SQLite sắp chữ có dấu theo mã byte nên "Áo" đứng sau "Váy"; sắp lại theo tên không dấu,
+/// giữ nguyên thứ tự size/màu của máy chủ trong cùng một tên.
+List<Map<String, Object?>> sortByNameVi(List<Map<String, Object?>> rows) {
+  final keyed =
+      [
+        for (var i = 0; i < rows.length; i++)
+          (i, foldVi('${rows[i]['name'] ?? ''}')),
+      ]..sort((a, b) {
+        final c = a.$2.compareTo(b.$2);
+        return c != 0 ? c : a.$1.compareTo(b.$1);
+      });
+  return [for (final k in keyed) rows[k.$1]];
+}
+
+/// Định dạng tiền VND có dấu chấm ngăn cách, ví dụ 1.250.000 đ.
+String vnd(num value) => formatWholeVnd(BigInt.from(value));
+
+/// Đọc số tiền nguyên từ ô nhập; chấp nhận dấu chấm/phẩy ngăn cách.
+int parseVnd(String text) =>
+    int.tryParse(text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+
+String dayText(Object? iso) {
+  final s = '$iso';
+  if (s.length < 10) return s;
+  final t = DateTime.tryParse(s)?.toUtc().add(const Duration(hours: 7));
+  if (t == null) return s;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(t.day)}/${two(t.month)}/${t.year} ${two(t.hour)}:${two(t.minute)}';
+}
+
+/// Gọi các endpoint nghiệp vụ Web. GET khi không có [body], POST khi có.
+class OpsClient {
+  const OpsClient(this.api);
+  final CloudApi api;
+
+  Future<Map<String, Object?>> get(String path, [Map<String, String>? query]) {
+    final q = query == null || query.isEmpty
+        ? ''
+        : '?${Uri(queryParameters: query).query}';
+    return api.send('$path$q');
+  }
+
+  Future<Map<String, Object?>> post(String path, Map<String, Object?> body) =>
+      api.send(path, body: body);
+}
+
+List<Map<String, Object?>> rowsOf(
+  Map<String, Object?> data, [
+  String key = 'rows',
+]) => [
+  for (final row in (data[key] as List? ?? const []))
+    Map<String, Object?>.from(row as Map),
+];
+
+int intOf(Object? value) => value is num ? value.toInt() : 0;
+
+/// Ô nhập số tiền/số lượng chỉ nhận chữ số, kèm bản xem trước dạng tiền.
+class MoneyField extends StatelessWidget {
+  const MoneyField({
+    super.key,
+    required this.controller,
+    required this.label,
+    this.onChanged,
+    this.helper,
+    this.money = true,
+    this.enabled = true,
+  });
+  final TextEditingController controller;
+  final String label;
+  final ValueChanged<int>? onChanged;
+  final String? helper;
+  final bool money, enabled;
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: controller,
+    enabled: enabled,
+    keyboardType: TextInputType.number,
+    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+    onChanged: (v) => onChanged?.call(int.tryParse(v) ?? 0),
+    decoration: InputDecoration(
+      labelText: label,
+      helperText:
+          helper ??
+          (money && controller.text.isNotEmpty
+              ? vnd(int.tryParse(controller.text) ?? 0)
+              : null),
+      suffixText: money ? 'đ' : null,
+    ),
+  );
+}
+
+/// Chọn sản phẩm theo tên/mã/mã vạch từ kho của quầy trình duyệt.
+class ProductPicker extends StatefulWidget {
+  const ProductPicker({
+    super.key,
+    required this.client,
+    required this.onPick,
+    this.hint = 'Tìm hoặc quét mã vạch, bấm Enter',
+    this.maxHeight = 320,
+    this.path = '/web/sell/products',
+  });
+  final OpsClient client;
+  final ValueChanged<Map<String, Object?>> onPick;
+  final String hint, path;
+  final double maxHeight;
+  @override
+  State<ProductPicker> createState() => _ProductPickerState();
+}
+
+class _ProductPickerState extends State<ProductPicker> {
+  final search = TextEditingController();
+  Timer? timer;
+  List<Map<String, Object?>> rows = [];
+  bool busy = false;
+  String error = '';
+  int ticket = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    search.dispose();
+    super.dispose();
+  }
+
+  Future<void> load({bool scan = false}) async {
+    final mine = ++ticket, text = search.text.trim();
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final data = await widget.client.get(widget.path, {'search': text});
+      if (!mounted || mine != ticket) return;
+      final found = sortByNameVi(rowsOf(data));
+      setState(() => rows = found);
+      // Máy quét gõ mã rồi Enter: đúng một sản phẩm thì thêm luôn.
+      if (scan && found.length == 1) {
+        widget.onPick(found.single);
+        search.clear();
+        load();
+      }
+    } catch (e) {
+      if (mounted && mine == ticket) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted && mine == ticket) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SearchBox(
+        controller: search,
+        hint: widget.hint,
+        onChanged: (_) {
+          timer?.cancel();
+          timer = Timer(const Duration(milliseconds: 350), load);
+        },
+        onSubmitted: (_) => load(scan: true),
+      ),
+      BusyBar(busy),
+      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: widget.maxHeight),
+        child: rows.isEmpty && !busy
+            ? const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Không có sản phẩm phù hợp.',
+                  style: TextStyle(color: AppColors.muted),
+                ),
+              )
+            : ListView.separated(
+                shrinkWrap: true,
+                itemCount: rows.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, i) {
+                  final r = rows[i];
+                  final free =
+                      intOf(r['device_quantity']) -
+                      intOf(r['reserved_quantity']);
+                  return ListTile(
+                    dense: true,
+                    title: Text(
+                      '${r['name']} · ${r['size']}/${r['color']}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      r['price'] == null
+                          ? '${r['sku']}'
+                          : '${r['sku']} · ${vnd(intOf(r['price']))}',
+                    ),
+                    trailing: StatusPill(
+                      free > 0 ? 'Còn $free' : 'Hết hàng',
+                      tone: free > 5
+                          ? Tone.success
+                          : free > 0
+                          ? Tone.warning
+                          : Tone.danger,
+                    ),
+                    onTap: () => widget.onPick(r),
+                  );
+                },
+              ),
+      ),
+    ],
+  );
+}
+
+/// Một khách hàng đã chọn hoặc nhập mới.
+class CustomerChoice {
+  CustomerChoice({this.id, this.name = '', this.phone = '', this.debt = 0});
+  String? id;
+  String name, phone;
+  int debt;
+  bool get isEmpty => id == null && name.trim().isEmpty;
+}
+
+/// Chọn khách có sẵn (gõ để tìm) hoặc nhập tên + số điện thoại để tạo mới.
+class CustomerPicker extends StatefulWidget {
+  const CustomerPicker({
+    super.key,
+    required this.client,
+    required this.choice,
+    required this.onChanged,
+    this.required = false,
+    this.locked = false,
+  });
+  final OpsClient client;
+  final CustomerChoice choice;
+  final VoidCallback onChanged;
+  final bool required, locked;
+  @override
+  State<CustomerPicker> createState() => _CustomerPickerState();
+}
+
+class _CustomerPickerState extends State<CustomerPicker> {
+  late final name = TextEditingController(text: widget.choice.name);
+  late final phone = TextEditingController(text: widget.choice.phone);
+  Timer? timer;
+  List<Map<String, Object?>> found = [];
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    name.dispose();
+    phone.dispose();
+    super.dispose();
+  }
+
+  void search() {
+    timer?.cancel();
+    timer = Timer(const Duration(milliseconds: 350), () async {
+      final text = name.text.trim().isEmpty
+          ? phone.text.trim()
+          : name.text.trim();
+      if (text.length < 2 || widget.choice.id != null) {
+        if (mounted) setState(() => found = []);
+        return;
+      }
+      try {
+        final data = await widget.client.get('/web/customers', {
+          'search': text,
+        });
+        if (mounted) setState(() => found = rowsOf(data).take(5).toList());
+      } catch (_) {
+        if (mounted) setState(() => found = []);
+      }
+    });
+  }
+
+  void pick(Map<String, Object?> row) {
+    widget.choice
+      ..id = row['id'] as String
+      ..name = '${row['name']}'
+      ..phone = '${row['phone']}'
+      ..debt = intOf(row['debt']);
+    name.text = widget.choice.name;
+    phone.text = widget.choice.phone;
+    found = [];
+    widget.onChanged();
+    setState(() {});
+  }
+
+  void clear() {
+    widget.choice
+      ..id = null
+      ..name = ''
+      ..phone = ''
+      ..debt = 0;
+    name.clear();
+    phone.clear();
+    widget.onChanged();
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.choice;
+    if (c.id != null) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.primarySoft,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.person, color: AppColors.primaryDark),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.name,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    [
+                      if (c.phone.isNotEmpty) c.phone,
+                      if (c.debt > 0) 'Đang nợ ${vnd(c.debt)}',
+                    ].join(' · '),
+                    style: const TextStyle(color: AppColors.muted),
+                  ),
+                ],
+              ),
+            ),
+            if (!widget.locked)
+              TextButton(onPressed: clear, child: const Text('Đổi khách')),
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: name,
+          onChanged: (v) {
+            c.name = v;
+            widget.onChanged();
+            search();
+          },
+          decoration: InputDecoration(
+            labelText: widget.required
+                ? 'Tên khách hàng (bắt buộc)'
+                : 'Tên khách hàng (tùy chọn)',
+            prefixIcon: const Icon(Icons.person_search_outlined),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: phone,
+          keyboardType: TextInputType.phone,
+          onChanged: (v) {
+            c.phone = v;
+            widget.onChanged();
+            search();
+          },
+          decoration: const InputDecoration(
+            labelText: 'Số điện thoại',
+            prefixIcon: Icon(Icons.phone_outlined),
+          ),
+        ),
+        for (final row in found)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.person_outline),
+            title: Text('${row['name']}'),
+            subtitle: Text(
+              [
+                '${row['phone']}',
+                if (intOf(row['debt']) > 0) 'nợ ${vnd(intOf(row['debt']))}',
+              ].where((e) => e.isNotEmpty).join(' · '),
+            ),
+            trailing: const Text('Chọn'),
+            onTap: () => pick(row),
+          ),
+      ],
+    );
+  }
+}
+
+/// Hộp thoại xác nhận có nút nguy hiểm (hủy, trả...).
+Future<bool> confirmAction(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirm = 'Xác nhận',
+  bool danger = false,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Quay lại'),
+        ),
+        FilledButton(
+          style: danger
+              ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
+              : null,
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(confirm),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+/// Thông tin một dòng nhãn - giá trị trong hộp thoại/chi tiết.
+class KeyValue extends StatelessWidget {
+  const KeyValue(this.label, this.value, {super.key, this.bold = false});
+  final String label, value;
+  final bool bold;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(label, style: const TextStyle(color: AppColors.muted)),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              fontSize: bold ? 18 : null,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Hộp thoại công việc có thanh lỗi, nút chính bị khóa khi đang gửi.
+class OpsDialog extends StatelessWidget {
+  const OpsDialog({
+    super.key,
+    required this.title,
+    required this.child,
+    required this.actions,
+    this.error = '',
+    this.busy = false,
+    this.width = 560,
+  });
+  final String title, error;
+  final Widget child;
+  final List<Widget> actions;
+  final bool busy;
+  final double width;
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(title),
+    content: SizedBox(
+      width: width,
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            BusyBar(busy),
+            if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+            child,
+          ],
+        ),
+      ),
+    ),
+    actions: actions,
+  );
+}
+
+/// Thông báo nhỏ dưới đáy màn hình sau khi một thao tác thành công.
+void toast(BuildContext context, String message) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}

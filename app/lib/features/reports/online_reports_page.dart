@@ -2,7 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/date_field.dart';
 import '../../core/sync/cloud_api.dart';
+import '../../core/format.dart';
 import '../../core/money.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
 import 'cloud_reports.dart';
 import 'report_service.dart';
 import '../../core/friendly_error.dart';
@@ -183,245 +186,306 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
     }
   }
 
+  void preset(String label) {
+    final end = DateTime.parse('${today}T00:00:00Z');
+    DateTime a = end, b = end;
+    switch (label) {
+      case '7 ngày qua':
+        a = end.subtract(const Duration(days: 6));
+      case 'Tháng này':
+        a = DateTime.utc(end.year, end.month, 1);
+      case 'Tháng trước':
+        a = DateTime.utc(end.year, end.month - 1, 1);
+        b = DateTime.utc(end.year, end.month, 0);
+    }
+    from.text = DateField.iso(a);
+    to.text = DateField.iso(b);
+    if (store != null && !busy) load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final table = data?.tables[selected];
-    return ListView(
-      padding: const EdgeInsets.all(20),
+    return PageBody(
       children: [
-        const Text(
-          'Dashboard cloud · nhiều cửa hàng',
-          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+        const PageHeader(
+          title: 'Báo cáo',
+          subtitle: 'Doanh thu, lãi gộp và các bảng chi tiết. Cần có mạng; muốn bán hàng khi mất mạng hãy dùng ứng dụng trên máy cửa hàng.',
         ),
-        const Text(
-          'Cần Internet. Doanh thu/lãi gộp theo khoảng ngày; tồn và công nợ là hiện trạng khi đọc, không phải số dư lịch sử cuối kỳ. Không có bán hàng offline trên Web.',
-        ),
-        if (busy) const LinearProgressIndicator(),
+        BusyBar(busy),
         if (error != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+          InlineMessage(
+            error!,
+            tone: Tone.danger,
+            action: TextButton(
+              onPressed: busy ? null : (store == null ? initialize : load),
+              child: const Text('Thử lại'),
             ),
           ),
-        if (notice.isNotEmpty) Text(notice),
-        const SizedBox(height: 16),
-        if (stores.isNotEmpty)
-          DropdownButtonFormField<String>(
-            initialValue: store,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Cửa hàng'),
-            items: [
-              if (canAll)
-                const DropdownMenuItem(
-                  value: 'all',
-                  child: Text('Tổng toàn hệ thống'),
-                ),
-              ...stores.map(
-                (s) => DropdownMenuItem(
-                  value: s['id'] as String,
-                  child: Text(
-                    '${s['code']} · ${s['name']}',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ],
-            onChanged: busy
-                ? null
-                : (value) => setState(() {
-                    store = value;
-                    school = null;
-                  }),
-          ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            SizedBox(
-              width: 180,
-              child: DateField(
-                controller: from,
-                label: 'Từ ngày',
-                enabled: !busy,
-              ),
-            ),
-            SizedBox(
-              width: 180,
-              child: DateField(
-                controller: to,
-                label: 'Đến ngày',
-                enabled: !busy,
-              ),
-            ),
-            SizedBox(
-              width: 180,
-              child: TextField(
-                controller: year,
-                enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: 'Năm học',
-                  hintText: 'Trống = tất cả',
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          key: ValueKey(store),
-          initialValue: school ?? '',
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Trường'),
-          items: [
-            const DropdownMenuItem(value: '', child: Text('Tất cả trường')),
-            for (final s in schools.where(
-              (s) => store == 'all' || s['store_id'] == store,
-            ))
-              DropdownMenuItem(
-                value: s['id'] as String,
-                child: Text(
-                  s['name'] as String,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: busy
-              ? null
-              : (value) => school = value?.isEmpty == true ? null : value,
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : store == null
-                  ? initialize
-                  : load,
-              child: const Text('Xem báo cáo online'),
-            ),
-            if (canAll)
-              OutlinedButton(
-                onPressed: busy || store == null || store == 'all'
-                    ? null
-                    : rebuild,
-                child: const Text('Chuẩn bị dữ liệu cũ'),
-              ),
-          ],
-        ),
-        if (data != null) ...[
-          const Divider(height: 32),
-          Text(
-            data!.storeLabel,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-          ),
-          Text(
-            '${data!.range.fromDay} đến ${data!.range.toDay} · Chốt số liệu tài chính lúc ${data!.generatedAt}',
-          ),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
+        if (notice.isNotEmpty) InlineMessage(notice),
+        SectionCard(
+          title: 'Chọn số liệu cần xem',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final item in {
-                'revenue': 'Doanh thu thuần',
-                'gross_profit': 'Lãi gộp',
-                'cashflow': 'Thu trừ hoàn',
-                'debt': 'Công nợ hiện tại',
-                'overdue': 'Nợ quá hạn hiện tại',
-              }.entries)
-                SizedBox(
-                  width: 220,
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(item.value),
-                          const SizedBox(height: 8),
-                          Text(
-                            formatWholeVnd(data!.totals[item.key]!),
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final label in const [
+                    'Hôm nay',
+                    '7 ngày qua',
+                    'Tháng này',
+                    'Tháng trước',
+                  ])
+                    ActionChip(
+                      label: Text(label),
+                      onPressed: busy ? null : () => preset(label),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 190,
+                    child: DateField(
+                      controller: from,
+                      label: 'Từ ngày',
+                      enabled: !busy,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 190,
+                    child: DateField(
+                      controller: to,
+                      label: 'Đến ngày',
+                      enabled: !busy,
+                    ),
+                  ),
+                  if (stores.isNotEmpty)
+                    SizedBox(
+                      width: 300,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: store,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Cửa hàng',
+                        ),
+                        items: [
+                          if (canAll)
+                            const DropdownMenuItem(
+                              value: 'all',
+                              child: Text('Tất cả cửa hàng'),
+                            ),
+                          ...stores.map(
+                            (s) => DropdownMenuItem(
+                              value: s['id'] as String,
+                              child: Text(
+                                '${s['code']} · ${s['name']}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ],
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() {
+                                store = value;
+                                school = null;
+                              }),
                       ),
                     ),
+                  FilledButton(
+                    onPressed: busy
+                        ? null
+                        : store == null
+                        ? initialize
+                        : load,
+                    child: const Text('Xem báo cáo'),
                   ),
-                ),
-            ],
-          ),
-          Text(
-            'Phiếu bán/may: ${data!.totals['invoices']} · Đổi trả: ${data!.totals['returns']} · Đơn may: ${data!.totals['tailoring']}',
-          ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<String>(
-            initialValue: selected,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Loại báo cáo'),
-            items: [
-              for (final name in data!.tables.keys)
-                DropdownMenuItem(value: name, child: Text(name)),
-            ],
-            onChanged: busy
-                ? null
-                : (value) => setState(() {
-                    selected = value!;
-                    visible = 200;
-                  }),
-          ),
-          Wrap(
-            spacing: 12,
-            children: [
-              TextButton(
-                onPressed: busy ? null : () => export(false),
-                child: const Text('Xuất Excel'),
-              ),
-              TextButton(
-                onPressed: busy ? null : () => export(true),
-                child: const Text('Xuất PDF'),
-              ),
-            ],
-          ),
-          if (table != null && table.rows.isEmpty)
-            const Text('Không có dữ liệu phù hợp.'),
-          if (table != null && table.rows.isNotEmpty)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columns: [
-                  for (final h in table.headers) DataColumn(label: Text(h)),
                 ],
-                rows: [
-                  for (final row in table.rows.take(visible))
-                    DataRow(
-                      cells: [
-                        for (var c = 0; c < row.length; c++)
-                          DataCell(
-                            Text(
-                              row[c] is BigInt
-                                  ? table.moneyColumns.contains(c)
-                                        ? formatWholeVnd(row[c] as BigInt)
-                                        : (row[c] as BigInt).toString()
-                                  : '${row[c] ?? ''}',
+              ),
+              Theme(
+                data: Theme.of(context)
+                    .copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Lọc theo trường, năm học'),
+                  children: [
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        SizedBox(
+                          width: 190,
+                          child: TextField(
+                            controller: year,
+                            enabled: !busy,
+                            decoration: const InputDecoration(
+                              labelText: 'Năm học',
+                              hintText: 'Trống = tất cả',
                             ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 300,
+                          child: DropdownButtonFormField<String>(
+                            key: ValueKey(store),
+                            initialValue: school ?? '',
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Trường',
+                            ),
+                            items: [
+                              const DropdownMenuItem(
+                                value: '',
+                                child: Text('Tất cả trường'),
+                              ),
+                              for (final s in schools.where(
+                                (s) => store == 'all' || s['store_id'] == store,
+                              ))
+                                DropdownMenuItem(
+                                  value: s['id'] as String,
+                                  child: Text(
+                                    s['name'] as String,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (value) => school = value?.isEmpty == true
+                                      ? null
+                                      : value,
+                          ),
+                        ),
+                        if (canAll)
+                          OutlinedButton(
+                            onPressed: busy || store == null || store == 'all'
+                                ? null
+                                : rebuild,
+                            child: const Text('Chuẩn bị dữ liệu cũ'),
                           ),
                       ],
                     ),
-                ],
+                    const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (data != null) ...[
+          const SizedBox(height: 20),
+          Text(data!.storeLabel, style: Theme.of(context).textTheme.titleLarge),
+          Padding(
+            padding: const EdgeInsets.only(top: 2, bottom: 12),
+            child: Text(
+              'Từ ${formatDate(data!.range.fromDay)} đến ${formatDate(data!.range.toDay)} · Cập nhật lúc ${formatDateTime(data!.generatedAt)}',
+              style: const TextStyle(color: AppColors.muted),
+            ),
+          ),
+          KpiGrid(
+            children: [
+              KpiCard(
+                label: 'Doanh thu thuần',
+                value: formatWholeVnd(data!.totals['revenue']!),
+                icon: Icons.payments_outlined,
+                hint:
+                    '${data!.totals['invoices']} phiếu bán/may · ${data!.totals['returns']} đổi trả',
+              ),
+              KpiCard(
+                label: 'Lãi gộp',
+                value: formatWholeVnd(data!.totals['gross_profit']!),
+                icon: Icons.trending_up,
+                tone: Tone.success,
+              ),
+              KpiCard(
+                label: 'Tiền thu trừ hoàn',
+                value: formatWholeVnd(data!.totals['cashflow']!),
+                icon: Icons.account_balance_wallet_outlined,
+              ),
+              KpiCard(
+                label: 'Công nợ hiện tại',
+                value: formatWholeVnd(data!.totals['debt']!),
+                icon: Icons.receipt_long_outlined,
+                tone: Tone.warning,
+                hint: 'Quá hạn ${formatWholeVnd(data!.totals['overdue']!)}',
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final name in data!.tables.keys)
+                ChoiceChip(
+                  label: Text(name),
+                  selected: selected == name,
+                  onSelected: busy
+                      ? null
+                      : (_) => setState(() {
+                          selected = name;
+                          visible = 200;
+                        }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(selected, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: busy ? null : () => export(false),
+                icon: const Icon(Icons.table_chart_outlined),
+                label: const Text('Xuất Excel'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy ? null : () => export(true),
+                icon: const Icon(Icons.picture_as_pdf_outlined),
+                label: const Text('Xuất PDF'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (table != null && table.rows.isEmpty)
+            const SectionCard(
+              child: EmptyState(
+                icon: Icons.inbox_outlined,
+                title: 'Không có dữ liệu trong khoảng này',
+                message: 'Thử chọn khoảng ngày rộng hơn.',
               ),
             ),
+          if (table != null && table.rows.isNotEmpty)
+            AppTable(
+              columns: table.headers,
+              rightAligned: table.moneyColumns,
+              rows: [
+                for (final row in table.rows.take(visible))
+                  [
+                    for (var c = 0; c < row.length; c++)
+                      row[c] is BigInt
+                          ? table.moneyColumns.contains(c)
+                                ? formatWholeVnd(row[c] as BigInt)
+                                : (row[c] as BigInt).toString()
+                          : '${row[c] ?? ''}',
+                  ],
+              ],
+            ),
           if (table != null && table.rows.length > visible)
-            TextButton(
-              onPressed: () => setState(() => visible += 200),
-              child: Text('Xem thêm · $visible/${table.rows.length} dòng'),
+            Center(
+              child: TextButton(
+                onPressed: () => setState(() => visible += 200),
+                child: Text('Xem thêm ($visible/${table.rows.length} dòng)'),
+              ),
             ),
         ],
       ],

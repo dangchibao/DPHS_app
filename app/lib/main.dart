@@ -3,11 +3,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/providers.dart';
+import 'core/ui/app_theme.dart';
 import 'features/auth/login_page.dart';
 import 'features/auth/session_boundary.dart';
 import 'features/shell/sync_status_bar.dart';
 import 'features/shell/workspace.dart';
 import 'features/web/web_portal.dart';
+import 'features/web/web_status.dart';
 
 void main() => runApp(const ProviderScope(child: NgocThanhApp()));
 
@@ -27,48 +29,7 @@ class NgocThanhApp extends StatelessWidget {
         child: AppSyncFrame(child: child ?? const SizedBox()),
       );
     },
-    theme: ThemeData(
-      fontFamily: 'NotoSans',
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff1763c0)),
-      scaffoldBackgroundColor: const Color(0xfff4f7fb),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        filled: true,
-        fillColor: Colors.white,
-      ),
-      appBarTheme: const AppBarThemeData(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 1,
-      ),
-      cardTheme: CardThemeData(
-        color: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: Color(0xffe2e8f0)),
-        ),
-      ),
-      snackBarTheme: const SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(120, 48),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(120, 50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-    ),
+    theme: buildAppTheme(),
     home: const AppRoot(),
   );
 }
@@ -79,7 +40,7 @@ class AppSyncFrame extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (kIsWeb) {
-      return child;
+      return WebStatusFrame(child: child);
     }
     final service = ref.watch(localServiceProvider).asData?.value;
     return Overlay.wrap(

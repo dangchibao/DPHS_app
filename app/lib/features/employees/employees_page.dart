@@ -6,6 +6,8 @@ import 'personnel_service.dart';
 import '../../core/sync/cloud_api.dart';
 import 'staff_handoffs_page.dart';
 import '../../core/friendly_error.dart';
+import '../../core/ui/app_theme.dart';
+import '../../core/ui/widgets.dart';
 
 class EmployeesPage extends StatefulWidget {
   const EmployeesPage({super.key, required this.service}) : api = null;
@@ -156,7 +158,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
           });
           if (response['handoff_required'] == true) {
             throw StateError(
-              'Yêu cầu bàn giao đã tạo. Mở “Bàn giao quyền” để chờ các máy rồi hoàn tất.',
+              'Đã tạo yêu cầu bàn giao. Mở “Bàn giao quyền” để hoàn tất sau khi các máy cập nhật.',
             );
           }
         }
@@ -175,83 +177,121 @@ class _EmployeesPageState extends State<EmployeesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
+  Widget build(BuildContext context) {
+    final handoffApi = widget.api ?? widget.service?.syncEngine?.api;
+    return FutureBuilder(
+      future: entries,
+      builder: (context, snapshot) {
+        final users = snapshot.data;
+        return PageBody(
           children: [
-            const Text(
-              'Nhân viên & phân quyền',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-            ),
-            if ((widget.api ?? widget.service?.syncEngine?.api) != null)
-              IconButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: const Text('Bàn giao nhân viên')),
-                      body: StaffHandoffsPage(
-                        api: widget.api ?? widget.service!.syncEngine!.api,
-                        sync: widget.service?.syncEngine?.sync,
+            PageHeader(
+              title: 'Nhân viên',
+              subtitle: 'Tạo tài khoản, chọn vị trí làm việc (quyền) hoặc khóa tài khoản khi nhân viên nghỉ.',
+              actions: [
+                if (handoffApi != null)
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => Scaffold(
+                          appBar: AppBar(
+                            title: const Text('Bàn giao nhân viên'),
+                          ),
+                          body: StaffHandoffsPage(
+                            api: handoffApi,
+                            sync: widget.service?.syncEngine?.sync,
+                          ),
+                        ),
                       ),
                     ),
+                    icon: const Icon(Icons.swap_horiz),
+                    label: const Text('Bàn giao quyền'),
                   ),
+                FilledButton.icon(
+                  onPressed: () => edit(),
+                  icon: const Icon(Icons.person_add_outlined),
+                  label: const Text('Thêm nhân viên'),
                 ),
-                icon: const Icon(Icons.swap_horiz),
-                tooltip: 'Bàn giao quyền',
+              ],
+            ),
+            if (snapshot.hasError)
+              InlineMessage(friendlyError(snapshot.error!), tone: Tone.danger)
+            else if (users == null)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(Gap.xl),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else if (users.isEmpty)
+              const EmptyState(
+                icon: Icons.group_outlined,
+                title: 'Chưa có nhân viên',
+                message: 'Bấm Thêm nhân viên để tạo tài khoản đầu tiên.',
+              )
+            else
+              SectionCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < users.length; i++) ...[
+                      if (i > 0) const Divider(),
+                      _StaffTile(user: users[i], onEdit: () => edit(users[i])),
+                    ],
+                  ],
+                ),
               ),
-            FilledButton.icon(
-              onPressed: () => edit(),
-              icon: const Icon(Icons.person_add_outlined),
-              label: const Text('Thêm nhân viên'),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _StaffTile extends StatelessWidget {
+  const _StaffTile({required this.user, required this.onEdit});
+  final Map<String, Object?> user;
+  final VoidCallback onEdit;
+  @override
+  Widget build(BuildContext context) {
+    final working = user['active'] == 1;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      onTap: onEdit,
+      leading: CircleAvatar(
+        backgroundColor: AppColors.primarySoft,
+        foregroundColor: AppColors.primaryDark,
+        child: Text(
+          ((user['display_name'] as String?) ?? '?').characters.firstOrNull
+                  ?.toUpperCase() ??
+              '?',
+        ),
+      ),
+      title: Text(
+        user['display_name'] as String,
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('${user['username']}'),
+            StatusPill(roleLabels[Role.values.byName(user['role'] as String)]!),
+            StatusPill(
+              working ? 'Đang làm việc' : 'Đã khóa',
+              tone: working ? Tone.success : Tone.danger,
             ),
           ],
         ),
-        const SizedBox(height: 24),
-        Expanded(
-          child: FutureBuilder(
-            future: entries,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return Text(friendlyError(snapshot.error!));
-              }
-              if (!snapshot.hasData) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              return ListView.separated(
-                itemCount: snapshot.data!.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final user = snapshot.data![index];
-                  return Card(
-                    elevation: 0,
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.all(16),
-                      leading: const CircleAvatar(
-                        child: Icon(Icons.person_outline),
-                      ),
-                      title: Text(user['display_name'] as String),
-                      subtitle: Text(
-                        '${user['username']} · ${roleLabels[Role.values.byName(user['role'] as String)]} · ${user['active'] == 1 ? 'Đang làm việc' : 'Đã khóa'}',
-                      ),
-                      trailing: IconButton(
-                        tooltip: 'Sửa quyền / khóa tài khoản',
-                        onPressed: () => edit(user),
-                        icon: const Icon(Icons.manage_accounts_outlined),
-                      ),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ),
-      ],
-    ),
-  );
+      ),
+      trailing: IconButton(
+        tooltip: 'Sửa quyền / khóa tài khoản',
+        onPressed: onEdit,
+        icon: const Icon(Icons.manage_accounts_outlined),
+      ),
+    );
+  }
 }

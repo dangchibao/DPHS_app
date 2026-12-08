@@ -116,7 +116,10 @@ void main() {
       await tester.tap(find.text('Xem kỳ lương'));
       await tester.pump();
       expect(requests, 2);
-      expect(find.text('Kỳ lương dạng YYYY-MM.'), findsOneWidget);
+      expect(
+        find.text('Nhập kỳ lương dạng năm-tháng, ví dụ 2026-11.'),
+        findsOneWidget,
+      );
     },
   );
 }

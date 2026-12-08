@@ -1,0 +1,1189 @@
+import type { Actor } from "./auth";
+import {
+  eligible,
+  parseRule,
+  priceListItems,
+  promotionDiscount,
+  type Rule,
+} from "./commercial";
+import { loadComboSelections } from "./combos";
+import { priceCart, splitMoney } from "./pricing";
+import { ApiError, checkPermission, money, text } from "./security";
+import { push, type SyncRecord } from "./sync";
+
+/**
+ * Nghiệp vụ bán hàng trực tiếp trên Web (online). Máy chủ tự dựng bản ghi từ
+ * dữ liệu đã xác thực (giá, tồn, công nợ) rồi đi qua đúng luồng `push` mà máy
+ * native dùng, nên mọi kiểm tra bất biến/audit/báo cáo đều áp dụng như nhau.
+ */
+
+/** Xếp size như người bán đọc: XS, S, M, L, XL…; size số theo giá trị (6, 8, 10). */
+export const sizeOrder =
+  "CASE UPPER(v.size) WHEN 'XXS' THEN 1 WHEN 'XS' THEN 2 WHEN 'S' THEN 3 WHEN 'M' THEN 4 WHEN 'L' THEN 5 WHEN 'XL' THEN 6 WHEN 'XXL' THEN 7 WHEN 'XXXL' THEN 8 ELSE 9 END,CAST(v.size AS INTEGER),v.size";
+
+export function uuidv7(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16)),
+    time = BigInt(Date.now());
+  for (let i = 0; i < 6; i++)
+    bytes[i] = Number((time >> BigInt(8 * (5 - i))) & 0xffn);
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const h = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export function requireWeb(actor: Actor): void {
+  if (actor.device_kind !== "web")
+    throw new ApiError(
+      403,
+      "Dùng đồng bộ native để lưu dữ liệu trên máy bán hàng.",
+    );
+}
+
+/**
+ * Máy trình duyệt không được ghi kho (trigger WEB_STOCK_FORBIDDEN). Mọi thao tác
+ * bán/kho của Web được ghi dưới "quầy trình duyệt": một máy ảo kiểu native của
+ * cửa hàng, không có bản cài đặt thật (installation_hash ngẫu nhiên, không ai
+ * đăng nhập vào được). Kho của quầy này đi qua đúng sổ kho/phân bổ như máy
+ * thường, và có thể nhận hàng từ các máy khác bằng chuyển kho.
+ */
+export async function counterActor(
+  db: D1Database,
+  actor: Actor,
+): Promise<Actor> {
+  const counterId = `web-counter-${actor.store_id}`;
+  let found = await db
+    .prepare("SELECT id,status FROM devices WHERE store_id=? AND id=?")
+    .bind(actor.store_id, counterId)
+    .first<{ id: string; status: string }>();
+  if (!found) {
+    const store = await db
+      .prepare("SELECT code FROM stores WHERE id=?")
+      .bind(actor.store_id)
+      .first<{ code: string }>();
+    if (!store) throw new ApiError(409, "Không tìm thấy cửa hàng.");
+    // Mã máy là duy nhất toàn hệ thống: cửa hàng đầu dùng "WEB", các cửa hàng
+    // sau thêm mã cửa hàng (không dùng dấu "-" vì mã chứng từ tách theo "-").
+    const suffix = store.code
+      .replace(/^NT-/, "")
+      .replace(/[^A-Za-z0-9]/g, "")
+      .toUpperCase();
+    for (const code of ["WEB", `WEB${suffix}`]) {
+      const secret = crypto.getRandomValues(new Uint8Array(32));
+      const result = await db
+        .prepare(
+          "INSERT OR IGNORE INTO devices(id,store_id,code,name,status,created_at,kind,installation_hash) VALUES (?,?,?,?,'approved',?,'native',?)",
+        )
+        .bind(
+          counterId,
+          actor.store_id,
+          code,
+          "Quầy trình duyệt",
+          new Date().toISOString(),
+          [...secret].map((b) => b.toString(16).padStart(2, "0")).join(""),
+        )
+        .run();
+      if (result.meta.changes > 0) break;
+    }
+    found = await db
+      .prepare("SELECT id,status FROM devices WHERE store_id=? AND id=?")
+      .bind(actor.store_id, counterId)
+      .first<{ id: string; status: string }>();
+    if (!found) throw new ApiError(409, "Không tạo được quầy trình duyệt.");
+  }
+  if (found.status !== "approved")
+    throw new ApiError(409, "Quầy trình duyệt đang bị khóa.");
+  return {
+    ...actor,
+    device_id: counterId,
+    device_kind: "native",
+    online_proxy: true,
+  };
+}
+
+export function id(value: unknown, field: string): string {
+  const v = text(value, field, 64);
+  if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(v))
+    throw new ApiError(400, `${field} không hợp lệ.`);
+  return v;
+}
+
+export function like(search: string): string {
+  return `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+export function limitedSearch(url: URL): string {
+  const search = (url.searchParams.get("search") ?? "").trim();
+  if (search.length > 100) throw new ApiError(400, "Từ khóa quá dài.");
+  return search;
+}
+
+/** Giao dịch này đã được máy chủ ghi nhận (gửi lại sau khi mất mạng). */
+export async function processed(
+  db: D1Database,
+  actor: Actor,
+  mutationId: string,
+): Promise<boolean> {
+  return (
+    (await db
+      .prepare("SELECT 1 n FROM processed_mutations WHERE store_id=? AND id=?")
+      .bind(actor.store_id, mutationId)
+      .first()) !== null
+  );
+}
+
+export async function submit(
+  db: D1Database,
+  actor: Actor,
+  mutationId: string,
+  records: SyncRecord[],
+): Promise<void> {
+  // Gửi lại cùng mã sau khi mất mạng: không ghi lần hai, cũng không báo xung
+  // đột vì nội dung (giờ, id dòng) được dựng lại khác lần đầu.
+  if (await processed(db, actor, mutationId)) return;
+  const response = await push(db, actor, {
+    mutations: [{ id: mutationId, records }],
+  });
+  const result = (await response.json()) as { acknowledged: string[] };
+  if (!result.acknowledged.includes(mutationId))
+    throw new ApiError(409, "Máy chủ chưa xác nhận thay đổi. Thử lại.");
+}
+
+// ---------------------------------------------------------------- sản phẩm
+
+/** Số đang giữ cho khách trên máy này tại thời điểm `at`. */
+export async function reservedQuantity(
+  db: D1Database,
+  actor: Actor,
+  variantId: string,
+  at: string,
+  exclude: string | null = null,
+): Promise<number> {
+  const row = await db
+    .prepare(
+      `SELECT COALESCE(SUM(r.quantity),0) n FROM reservation_lines r
+      WHERE r.store_id=?1 AND r.device_id=?2 AND r.variant_id=?3 AND r.created_at<=?4 AND r.expires_at>?4
+      AND (?5 IS NULL OR r.document_id<>?5)
+      AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=r.store_id AND e.document_id=r.document_id AND e.created_at<=?4)`,
+    )
+    .bind(actor.store_id, actor.device_id, variantId, at, exclude)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+export async function webSellProducts(
+  db: D1Database,
+  webActor: Actor,
+  url: URL,
+) {
+  checkPermission(webActor.role, "sell", webActor.issued_role);
+  requireWeb(webActor);
+  const actor = await counterActor(db, webActor);
+  const search = limitedSearch(url);
+  const where = search
+    ? "AND (p.name LIKE ?1 ESCAPE '\\' OR v.sku LIKE ?1 ESCAPE '\\' OR v.barcode=?2 OR v.size LIKE ?1 ESCAPE '\\' OR v.color LIKE ?1 ESCAPE '\\')"
+    : "";
+  const rows = await db
+    .prepare(
+      `SELECT v.id,v.sku,v.barcode,v.size,v.color,v.unit,v.price,v.lww_key,p.id product_id,p.name,p.category,
+      COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
+      (SELECT COALESCE(SUM(r.quantity),0) FROM reservation_lines r WHERE r.store_id=?3 AND r.device_id=?4 AND r.variant_id=v.id AND r.expires_at>?5
+        AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=r.store_id AND e.document_id=r.document_id)) reserved_quantity
+      FROM product_variants v JOIN products p ON p.id=v.product_id
+      LEFT JOIN stock_balances b ON b.store_id=?3 AND b.variant_id=v.id
+      LEFT JOIN device_stock_allocations a ON a.store_id=?3 AND a.device_id=?4 AND a.variant_id=v.id
+      WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6) ${where} ORDER BY p.name,${sizeOrder},v.color LIMIT 60`,
+    )
+    .bind(
+      search ? like(search) : "",
+      search,
+      actor.store_id,
+      actor.device_id,
+      new Date().toISOString(),
+      url.searchParams.get("product_id") ?? "",
+    )
+    .all<Record<string, unknown>>();
+  return Response.json({ rows: rows.results });
+}
+
+// ------------------------------------------------------------- bán hàng
+
+interface Checkout {
+  school_id: string | null;
+  student_id: string | null;
+  combos: { rule_id: string; picks: string[]; quantity: number }[];
+  price_list_id: string | null;
+  promotion_id: string | null;
+  voucher: string;
+  reservation_id: string | null;
+  id: string;
+  items: { variant_id: string; quantity: number }[];
+  customer_id: string | null;
+  customer_name: string;
+  phone: string;
+  manual_discount: number;
+  received: number;
+  method: "cash" | "bank";
+}
+
+function parseCheckout(body: Record<string, unknown>): Checkout {
+  if (
+    !Array.isArray(body.items) ||
+    body.items.length < 1 ||
+    body.items.length > 50
+  )
+    throw new ApiError(400, "Giỏ hàng cần từ 1 đến 50 dòng.");
+  const merged = new Map<string, number>();
+  for (const raw of body.items) {
+    if (!raw || typeof raw !== "object")
+      throw new ApiError(400, "Dòng hàng không hợp lệ.");
+    const item = raw as Record<string, unknown>,
+      variant = id(item.variant_id, "Sản phẩm"),
+      quantity = item.quantity;
+    if (
+      typeof quantity !== "number" ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 100000
+    )
+      throw new ApiError(400, "Số lượng không hợp lệ.");
+    merged.set(variant, (merged.get(variant) ?? 0) + quantity);
+  }
+  const method = body.method ?? "cash";
+  if (method !== "cash" && method !== "bank")
+    throw new ApiError(400, "Hình thức thanh toán không hợp lệ.");
+  const rawCombos = body.combos ?? [];
+  if (!Array.isArray(rawCombos) || rawCombos.length > 20)
+    throw new ApiError(400, "Danh sách combo không hợp lệ.");
+  const combos = rawCombos.map((raw) => {
+    const c = (raw ?? {}) as Record<string, unknown>;
+    if (
+      !Array.isArray(c.picks) ||
+      c.picks.length < 1 ||
+      c.picks.length > 20 ||
+      typeof c.quantity !== "number" ||
+      !Number.isSafeInteger(c.quantity) ||
+      c.quantity < 1 ||
+      c.quantity > 100000
+    )
+      throw new ApiError(400, "Số lượng hoặc lựa chọn combo không hợp lệ.");
+    return {
+      rule_id: id(c.rule_id, "Combo"),
+      picks: c.picks.map((p) => id(p, "Món trong combo")),
+      quantity: c.quantity,
+    };
+  });
+  return {
+    id: id(body.id, "Mã giao dịch"),
+    combos,
+    school_id: body.school_id == null ? null : id(body.school_id, "Trường"),
+    student_id:
+      body.student_id == null ? null : id(body.student_id, "Học sinh"),
+    items: [...merged].map(([variant_id, quantity]) => ({
+      variant_id,
+      quantity,
+    })),
+    price_list_id:
+      body.price_list_id == null ? null : id(body.price_list_id, "Bảng giá"),
+    promotion_id:
+      body.promotion_id == null ? null : id(body.promotion_id, "Khuyến mãi"),
+    voucher:
+      typeof body.voucher === "string" ? body.voucher.trim().toUpperCase() : "",
+    reservation_id:
+      body.reservation_id == null
+        ? null
+        : id(body.reservation_id, "Phiếu giữ hàng"),
+    customer_id:
+      body.customer_id == null ? null : id(body.customer_id, "Khách hàng"),
+    customer_name:
+      typeof body.customer_name === "string" ? body.customer_name.trim() : "",
+    phone: typeof body.phone === "string" ? body.phone.trim() : "",
+    manual_discount: money(body.manual_discount ?? 0),
+    received: money(body.received ?? 0),
+    method,
+  };
+}
+
+export async function nextCode(
+  db: D1Database,
+  actor: Actor,
+  type: string,
+  issuedAt: Date,
+): Promise<string> {
+  const store = await db
+      .prepare("SELECT code FROM stores WHERE id=?")
+      .bind(actor.store_id)
+      .first<{ code: string }>(),
+    device = await db
+      .prepare("SELECT code FROM devices WHERE store_id=? AND id=?")
+      .bind(actor.store_id, actor.device_id)
+      .first<{ code: string }>();
+  if (!store || !device) throw new ApiError(409, "Thiếu cửa hàng hoặc máy.");
+  const day = new Date(issuedAt.getTime() + 7 * 3600000)
+      .toISOString()
+      .slice(0, 10)
+      .replaceAll("-", ""),
+    prefix = `${type}-${store.code.replace(/^NT-/, "")}-${device.code}-${day}-`;
+  const last = await db
+    .prepare(
+      "SELECT MAX(CAST(substr(code,?) AS INTEGER)) n FROM documents WHERE store_id=? AND code LIKE ? ESCAPE '\\'",
+    )
+    .bind(prefix.length + 1, actor.store_id, `${like(prefix).slice(1, -1)}%`)
+    .first<{ n: number | null }>();
+  return `${prefix}${String((last?.n ?? 0) + 1).padStart(3, "0")}`;
+}
+
+export interface SchoolSale {
+  customer_id: string;
+  school_id: string;
+  academic_year: string | null;
+  context: Record<string, unknown>;
+}
+
+/**
+ * Bán theo học sinh (phụ huynh trả) hoặc bán tập thể cho trường (công nợ của
+ * trường). Giống ngữ cảnh native để báo cáo và đối soát trường dùng chung.
+ */
+export async function schoolSaleContext(
+  db: D1Database,
+  actor: Actor,
+  schoolId: string | null,
+  studentId: string | null,
+): Promise<SchoolSale | null> {
+  if (studentId) {
+    const st = await db
+      .prepare(
+        `SELECT st.id,st.name,st.customer_id,cl.name class_name,cl.academic_year,s.id school_id,s.name school_name
+        FROM students st JOIN school_classes cl ON cl.id=st.class_id AND cl.store_id=st.store_id
+        JOIN schools s ON s.id=cl.school_id AND s.store_id=cl.store_id
+        WHERE st.store_id=? AND st.id=? AND st.active=1 AND cl.active=1 AND s.active=1`,
+      )
+      .bind(actor.store_id, studentId)
+      .first<Record<string, string>>();
+    if (!st)
+      throw new ApiError(409, "Học sinh, lớp hoặc trường đã ngừng hoạt động.");
+    if (schoolId && schoolId !== st.school_id)
+      throw new ApiError(400, "Học sinh không thuộc trường đã chọn.");
+    return {
+      customer_id: st.customer_id,
+      school_id: st.school_id,
+      academic_year: st.academic_year,
+      context: {
+        student_id: studentId,
+        student_name: st.name,
+        class_name: st.class_name,
+        academic_year: st.academic_year,
+        school_id: st.school_id,
+        school_name: st.school_name,
+      },
+    };
+  }
+  if (schoolId) {
+    const school = await db
+      .prepare(
+        "SELECT name,customer_id FROM schools WHERE store_id=? AND id=? AND active=1",
+      )
+      .bind(actor.store_id, schoolId)
+      .first<Record<string, string>>();
+    if (!school) throw new ApiError(409, "Trường đã ngừng hoạt động.");
+    return {
+      customer_id: school.customer_id,
+      school_id: schoolId,
+      academic_year: null,
+      context: {
+        school_id: schoolId,
+        school_name: school.name,
+        group_order: true,
+      },
+    };
+  }
+  return null;
+}
+
+/** Quy tắc giá đang áp dụng của cửa hàng (bảng giá hoặc khuyến mãi). */
+async function loadRule(
+  db: D1Database,
+  actor: Actor,
+  ruleId: string | null,
+  kind: "price_list" | "promotion",
+): Promise<Rule | null> {
+  if (!ruleId) return null;
+  const row = await db
+    .prepare(
+      "SELECT * FROM commercial_rules WHERE store_id=? AND id=? AND kind=? AND active=1",
+    )
+    .bind(actor.store_id, ruleId, kind)
+    .first<Record<string, unknown>>();
+  if (!row)
+    throw new ApiError(
+      409,
+      kind === "price_list"
+        ? "Bảng giá không còn áp dụng."
+        : "Khuyến mãi không còn áp dụng.",
+      "COMMERCIAL_VERSION",
+    );
+  return parseRule(row);
+}
+
+export async function webRules(db: D1Database, webActor: Actor) {
+  checkPermission(webActor.role, "sell", webActor.issued_role);
+  requireWeb(webActor);
+  const actor = await counterActor(db, webActor);
+  const rows = await db
+    .prepare(
+      "SELECT id,name,kind,config_json,lww_key FROM commercial_rules WHERE store_id=? AND active=1 ORDER BY kind,name",
+    )
+    .bind(actor.store_id)
+    .all<Record<string, unknown>>();
+  const now = new Date().toISOString();
+  return Response.json({
+    rows: rows.results.flatMap((row) => {
+      try {
+        const rule = parseRule(row),
+          c = rule.config;
+        if (
+          (c.starts_at && now < c.starts_at) ||
+          (c.ends_at && now >= c.ends_at)
+        )
+          return [];
+        return [
+          {
+            id: rule.id,
+            name: rule.name,
+            kind: rule.kind,
+            needs_voucher: c.voucher !== "",
+            min_total: c.min_total,
+            min_quantity: c.min_quantity,
+            discount_type: c.discount_type,
+            value: c.value,
+            customer_kind: c.customer_kind,
+            school_only: c.school_id !== null,
+            school_id: c.school_id,
+          },
+        ];
+      } catch {
+        return [];
+      }
+    }),
+  });
+}
+
+export async function webCheckout(
+  db: D1Database,
+  webActor: Actor,
+  body: Record<string, unknown>,
+) {
+  checkPermission(webActor.role, "sell", webActor.issued_role);
+  requireWeb(webActor);
+  const actor = await counterActor(db, webActor);
+  const input = parseCheckout(body);
+  const existing = await db
+    .prepare(
+      "SELECT d.id,d.code,d.total,COALESCE((SELECT SUM(amount) FROM payments p WHERE p.document_id=d.id AND p.direction='receive'),0) paid FROM documents d WHERE d.store_id=? AND d.id=?",
+    )
+    .bind(actor.store_id, input.id)
+    .first<{ id: string; code: string; total: number; paid: number }>();
+  if (existing)
+    return Response.json({
+      document_id: existing.id,
+      code: existing.code,
+      total: existing.total,
+      paid: existing.paid,
+      debt: existing.total - existing.paid,
+      change: 0,
+      repeated: true,
+    });
+  const variants = await db.batch(
+    input.items.map((item) =>
+      db
+        .prepare(
+          `SELECT v.id,v.sku,v.size,v.color,v.unit,v.cost,v.price,v.lww_key,v.active,p.id product_id,p.name,p.school_year,p.active product_active,
+          COALESCE(a.quantity,0) device_quantity,(SELECT COUNT(*) FROM variant_price_history h WHERE h.variant_id=v.id AND h.version=v.lww_key) has_history
+          FROM product_variants v JOIN products p ON p.id=v.product_id
+          LEFT JOIN device_stock_allocations a ON a.store_id=? AND a.device_id=? AND a.variant_id=v.id WHERE v.id=?`,
+        )
+        .bind(actor.store_id, actor.device_id, item.variant_id),
+    ),
+  );
+  const reservedAt = new Date().toISOString();
+  let held: {
+    id: string;
+    customer_id: string;
+    quantities: Map<string, number>;
+  } | null = null;
+  if (input.reservation_id) {
+    const dh = await db
+      .prepare(
+        `SELECT d.id,d.customer_id,json_extract(d.metadata_json,'$.expires_at') expires_at FROM documents d
+        WHERE d.store_id=? AND d.device_id=? AND d.id=? AND d.type='DH' AND d.kind='reservation'
+        AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=d.store_id AND e.document_id=d.id)`,
+      )
+      .bind(actor.store_id, actor.device_id, input.reservation_id)
+      .first<{ id: string; customer_id: string; expires_at: string }>();
+    if (!dh || dh.expires_at <= reservedAt)
+      throw new ApiError(
+        409,
+        "Phiếu giữ hàng không còn hiệu lực hoặc do máy khác lập. Giao hàng trên máy đó hoặc bán lại từ đầu.",
+        "RESERVATION_INACTIVE",
+      );
+    const holds = await db
+      .prepare(
+        "SELECT variant_id,quantity FROM reservation_lines WHERE store_id=? AND document_id=?",
+      )
+      .bind(actor.store_id, dh.id)
+      .all<{ variant_id: string; quantity: number }>();
+    held = {
+      id: dh.id,
+      customer_id: dh.customer_id,
+      quantities: new Map(holds.results.map((h) => [h.variant_id, h.quantity])),
+    };
+    for (const [variant, quantity] of held.quantities)
+      if (
+        (input.items.find((i) => i.variant_id === variant)?.quantity ?? 0) <
+        quantity
+      )
+        throw new ApiError(400, "Hóa đơn phải giao đủ số hàng đã giữ.");
+    input.customer_id = held.customer_id;
+  }
+  const school = await schoolSaleContext(
+    db,
+    actor,
+    input.school_id,
+    input.student_id,
+  );
+  if (school) {
+    if (input.reservation_id)
+      throw new ApiError(400, "Không giao hàng giữ kèm đơn theo trường.");
+    input.customer_id = school.customer_id;
+  }
+  const reservedNow = await Promise.all(
+    input.items.map((item) =>
+      reservedQuantity(
+        db,
+        actor,
+        item.variant_id,
+        reservedAt,
+        input.reservation_id,
+      ),
+    ),
+  );
+  const lines = input.items.map((item, i) => {
+    const v = variants[i]?.results?.[0] as Record<string, unknown> | undefined;
+    if (!v || v.active !== 1 || v.product_active !== 1)
+      throw new ApiError(409, "Sản phẩm đã ngừng bán hoặc không tồn tại.");
+    if (!v.has_history)
+      throw new ApiError(
+        409,
+        "Giá sản phẩm chưa được ghi nhận. Mở Sản phẩm, lưu lại giá rồi bán.",
+        "PRICE_VERSION",
+      );
+    const available = (v.device_quantity as number) - reservedNow[i];
+    if (available < item.quantity)
+      throw new ApiError(
+        409,
+        `${v.name} ${v.size}/${v.color}: quầy chỉ còn ${available} có thể bán${reservedNow[i] ? ` (đang giữ cho khách ${reservedNow[i]})` : ""}. Nhập hàng hoặc chuyển kho về quầy trước.`,
+        "STOCK_CONFLICT",
+      );
+    return { v, quantity: item.quantity };
+  });
+  const now = new Date(),
+    nowIso = now.toISOString();
+  const [priceList, promotion] = await Promise.all([
+    loadRule(db, actor, input.price_list_id, "price_list"),
+    loadRule(db, actor, input.promotion_id, "promotion"),
+  ]);
+  const customerRow = input.customer_id
+    ? await db
+        .prepare("SELECT kind FROM customers WHERE store_id=? AND id=?")
+        .bind(actor.store_id, input.customer_id)
+        .first<{ kind: string }>()
+    : null;
+  const pricingItems = lines.map(({ v, quantity }) => ({
+    id: String(v.id),
+    productId: String(v.product_id),
+    price: v.price as number,
+    quantity,
+  }));
+  const conditions = {
+    school: school?.school_id ?? null,
+    customerKind: customerRow?.kind ?? "parent",
+    issuedAt: nowIso,
+    quantity: pricingItems.reduce((n, i) => n + i.quantity, 0),
+    amount: priceCart(pricingItems, []).amount,
+    combos: input.combos.length > 0,
+  };
+  if (priceList) eligible(priceList, conditions);
+  // Combo: chứng minh phiên bản hiện hành của bộ, máy chủ kiểm lại như native.
+  // D1 thật từ chối batch rỗng ("No SQL statements detected"); sqlite kiểm thử thì không.
+  const comboRows =
+    input.combos.length === 0
+      ? []
+      : await db.batch(
+          input.combos.map((c) =>
+            db
+              .prepare(
+                "SELECT lww_key FROM combo_rules WHERE store_id=? AND id=? AND active=1",
+              )
+              .bind(actor.store_id, c.rule_id),
+          ),
+        );
+  const comboProofs = input.combos.map((c, i) => {
+    const row = comboRows[i]?.results?.[0] as { lww_key: string } | undefined;
+    if (!row)
+      throw new ApiError(
+        409,
+        "Combo đã ngừng bán hoặc không tồn tại. Chọn lại combo.",
+        "COMBO_VERSION",
+      );
+    return { ...c, version: row.lww_key };
+  });
+  const comboSelections = await loadComboSelections(
+    db,
+    actor,
+    comboProofs,
+    nowIso,
+  );
+  const pricing = priceCart(
+    priceListItems(priceList, pricingItems),
+    comboSelections,
+  );
+  if (promotion)
+    eligible(
+      promotion,
+      { ...conditions, amount: pricing.amount },
+      input.voucher,
+    );
+  const promoDiscount = promotionDiscount(
+    promotion,
+    pricing.amount,
+    input.manual_discount,
+    priceList !== null,
+  );
+  const extraDiscount = input.manual_discount + promoDiscount;
+  if (extraDiscount > pricing.amount)
+    throw new ApiError(400, "Giảm giá lớn hơn tiền hàng.");
+  const total = pricing.amount - extraDiscount,
+    paid = Math.min(input.received, total),
+    debt = total - paid;
+  if (body.quote === true)
+    return Response.json({
+      quote: {
+        regular: pricing.regularSubtotal,
+        subtotal: pricing.amount,
+        promotion_discount: promoDiscount,
+        manual_discount: input.manual_discount,
+        total,
+      },
+    });
+  // Khách: dùng khách có sẵn hoặc tạo mới theo tên. Nợ bắt buộc có khách.
+  let customerId = input.customer_id;
+  let customerName = input.customer_name,
+    phone = input.phone;
+  const records: SyncRecord[] = [];
+  if (customerId) {
+    const customer = await db
+      .prepare("SELECT name,phone FROM customers WHERE store_id=? AND id=?")
+      .bind(actor.store_id, customerId)
+      .first<{ name: string; phone: string }>();
+    if (!customer) throw new ApiError(404, "Không tìm thấy khách hàng.");
+    customerName = customer.name;
+    phone = customer.phone;
+  } else if (customerName) {
+    customerId = uuidv7();
+    records.push({
+      table: "customers",
+      row: {
+        id: customerId,
+        store_id: actor.store_id,
+        name: text(customerName, "Tên khách", 160),
+        phone: phone.slice(0, 40),
+        kind: "parent",
+        updated_at: nowIso,
+        lww_key: `${nowIso}|${actor.device_id}|${customerId}`,
+      },
+    });
+  }
+  if (debt > 0 && !customerId)
+    throw new ApiError(400, "Đơn còn nợ cần chọn hoặc nhập khách hàng.");
+  const code = await nextCode(db, actor, "HD", now),
+    documentId = input.id;
+  const grossAmounts = lines.map(
+      ({ v, quantity }) =>
+        pricing.lines.get(String(v.id))!.unitPrice * quantity,
+    ),
+    allocations = extraDiscount
+      ? splitMoney(extraDiscount, grossAmounts)
+      : grossAmounts.map(() => 0);
+  records.push({
+    table: "documents",
+    row: {
+      id: documentId,
+      store_id: actor.store_id,
+      device_id: actor.device_id,
+      type: "HD",
+      kind: "sale",
+      code,
+      issued_at: nowIso,
+      user_id: actor.user_id,
+      customer_id: customerId,
+      original_id: null,
+      subtotal: pricing.subtotal,
+      discount: extraDiscount + pricing.roundingDiscount,
+      total,
+      school_year: school?.academic_year ?? String(lines[0].v.school_year),
+      metadata_json: JSON.stringify({
+        ...school?.context,
+        customer_name: customerName,
+        phone,
+        held_cart_id: null,
+        reservation_id: input.reservation_id,
+        manual_discount: input.manual_discount,
+        price_list: priceList
+          ? { id: priceList.id, version: priceList.version }
+          : null,
+        promotion: promotion
+          ? { id: promotion.id, version: promotion.version }
+          : null,
+        promotion_discount: promoDiscount,
+        voucher: input.voucher,
+        price_list_name: priceList?.name ?? null,
+        promotion_name: promotion?.name ?? null,
+        regular_subtotal: pricing.regularSubtotal,
+        combo_groups: comboProofs.map((c) => ({
+          rule_id: c.rule_id,
+          version: c.version,
+          picks: c.picks,
+          quantity: c.quantity,
+        })),
+        combo_snapshots: comboSelections.map((g) => ({
+          name: g.rule.name,
+          price: g.rule.price,
+          quantity: g.quantity,
+        })),
+        paid,
+        change: input.received - paid,
+        source: "web",
+      }),
+    },
+  });
+  lines.forEach(({ v, quantity }, i) => {
+    records.push({
+      table: "invoice_lines",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        document_id: documentId,
+        variant_id: v.id,
+        name: v.name,
+        size: v.size,
+        color: v.color,
+        unit: v.unit,
+        quantity,
+        unit_price: pricing.lines.get(String(v.id))!.unitPrice,
+        unit_cost: v.cost,
+        discount:
+          allocations[i] + pricing.lines.get(String(v.id))!.roundingDiscount,
+        price_version: v.lww_key,
+      },
+    });
+  });
+  // Giao hàng giữ: đủ dòng hóa đơn rồi mới ghi sự kiện, và phải đứng trước
+  // dòng xuất kho để nhả phần đang giữ (trigger của sổ kho kiểm theo thứ tự).
+  if (held)
+    records.push({
+      table: "reservation_events",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        device_id: actor.device_id,
+        document_id: held.id,
+        kind: "consume",
+        related_document_id: documentId,
+        user_id: actor.user_id,
+        reason: `Giao hàng qua ${code}`,
+        created_at: nowIso,
+      },
+    });
+  lines.forEach(({ v, quantity }) => {
+    records.push({
+      table: "stock_movements",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        device_id: actor.device_id,
+        variant_id: v.id,
+        quantity: -quantity,
+        kind: "sale",
+        document_id: documentId,
+        reason: `Bán hàng ${code}`,
+        user_id: actor.user_id,
+        created_at: nowIso,
+      },
+    });
+  });
+  if (paid > 0)
+    records.push({
+      table: "payments",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        device_id: actor.device_id,
+        document_id: documentId,
+        user_id: actor.user_id,
+        amount: paid,
+        method: input.method,
+        direction: "receive",
+        created_at: nowIso,
+        note: "Thanh toán khi bán (Web)",
+      },
+    });
+  if (debt > 0) {
+    const due = new Date(now.getTime() + (30 * 24 + 7) * 3600000)
+      .toISOString()
+      .slice(0, 10);
+    records.push({
+      table: "receivable_entries",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        customer_id: customerId,
+        document_id: documentId,
+        payment_id: null,
+        amount: debt,
+        due_date: due,
+        created_at: nowIso,
+      },
+    });
+  }
+  await submit(db, actor, input.id, records);
+  return Response.json(
+    {
+      document_id: documentId,
+      code,
+      total,
+      paid,
+      debt,
+      change: input.received - paid,
+    },
+    { status: 201 },
+  );
+}
+
+// ------------------------------------------------------------- hóa đơn
+
+export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
+  checkPermission(webActor.role, "sell", webActor.issued_role);
+  requireWeb(webActor);
+  const actor = await counterActor(db, webActor);
+  const documentId = url.searchParams.get("id");
+  if (documentId) {
+    const doc = await db
+      .prepare(
+        `SELECT d.*,c.name customer_name,c.phone customer_phone,u.display_name user_name FROM documents d
+        LEFT JOIN customers c ON c.id=d.customer_id LEFT JOIN users u ON u.id=d.user_id WHERE d.store_id=? AND d.id=?`,
+      )
+      .bind(actor.store_id, documentId)
+      .first<Record<string, unknown>>();
+    if (!doc) throw new ApiError(404, "Không tìm thấy hóa đơn.");
+    const [lines, payments, events, debts] = await db.batch([
+      db
+        .prepare(
+          "SELECT id,name,size,color,unit,quantity,unit_price,discount FROM invoice_lines WHERE document_id=? ORDER BY rowid",
+        )
+        .bind(documentId),
+      db
+        .prepare(
+          "SELECT id,amount,method,direction,created_at,note FROM payments WHERE document_id=? ORDER BY created_at",
+        )
+        .bind(documentId),
+      db
+        .prepare(
+          "SELECT id,type,reason,created_at FROM document_events WHERE store_id=? AND document_id=? ORDER BY created_at",
+        )
+        .bind(actor.store_id, documentId),
+      db
+        .prepare(
+          "SELECT COALESCE(SUM(amount),0) outstanding FROM receivable_ledger WHERE store_id=? AND document_id=?",
+        )
+        .bind(actor.store_id, documentId),
+    ]);
+    return Response.json({
+      document: doc,
+      lines: lines.results,
+      payments: payments.results,
+      events: events.results,
+      outstanding: (debts.results[0] as { outstanding: number }).outstanding,
+    });
+  }
+  const search = limitedSearch(url).toUpperCase(),
+    day = url.searchParams.get("day") ?? "";
+  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day))
+    throw new ApiError(400, "Ngày không hợp lệ.");
+  const from = day
+    ? new Date(Date.parse(`${day}T00:00:00.000Z`) - 7 * 3600000)
+    : null;
+  const rows = await db
+    .prepare(
+      `SELECT d.id,d.code,d.type,d.kind,d.issued_at,d.total,d.customer_id,c.name customer_name,
+      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.document_id=d.id AND p.direction='receive'),0) paid,
+      EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled
+      FROM documents d LEFT JOIN customers c ON c.id=d.customer_id
+      WHERE d.store_id=?1 AND d.type IN ('HD','DT') ${search ? "AND (instr(upper(d.code),?2)>0 OR instr(upper(COALESCE(c.name,'')),?2)>0 OR instr(COALESCE(c.phone,''),?2)>0)" : "AND ?2=?2"}
+      ${from ? "AND d.issued_at>=?3 AND d.issued_at<?4" : "AND ?3=?3 AND ?4=?4"}
+      ORDER BY d.issued_at DESC LIMIT 100`,
+    )
+    .bind(
+      actor.store_id,
+      search,
+      from?.toISOString() ?? "",
+      from ? new Date(from.getTime() + 86400000).toISOString() : "",
+    )
+    .all();
+  return Response.json({ rows: rows.results });
+}
+
+// ------------------------------------------------------------ khách hàng
+
+export async function webCustomers(
+  db: D1Database,
+  webActor: Actor,
+  url: URL,
+  body?: Record<string, unknown>,
+) {
+  checkPermission(webActor.role, "sell", webActor.issued_role);
+  requireWeb(webActor);
+  const actor = await counterActor(db, webActor);
+  if (body) {
+    const name = text(body.name, "Tên khách", 160),
+      phone = typeof body.phone === "string" ? body.phone.trim() : "";
+    if (phone.length > 40) throw new ApiError(400, "Số điện thoại quá dài.");
+    const customerId = body.id == null ? uuidv7() : id(body.id, "Khách hàng");
+    const existing = await db
+      .prepare("SELECT kind,lww_key FROM customers WHERE store_id=? AND id=?")
+      .bind(actor.store_id, customerId)
+      .first<{ kind: string; lww_key: string }>();
+    if (body.id != null && !existing)
+      throw new ApiError(404, "Không tìm thấy khách hàng.");
+    // Bản sửa phải mới hơn bản đang có (LWW), kể cả khi sửa trong cùng mili giây.
+    const previous = Date.parse(String(existing?.lww_key ?? "").split("|")[0]);
+    const nowIso = new Date(
+      Math.max(Date.now(), Number.isNaN(previous) ? 0 : previous + 1),
+    ).toISOString();
+    await submit(db, actor, id(body.request_id ?? uuidv7(), "Mã yêu cầu"), [
+      {
+        table: "customers",
+        row: {
+          id: customerId,
+          store_id: actor.store_id,
+          name,
+          phone,
+          kind: existing?.kind ?? "parent",
+          updated_at: nowIso,
+          lww_key: `${nowIso}|${actor.device_id}|${customerId}`,
+        },
+      },
+    ]);
+    return Response.json({ id: customerId }, { status: existing ? 200 : 201 });
+  }
+  const search = limitedSearch(url);
+  const rows = await db
+    .prepare(
+      `SELECT c.id,c.name,c.phone,c.kind,
+      COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
+      FROM customers c WHERE c.store_id=?1 ${search ? "AND (c.name LIKE ?2 ESCAPE '\\' OR c.phone LIKE ?2 ESCAPE '\\')" : "AND ?2=?2"}
+      ORDER BY c.name LIMIT 100`,
+    )
+    .bind(actor.store_id, search ? like(search) : "")
+    .all();
+  return Response.json({ rows: rows.results });
+}
+
+// ------------------------------------------------------------------ kho
+
+export async function webStock(
+  db: D1Database,
+  webActor: Actor,
+  url: URL,
+  body?: Record<string, unknown>,
+) {
+  requireWeb(webActor);
+  const actor = await counterActor(db, webActor);
+  if (body) {
+    checkPermission(actor.role, "stock", actor.issued_role);
+    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
+      return Response.json({ ok: true, repeated: true });
+    const kind = body.kind;
+    if (kind !== "receipt" && kind !== "adjustment")
+      throw new ApiError(400, "Loại nhập/điều chỉnh kho không hợp lệ.");
+    if (
+      !Array.isArray(body.lines) ||
+      body.lines.length < 1 ||
+      body.lines.length > 50
+    )
+      throw new ApiError(400, "Cần từ 1 đến 50 dòng.");
+    const reason = text(body.reason, "Lý do", 200),
+      mutationId = id(body.id, "Mã giao dịch"),
+      nowIso = new Date().toISOString(),
+      seen = new Set<string>(),
+      records: SyncRecord[] = [];
+    const checks = [];
+    for (const raw of body.lines as Record<string, unknown>[]) {
+      const variant = id(raw.variant_id, "Sản phẩm"),
+        quantity = raw.quantity;
+      if (seen.has(variant))
+        throw new ApiError(400, "Mỗi sản phẩm chỉ nhập một dòng.");
+      seen.add(variant);
+      if (
+        typeof quantity !== "number" ||
+        !Number.isSafeInteger(quantity) ||
+        quantity === 0 ||
+        Math.abs(quantity) > 1000000 ||
+        (kind === "receipt" && quantity < 0)
+      )
+        throw new ApiError(400, "Số lượng không hợp lệ.");
+      checks.push(
+        db
+          .prepare(
+            "SELECT v.id,COALESCE(a.quantity,0) device_quantity FROM product_variants v LEFT JOIN device_stock_allocations a ON a.store_id=? AND a.device_id=? AND a.variant_id=v.id WHERE v.id=?",
+          )
+          .bind(actor.store_id, actor.device_id, variant),
+      );
+      records.push({
+        table: "stock_movements",
+        row: {
+          id: uuidv7(),
+          store_id: actor.store_id,
+          device_id: actor.device_id,
+          variant_id: variant,
+          quantity,
+          kind,
+          document_id: null,
+          reason,
+          user_id: actor.user_id,
+          created_at: nowIso,
+        },
+      });
+    }
+    const found = await db.batch(checks);
+    found.forEach((r, i) => {
+      const row = r.results?.[0] as { device_quantity: number } | undefined;
+      if (!row) throw new ApiError(404, "Không tìm thấy sản phẩm.");
+      const q = records[i].row.quantity as number;
+      if (q < 0 && row.device_quantity + q < 0)
+        throw new ApiError(
+          409,
+          "Không thể giảm quá số lượng đang có trên máy này.",
+          "STOCK_CONFLICT",
+        );
+    });
+    await submit(db, actor, mutationId, records);
+    return Response.json({ ok: true }, { status: 201 });
+  }
+  checkPermission(actor.role, "stock", actor.issued_role);
+  const search = limitedSearch(url);
+  const rows = await db
+    .prepare(
+      `SELECT v.id,v.sku,v.barcode,v.price,v.size,v.color,v.unit,p.name,COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
+      COALESCE(s.low_stock_threshold,5) low_stock_threshold
+      FROM product_variants v JOIN products p ON p.id=v.product_id
+      LEFT JOIN stock_balances b ON b.store_id=?1 AND b.variant_id=v.id
+      LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?3 AND a.variant_id=v.id
+      LEFT JOIN store_variant_settings s ON s.store_id=?1 AND s.variant_id=v.id
+      WHERE v.active=1 AND p.active=1 ${search ? "AND (p.name LIKE ?2 ESCAPE '\\' OR v.sku LIKE ?2 ESCAPE '\\' OR v.size LIKE ?2 ESCAPE '\\' OR v.color LIKE ?2 ESCAPE '\\')" : "AND ?2=?2"}
+      ORDER BY p.name,${sizeOrder},v.color LIMIT 100`,
+    )
+    .bind(actor.store_id, search ? like(search) : "", actor.device_id)
+    .all();
+  return Response.json({ rows: rows.results });
+}
+
+// -------------------------------------------------------------- công nợ
+
+export async function webDebts(
+  db: D1Database,
+  webActor: Actor,
+  url: URL,
+  body?: Record<string, unknown>,
+) {
+  checkPermission(webActor.role, "collect", webActor.issued_role);
+  requireWeb(webActor);
+  const actor = await counterActor(db, webActor);
+  if (body) {
+    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
+      return Response.json({ ok: true, repeated: true });
+    const documentId = id(body.document_id, "Hóa đơn"),
+      amount = money(body.amount),
+      method = body.method ?? "cash";
+    if (!amount) throw new ApiError(400, "Số tiền thu phải lớn hơn 0.");
+    if (method !== "cash" && method !== "bank")
+      throw new ApiError(400, "Hình thức thanh toán không hợp lệ.");
+    const debt = await db
+      .prepare(
+        "SELECT r.customer_id,SUM(r.amount) outstanding FROM receivable_ledger r WHERE r.store_id=? AND r.document_id=? GROUP BY r.customer_id",
+      )
+      .bind(actor.store_id, documentId)
+      .first<{ customer_id: string; outstanding: number }>();
+    if (!debt || debt.outstanding <= 0)
+      throw new ApiError(409, "Hóa đơn này không còn nợ.");
+    if (amount > debt.outstanding)
+      throw new ApiError(
+        409,
+        `Số thu vượt số còn nợ (${debt.outstanding}).`,
+        "BUSINESS_CONFLICT",
+      );
+    const nowIso = new Date().toISOString(),
+      paymentId = uuidv7();
+    await submit(db, actor, id(body.id, "Mã giao dịch"), [
+      {
+        table: "payments",
+        row: {
+          id: paymentId,
+          store_id: actor.store_id,
+          device_id: actor.device_id,
+          document_id: documentId,
+          user_id: actor.user_id,
+          amount,
+          method,
+          direction: "receive",
+          created_at: nowIso,
+          note: "Thu công nợ (Web)",
+        },
+      },
+      {
+        table: "receivable_entries",
+        row: {
+          id: uuidv7(),
+          store_id: actor.store_id,
+          customer_id: debt.customer_id,
+          document_id: documentId,
+          payment_id: paymentId,
+          amount: -amount,
+          due_date: "",
+          created_at: nowIso,
+        },
+      },
+    ]);
+    return Response.json({ ok: true, remaining: debt.outstanding - amount });
+  }
+  const customerId = url.searchParams.get("customer_id");
+  if (customerId) {
+    const rows = await db
+      .prepare(
+        `SELECT d.id,d.code,d.issued_at,d.total,SUM(r.amount) outstanding,MIN(CASE WHEN r.amount>0 THEN r.due_date END) due_date
+        FROM receivable_ledger r JOIN documents d ON d.id=r.document_id
+        WHERE r.store_id=? AND r.customer_id=? GROUP BY d.id HAVING outstanding>0 ORDER BY d.issued_at`,
+      )
+      .bind(actor.store_id, customerId)
+      .all();
+    return Response.json({ rows: rows.results });
+  }
+  const rows = await db
+    .prepare(
+      `SELECT c.id,c.name,c.phone,SUM(r.amount) debt,MIN(CASE WHEN r.amount>0 THEN r.due_date END) due_date
+      FROM receivable_ledger r JOIN customers c ON c.id=r.customer_id
+      WHERE r.store_id=? GROUP BY c.id HAVING debt>0 ORDER BY debt DESC LIMIT 200`,
+    )
+    .bind(actor.store_id)
+    .all();
+  return Response.json({ rows: rows.results });
+}

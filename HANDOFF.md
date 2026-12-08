@@ -1,4 +1,4 @@
-# HANDOFF — Đồng phục Ngọc Thanh (cập nhật 05/12/2026)
+# HANDOFF — Đồng phục Ngọc Thanh (cập nhật 06/12/2026)
 
 ## Mục tiêu
 Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift/SQLite), Web quản lý online, API Cloudflare Workers + D1. Hoàn thiện tính năng, nghiệp vụ, UI/UX cho người dùng không rành công nghệ. Quy tắc gốc: [AGENTS.md](AGENTS.md), lệnh: [README.md](README.md).
@@ -24,9 +24,21 @@ Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift
 - Ảnh giao diện: `app/test/screenshots_test.dart` (xem phase 05/12). Đã bỏ ký tự "→" (font không có), thêm nút lịch cho ô ngày báo cáo (`app/lib/core/date_field.dart`). analyze sạch, 252/252 test đạt.
 - Lượt cuối 05/12: ngày giờ thô còn sót (backup, nhật ký lưu trữ, bàn giao, trường, phiếu lương) dùng `formatDateTime`; banner đổi mật khẩu rút gọn. Đã rà hết các màn native/Web, không còn việc UI/UX nào chắc chắn cần sửa.
 
+- **06/12 — mục tiêu mới: ưu tiên Web PWA** (Android/Windows tạm dừng, không cài SDK/NDK). PR #1 đã merge (CI 2/2). Đã làm: service worker tối giản + trang mất mạng, banner mất mạng/phiên bản mới (`web_status.dart`), manifest đủ trường, thông báo lỗi mạng, đóng gói `artifacts/releases/ngoc-thanh-web-0.7.0-staging.zip`. Chi tiết: [web-pwa-20261206.md](docs/phases/web-pwa-20261206.md). Cần PowerShell 7 (`pwsh`) để chạy script đóng gói — đã cài.
+
+- **06/12 — thiết kế lại toàn diện Web PWA** (nhánh `web-pwa-redesign-20261206`, chưa commit): hệ thống thiết kế `app/lib/core/ui/`, đăng nhập mới, menu nhóm theo quyền, trang mới Tổng quan/Kho hàng/Công nợ/May riêng, làm lại Báo cáo, Sản phẩm, Nhân viên, Lương, Cửa hàng và máy, Nhật ký, Giới hạn sử dụng, Đổi mật khẩu. analyze sạch, test trọng điểm đạt, trình duyệt thật đã kiểm đăng nhập/PWA. ZIP staging đã đóng gói lại (SHA-256 trong doc). Chi tiết và danh sách nghiệp vụ chưa có API Web: [web-redesign-20261206.md](docs/phases/web-redesign-20261206.md).
+
+- **06/12 — Web PWA dùng độc lập** (nhánh trên, PR #2, đã commit): F5 không đăng nhập lại (cookie HttpOnly `__Host-dphs_restore` + `POST /auth/web/restore`, hạn tuyệt đối 8h, thu hồi khi đăng xuất/đổi mật khẩu/khóa nhân viên); nghiệp vụ Web thật qua "Quầy trình duyệt" (thiết bị native ảo `web-counter-<store>`, `Actor.online_proxy`, máy chủ dựng bản ghi rồi gọi `push()` nên mọi validator/trigger/audit giữ nguyên): Bán hàng (+bảng giá/khuyến mãi/voucher), Hóa đơn, Khách hàng, Kho (nhập/điều chỉnh), Công nợ (thu nợ), Đổi trả/hủy/đổi size, Giữ hàng, May riêng + tiền cọc. API `api/src/web_ops.ts`, `web_returns.ts`, `web_orders.ts`; UI `app/lib/features/web/web_*_page.dart`. Kiểm: API 192 test, tsc sạch, analyze sạch, 12 test Flutter trọng điểm, build web + ZIP staging. Chi tiết và danh sách: [web-operations-20261206.md](docs/phases/web-operations-20261206.md).
+
+- **06/12 — hoàn thiện Web PWA (đã commit + push lên PR #2)**: chuyển kho, combo, trường/lớp/học sinh + bán theo học sinh/trường, chấm công, in/PDF hóa đơn, bảng giá & khuyến mãi, bảng size, phụ thu may, in tem mã vạch, sao lưu & dữ liệu (xem + xuất Excel có nhật ký), chống giao dịch trùng khi mất mạng (`processed()`), sửa mã thiết bị quầy khi có nhiều cửa hàng, menu nhóm Kinh doanh/Danh mục. API 53 file/200 test đạt, tsc + analyze sạch, 33 test Flutter `web_*` đạt. Phần chưa làm so với native nằm ở mục 10 của tài liệu trên (QR chuyển khoản, bàn giao nhân viên, kho nhật ký, QA trình duyệt thật).
+
+- **06/12 — chốt Web PWA + môi trường QA** (nhánh trên, PR #2): tài khoản ngân hàng & QR (`web_bank.ts`), chuyển kho Web độc lập (tự tạo quầy nhận), chặn xung đột bảng size (`STALE_VERSION`), sửa sao lưu tự động bị kẹt khóa từ 24/11 (`free_d1_backup.py`, đã chạy lại + kiểm khôi phục đạt), và 3 lỗi chỉ lộ khi chạy trình duyệt thật (`1 << 52` = 0 trên JS làm Phải thu = 0; `db.batch([])` rỗng bị D1 từ chối nên thanh toán 500; sắp tên có dấu). Chạy thử: `.scriptsqa-web.ps1` (Web http://localhost:8080, tài khoản ở `artifacts/qa-web/TAI-KHOAN-QA.txt`, dữ liệu mẫu bịa, chỉ local). Chi tiết mục 10–12 của [web-operations-20261206.md](docs/phases/web-operations-20261206.md).
+
+- **08/12 — bấm thử các trang còn lại** (nhánh trên, PR #2): sửa môi trường QA bị trống dữ liệu, nạp đủ dữ liệu mẫu; sửa "Quầy trình duyệt" làm treo khóa nhân viên/chốt lương và có thể bị thu hồi nhầm; thêm cấu hình/chốt/hủy lương trên Web; sửa lỗi JavaScript do dart2js ở nút chốt lương; sửa ngày, thứ tự size và vài lỗi hiển thị. Chi tiết và danh sách chưa bấm: mục 13 của [web-operations-20261206.md](docs/phases/web-operations-20261206.md). Lưu ý khi viết Dart cho Web: test máy ảo không bắt được lỗi sinh mã dart2js, phải bấm thử bản build.
+
 ## Công việc còn thiếu
-Phần mã đã xong; còn lại đều cần chủ hoặc máy/dữ liệu QA riêng:
-1. Kiểm GUI thật Windows/Web bằng dữ liệu QA (không chạy EXE trên máy có dữ liệu thật vì thư mục dữ liệu không đổi được).
+Việc Web còn lại: widget test khối Ưu đãi POS và các trang mới (bảng giá/size/phụ thu), chủ tự trải nghiệm bằng `scripts/qa-web.ps1` rồi phản hồi, rà bố cục máy tính rộng bằng mắt, rà UI/UX trên điện thoại thật, xác minh bản sao sao lưu ngoài máy. Ngoài ra cần chủ hoặc thiết bị/QA riêng:
+1. Thử cài PWA trên Android Chrome/iOS Safari thật với API staging (cần HTTPS khi deploy) và đăng nhập bằng tài khoản QA. Windows/Android native: tạm dừng.
 2. Nghiệm thu thiết bị (máy in, máy quét, máy sạch), sao lưu ngoài máy, Android toolchain (NDK/licenses) — xem docs/phases/remaining-requested.md.
 3. Commit/đóng gói/deploy khi chủ cho phép.
 

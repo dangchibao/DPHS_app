@@ -24,6 +24,8 @@ export interface Actor {
   session_kind?: string;
   device_kind?: string;
   frozen?: number;
+  /** Quầy trình duyệt: thao tác Web được ghi dưới máy ảo của cửa hàng. */
+  online_proxy?: boolean;
 }
 
 export async function authenticate(
@@ -91,6 +93,25 @@ export async function authenticate(
       "/payroll/preview",
       "/web/payroll",
       "/web/catalog",
+      "/web/sell/products",
+      "/web/sell/checkout",
+      "/web/rules",
+      "/web/invoices",
+      "/web/customers",
+      "/web/stock",
+      "/web/debts",
+      "/web/returns",
+      "/web/reservations",
+      "/web/tailoring",
+      "/web/transfers",
+      "/web/combos",
+      "/web/schools",
+      "/web/attendance",
+      "/web/backup",
+      "/web/pricing",
+      "/web/sizes",
+      "/web/bank",
+      "/web/tailoring-rules",
       "/usage",
       "/audit/read",
       "/audit/options",
@@ -275,6 +296,7 @@ export async function login(
     );
   const token = randomToken(),
     syncToken = randomToken(),
+    restoreSecret = randomToken(),
     expiresAt = new Date(
       now + (web ? 8 * 3600000 : 7 * 86400000),
     ).toISOString();
@@ -307,6 +329,26 @@ export async function login(
       "interactive",
       user.role,
     ),
+    ...(web
+      ? [
+          // Phiên khôi phục: chỉ đổi lấy token mới qua /auth/web/restore,
+          // không dùng được cho API khác. Giá trị nằm trong cookie HttpOnly.
+          env.DB.prepare(
+            "INSERT INTO sessions(id,store_id,user_id,device_id,token_hash,created_at,expires_at,revoked,installation_hash,kind,issued_role) VALUES (?,?,?,?,?,?,?,0,?,?,?)",
+          ).bind(
+            crypto.randomUUID(),
+            storeId,
+            user.id,
+            deviceId,
+            await sha256(restoreSecret),
+            new Date(now).toISOString(),
+            expiresAt,
+            installationHash,
+            "restore",
+            user.role,
+          ),
+        ]
+      : []),
     ...(!web
       ? [
           env.DB.prepare(
@@ -339,23 +381,115 @@ export async function login(
       "Đăng nhập API",
     ),
   ]);
+  return Response.json(
+    {
+      token,
+      ...(web
+        ? {}
+        : {
+            sync_token: syncToken,
+            audit_head: await clientAuditHead(env.DB, storeId, deviceId),
+          }),
+      expires_at: expiresAt,
+      user: {
+        id: user.id,
+        name: user.display_name,
+        role: user.role,
+        must_change_password: user.must_change_password === 1,
+      },
+      store_id: storeId,
+      device_id: deviceId,
+    },
+    web
+      ? { headers: { "Set-Cookie": restoreCookie(restoreSecret, expiresAt) } }
+      : undefined,
+  );
+}
+
+export const restoreCookieName = "__Host-dphs_restore";
+
+/** Cookie HttpOnly/Secure/SameSite=Strict: script trong trang không đọc được. */
+export function restoreCookie(value: string, expiresAt: string): string {
+  const seconds = Math.max(
+    0,
+    Math.floor((Date.parse(expiresAt) - Date.now()) / 1000),
+  );
+  return `${restoreCookieName}=${value}; Path=/; Max-Age=${value ? seconds : 0}; HttpOnly; Secure; SameSite=Strict`;
+}
+
+export const clearRestoreCookie = (): string => restoreCookie("", "");
+
+function cookieValue(request: Request, name: string): string | undefined {
+  for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return rest.join("=");
+  }
+  return undefined;
+}
+
+/** Khôi phục phiên Web sau khi tải lại trang, trong hạn tuyệt đối của lần đăng nhập. */
+export async function restoreWeb(
+  env: Env,
+  request: Request,
+): Promise<Response> {
+  const origin = request.headers.get("Origin");
+  if (origin !== null && origin !== env.ALLOWED_ORIGIN)
+    throw new ApiError(403, "Nguồn truy cập không hợp lệ.", "ORIGIN");
+  const secret = cookieValue(request, restoreCookieName);
+  const reject = () =>
+    Response.json(
+      { error: "Chưa có phiên để khôi phục.", code: "NO_RESTORE" },
+      { status: 401, headers: { "Set-Cookie": clearRestoreCookie() } },
+    );
+  if (!secret || secret.length !== 64) return reject();
+  const row = await env.DB.prepare(
+    `SELECT s.user_id,s.store_id,s.device_id,s.installation_hash,s.issued_role,s.expires_at,a.role,u.display_name AS name,u.must_change_password,${staffFreezeCondition("s.user_id", "s.store_id")} AS frozen
+    FROM sessions s JOIN users u ON u.id=s.user_id JOIN employee_store_assignments a ON a.user_id=s.user_id AND a.store_id=s.store_id
+    JOIN devices d ON d.id=s.device_id AND d.store_id=s.store_id AND d.kind='web' JOIN stores st ON st.id=s.store_id
+    WHERE s.token_hash=? AND s.kind='restore' AND s.revoked=0 AND s.expires_at>? AND u.active=1 AND a.active=1 AND d.status='approved' AND st.active=1 AND s.installation_hash=d.installation_hash`,
+  )
+    .bind(await sha256(secret), new Date().toISOString())
+    .first<{
+      user_id: string;
+      store_id: string;
+      device_id: string;
+      installation_hash: string;
+      issued_role: Role;
+      expires_at: string;
+      role: Role;
+      name: string;
+      must_change_password: number;
+      frozen: number;
+    }>();
+  if (!row || row.frozen) return reject();
+  const token = randomToken();
+  await env.DB.prepare(
+    "INSERT INTO sessions(id,store_id,user_id,device_id,token_hash,created_at,expires_at,revoked,installation_hash,kind,issued_role) VALUES (?,?,?,?,?,?,?,0,?,?,?)",
+  )
+    .bind(
+      crypto.randomUUID(),
+      row.store_id,
+      row.user_id,
+      row.device_id,
+      await sha256(token),
+      new Date().toISOString(),
+      row.expires_at,
+      row.installation_hash,
+      "interactive",
+      row.role,
+    )
+    .run();
   return Response.json({
     token,
-    ...(web
-      ? {}
-      : {
-          sync_token: syncToken,
-          audit_head: await clientAuditHead(env.DB, storeId, deviceId),
-        }),
-    expires_at: expiresAt,
+    expires_at: row.expires_at,
     user: {
-      id: user.id,
-      name: user.display_name,
-      role: user.role,
-      must_change_password: user.must_change_password === 1,
+      id: row.user_id,
+      name: row.name,
+      role: row.role,
+      must_change_password: row.must_change_password === 1,
     },
-    store_id: storeId,
-    device_id: deviceId,
+    store_id: row.store_id,
+    device_id: row.device_id,
   });
 }
 
