@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/format.dart';
 import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
@@ -106,7 +107,7 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
                       [
                         '${shown[i]['phone']}',
                         if ('${shown[i]['due_date'] ?? ''}'.isNotEmpty)
-                          'hạn ${shown[i]['due_date']}',
+                          'hạn ${formatDate(shown[i]['due_date'])}',
                       ].where((e) => e.isNotEmpty).join(' · '),
                     ),
                     trailing: Row(
@@ -289,7 +290,7 @@ class _CollectDialogState extends State<_CollectDialog> {
               ),
               subtitle: Text(
                 'Tổng ${vnd(intOf(d['total']))} · ${dayText(d['issued_at'])}'
-                '${'${d['due_date'] ?? ''}'.isEmpty ? '' : ' · hạn ${d['due_date']}'}',
+                '${'${d['due_date'] ?? ''}'.isEmpty ? '' : ' · hạn ${formatDate(d['due_date'])}'}',
               ),
             ),
           if (current != null) ...[

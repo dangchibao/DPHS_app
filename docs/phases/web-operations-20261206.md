@@ -107,8 +107,8 @@ và không nên làm hai việc này, nên Web chỉ cung cấp tình trạng d�
   để lại khóa `.backup.lock` và mọi lần sau bị chặn. Đã sửa: khóa cũ hơn 6 giờ được đổi tên `.backup.lock.stale-…` (không xóa) rồi sao lưu tiếp; khóa mới vẫn chặn
   chạy chồng. Chạy lại thành công, kiểm tra khôi phục (`verify_free_backup.py`) đạt. Còn thiếu: bản sao ngoài máy chưa được xác minh (`off_machine_copy: not_verified`).
 - **Rà soát phụ thuộc Windows/Android**: mọi nghiệp vụ bán hàng, nhập kho, thanh toán, đổi trả, công nợ, giữ hàng, may, chuyển kho, danh mục, bảng giá, combo, trường,
-  chấm công, lương, báo cáo, tài khoản & QR, bảng size chạy hoàn toàn trên Web + API. Chỉ còn phụ thuộc native: bán khi mất mạng, máy in nhiệt/ngăn kéo,
-  bàn giao nhân viên giữa máy (`staff_handoffs`), kho lưu nhật ký (`audit_archives`), thu hồi/cấp lại thiết bị từ máy native, giữ hàng của phiếu do máy khác lập (chỉ xem).
+  chấm công, lương (xem mục 13: bản 06/12 mới chỉ xem được lương), báo cáo, tài khoản & QR, bảng size chạy trên Web + API. Còn phụ thuộc native: bán khi mất mạng, máy in nhiệt/ngăn kéo,
+  in phiếu lương, kho lưu nhật ký (`audit_archives`), giữ hàng của phiếu do máy khác lập (chỉ xem).
 - **Lỗi chỉ lộ khi chạy trình duyệt thật (đã sửa)**:
   1. `1 << 52` bằng 0 khi biên dịch ra JavaScript, làm "Phải thu" và nút "Thanh toán" luôn 0 đ ở Bán hàng và Đơn may. Dùng hằng `maxVnd`.
   2. Thanh toán Web luôn 500 trên D1 thật/miniflare vì gọi `db.batch([])` khi không có combo (D1 từ chối batch rỗng). Đã bảo vệ; DB giả lập trong test nay cũng từ chối batch rỗng.
@@ -125,15 +125,42 @@ và không nên làm hai việc này, nên Web chỉ cung cấp tình trạng d�
 ```
 - Mật khẩu QA sinh ngẫu nhiên lúc tạo, chỉ ghi trong `artifacts/qa-web/TAI-KHOAN-QA.txt` (đã gitignore). Không có mật khẩu trong mã.
 - Dữ liệu: 2 cửa hàng (`qa-store-1/2`), 6 sản phẩm / 22 biến thể, nhập kho, 3 khách, 3 hóa đơn (tiền mặt, chuyển khoản, còn nợ), 1 phiếu trả, bảng size,
-  tài khoản ngân hàng MẪU + ảnh QR minh họa (không quét được), 2 phiếu chuyển kho (1 đã nhận, 1 đang chờ cửa hàng 2). Toàn bộ do `api/scripts/seed-qa-local.mjs` tạo qua API thật.
+  tài khoản ngân hàng MẪU + ảnh QR minh họa (không quét được), 2 phiếu chuyển kho (1 đã nhận, 1 đang chờ cửa hàng 2), 2 trường / 3 lớp / 4 học sinh, 1 combo,
+  1 bảng giá theo trường, 1 khuyến mãi, bảng phụ thu + 1 đơn may đang may, 1 phiếu giữ hàng, chấm công tháng trước và tháng này, cấu hình lương 2 nhân viên.
+  Toàn bộ do `api/scripts/seed-qa-local.mjs` tạo qua API thật.
 - Chỉ chạy local (từ chối nạp nếu API không phải localhost). Không dùng cloud/production, không phát sinh chi phí.
 - Mỗi "mã trình duyệt" gắn vĩnh viễn với trình duyệt đầu tiên đăng nhập (kiểm soát bảo mật, trigger `DEVICE_IDENTITY_IMMUTABLE`); cần trình duyệt khác thì dùng mã còn lại hoặc `-Reset`.
-- Kiểm thử bằng trình duyệt thật (khung di động): đăng nhập, F5 giữ phiên, tổng quan, bán hàng (tiền mặt/chuyển khoản + QR), nhập kho, đổi trả, báo cáo, chuyển kho.
-  Chưa duyệt bằng mắt: bố cục máy tính rộng (khung công cụ chụp ảnh bị cắt khi rộng hơn ~640 px); các trang còn lại đã có test widget/API.
+- Kiểm thử bằng trình duyệt thật: lượt 06/12 (khung di động) đăng nhập, F5 giữ phiên, tổng quan, bán chuyển khoản + QR, nhập kho, đổi trả, báo cáo (bán tiền mặt và gửi/nhận
+  chuyển kho lúc đó **chưa** bấm trên giao diện); lượt 08/12 xem mục 13.
 
 ## 12. Còn thiếu so với native (ghi thật)
-1. Bàn giao nhân viên giữa máy và kho lưu nhật ký — gắn chặt với máy native.
+1. Kho lưu nhật ký và in phiếu lương — chỉ có trên native.
 2. Giữ hàng/giải phóng/giao chỉ cho phiếu do Web lập; phiếu của máy khác chỉ xem.
 3. Bản sao sao lưu ngoài máy chưa xác minh.
 4. Chưa widget test riêng cho khối "Ưu đãi" ở Bán hàng và trang Bảng giá/Bảng size/Phụ thu may (API đã có test).
 Chưa merge main, chưa deploy production.
+
+## 13. Bấm thử các trang còn lại (08/12/2026)
+**Sửa lỗi của môi trường QA**: `-Reset` không xóa `seeded.flag` nên bản QA tạo lại bị trống, không có dữ liệu mẫu (báo cáo 06/12 ghi có dữ liệu là sai).
+Nay cơ sở dữ liệu mới luôn nạp lại.
+
+**Lỗi nghiệp vụ do "Quầy trình duyệt" (đã sửa)** — quầy là thiết bị kiểu native nên bị coi như một máy thật:
+- Khóa/đổi vai trò nhân viên tạo yêu cầu bàn giao chờ quầy xác nhận mãi mãi; chốt lương bị chặn vì quầy không bao giờ gửi điểm đối soát.
+  Nay các kiểm tra này bỏ qua `web-counter-<cửa hàng>`.
+- Nút "Thu hồi máy" trên quầy sẽ khóa vĩnh viễn bán hàng/kho Web; nay ẩn ở giao diện và API từ chối.
+
+**Lương trên Web**: trước đó chỉ xem và dự tính, mà dự tính cần cấu hình lương chỉ tạo được trên native. Thêm `POST /web/payroll` (cấu hình, chốt, hủy chốt),
+dựng đúng yêu cầu lương rồi đi qua `payrollPush` như native.
+
+**Lỗi dart2js**: gom lỗi vào biến cục bộ trong `catch` rồi đọc sau `try` (hàm chốt/hủy lương) sinh JavaScript tham chiếu biến không tồn tại
+(`ReferenceError: t3`), dù test trên máy ảo Dart đạt. Đã viết lại hàm; rà `main.dart.js` không còn mẫu đó.
+
+**Giao diện**: ngày hạn/hẹn/kỳ lương hiển thị kiểu Việt Nam; size xếp XS→XXXL và số theo giá trị; ẩn cột ô tích thừa trong bảng; nhãn trạng thái không bị kéo dài;
+biểu đồ doanh thu không còn một mảng phủ kín khi chỉ có một ngày; câu hướng dẫn giỏ hàng trống.
+
+**Đã bấm trên trình duyệt thật (bản sao dữ liệu riêng, khung máy tính)**: bán combo tiền mặt + xem in hóa đơn, thu nợ một phần, giao hàng đã giữ, chuyển trạng thái
+đơn may, gửi và nhận chuyển kho giữa 2 cửa hàng, khóa nhân viên, chấm công, cấu hình/chốt/hủy lương, xem trước tem mã vạch; mở và xem trường học, combo,
+sản phẩm, bảng giá, bảng size, phụ thu may, tài khoản & QR, sao lưu, cửa hàng và máy.
+**Chưa bấm thao tác ghi** trên: thêm/sửa trường-lớp-học sinh, sản phẩm, combo, bảng giá, bảng size, phụ thu may; lập đơn may mới và phiếu giữ mới; tải Excel; in thật ra máy in.
+
+**Kiểm chứng**: API 55 file / 203 test đạt, tsc + prettier sạch; `flutter analyze` sạch; test Web + quản trị đạt.

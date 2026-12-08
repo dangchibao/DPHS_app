@@ -519,4 +519,242 @@ if (first) {
   );
 }
 console.log("Chuyển kho mẫu xong (1 phiếu đã nhận, 1 phiếu chờ nhận ở CH2).");
+
+// --- trường, lớp, học sinh (tên bịa)
+const schoolAction = (body) => post("/web/schools", { id: uuid7(), ...body });
+await schoolAction({
+  action: "save_school",
+  school_id: "qa-school-thcs",
+  name: "THCS Mẫu QA",
+  level: "THCS",
+  phone: "0900000010",
+});
+await schoolAction({
+  action: "save_school",
+  school_id: "qa-school-th",
+  name: "Tiểu học Mẫu QA",
+  level: "Tiểu học",
+  phone: "0900000011",
+});
+for (const [classId, schoolId, name] of [
+  ["qa-class-6a", "qa-school-thcs", "6A"],
+  ["qa-class-7b", "qa-school-thcs", "7B"],
+  ["qa-class-3c", "qa-school-th", "3C"],
+])
+  await schoolAction({
+    action: "save_class",
+    class_id: classId,
+    school_id: schoolId,
+    name,
+    year: "2026-2027",
+  });
+for (const [studentId, classId, code, name, parent, phone] of [
+  [
+    "qa-stu-1",
+    "qa-class-6a",
+    "HS001",
+    "Nguyễn Minh An",
+    "Nguyễn Thị Hoa",
+    "0900000001",
+  ],
+  [
+    "qa-stu-2",
+    "qa-class-6a",
+    "HS002",
+    "Trần Gia Bảo",
+    "Trần Văn Nam",
+    "0900000002",
+  ],
+  [
+    "qa-stu-3",
+    "qa-class-7b",
+    "HS003",
+    "Lê Khánh Chi",
+    "Lê Thị Mai",
+    "0900000003",
+  ],
+  [
+    "qa-stu-4",
+    "qa-class-3c",
+    "HS004",
+    "Phạm Đức Duy",
+    "Phạm Văn Em",
+    "0900000004",
+  ],
+])
+  await schoolAction({
+    action: "save_student",
+    student_id: studentId,
+    class_id: classId,
+    code,
+    name,
+    parent_name: parent,
+    phone,
+  });
+const s4 = [{ variant_id: "qa-p-td-th-10", quantity: 2 }];
+await sale(s4, {
+  received: total(s4),
+  method: "cash",
+  student_id: "qa-stu-4",
+});
+console.log("Trường/lớp/học sinh mẫu xong.");
+
+// --- combo, bảng giá theo trường, khuyến mãi
+await post("/web/combos", {
+  id: uuid7(),
+  combo_id: "qa-combo-nam",
+  name: "Bộ đồng phục nam (áo + quần)",
+  price: 290000,
+  parts: [
+    { product_id: "qa-p-as-nam", quantity: 1 },
+    { product_id: "qa-p-qt-nam", quantity: 1 },
+  ],
+});
+const ruleConfig = {
+  school_id: null,
+  customer_kind: null,
+  starts_at: null,
+  ends_at: null,
+  min_total: 0,
+  min_quantity: 1,
+  allow_combo: false,
+  allow_price_list: false,
+  prices: {},
+  discount_type: "none",
+  value: 0,
+  voucher: "",
+};
+await post("/web/pricing", {
+  id: uuid7(),
+  rule_id: "qa-price-thcs",
+  kind: "price_list",
+  name: "Giá học sinh THCS Mẫu QA",
+  config: {
+    ...ruleConfig,
+    school_id: "qa-school-thcs",
+    prices: Object.fromEntries(
+      variants
+        .filter((x) => /^qa-p-as-(nam|nu)-/.test(x.id))
+        .map((x) => [x.id, 115000]),
+    ),
+  },
+});
+await post("/web/pricing", {
+  id: uuid7(),
+  rule_id: "qa-promo-5",
+  kind: "promotion",
+  name: "Giảm 5% hóa đơn từ 500.000 đ",
+  config: {
+    ...ruleConfig,
+    min_total: 500000,
+    allow_price_list: true,
+    discount_type: "percent",
+    value: 500,
+  },
+});
+console.log("Combo, bảng giá, khuyến mãi mẫu xong.");
+
+// --- may riêng: bảng phụ thu, một đơn đã đặt cọc đang may
+await post("/web/tailoring-rules", {
+  id: uuid7(),
+  rule_id: "qa-tailor-basic",
+  name: "Phụ thu may mẫu",
+  config: {
+    base_fee: 30000,
+    rates: {
+      chest: { threshold: 1000, step: 50, amount: 10000 },
+      waist: { threshold: 850, step: 50, amount: 10000 },
+    },
+    options: {
+      them_tui: { label: "Thêm túi", amount: 15000 },
+      theu_ten: { label: "Thêu tên", amount: 25000 },
+    },
+  },
+});
+const vnDay = (offset) =>
+  new Date(Date.now() + 7 * 3600000 + offset * 86400000)
+    .toISOString()
+    .slice(0, 10);
+const tailoring = await post("/web/tailoring", {
+  id: uuid7(),
+  rule_id: "qa-tailor-basic",
+  items: [{ variant_id: "qa-p-as-nam-xl", quantity: 2 }],
+  measurements: {
+    chest: 1040,
+    waist: 880,
+    hips: 960,
+    shirt_length: 700,
+    trousers_length: 980,
+    shoulder: 430,
+    height: 1720,
+    weight: 68000,
+  },
+  options: ["theu_ten"],
+  customer_id: customers[1],
+  received: 150000,
+  method: "cash",
+  due_date: vnDay(10),
+  notes: "Tay dài (mẫu QA)",
+});
+await post("/web/tailoring", {
+  action: "advance",
+  id: uuid7(),
+  document_id: tailoring.document_id,
+  next_status: 1,
+  reason: "Đã cắt vải (mẫu QA)",
+});
+
+// --- giữ hàng 3 ngày
+await post("/web/reservations", {
+  id: uuid7(),
+  items: [{ variant_id: "qa-p-vay-nu-m", quantity: 2 }],
+  customer_id: customers[0],
+  hours: 72,
+  notes: "Phụ huynh hẹn lấy cuối tuần (mẫu QA)",
+});
+console.log("May riêng và giữ hàng mẫu xong.");
+
+// --- chấm công tháng trước (đủ để dự tính/chốt lương) và tháng này
+const thisMonth = vnDay(0).slice(0, 7);
+const [year, month] = thisMonth.split("-").map(Number);
+const lastMonth = new Date(Date.UTC(year, month - 2, 1))
+  .toISOString()
+  .slice(0, 7);
+const workDays = (period) => {
+  const days = [];
+  for (let d = 1; d <= 31; d++) {
+    const day = `${period}-${String(d).padStart(2, "0")}`;
+    const date = new Date(`${day}T00:00:00.000Z`);
+    if (date.toISOString().slice(0, 10) !== day || day > vnDay(0)) break;
+    if (date.getUTCDay() !== 0) days.push(day);
+  }
+  return days;
+};
+for (const [employee, salary] of [
+  ["qa-cashier", 5200000],
+  ["qa-kho", 5600000],
+]) {
+  for (const day of [...workDays(lastMonth), ...workDays(thisMonth)])
+    await post("/web/attendance", {
+      id: uuid7(),
+      employee_id: employee,
+      day,
+      units: day.endsWith("-12") ? 1 : 2,
+      reason: "Chấm công mẫu QA",
+    });
+  await post("/web/payroll", {
+    action: "rule",
+    id: uuid7(),
+    employee_id: employee,
+    effective_month: lastMonth,
+    previous_id: null,
+    config: {
+      base_salary: salary,
+      standard_days: 26,
+      commission_bps: 100,
+      bonus_tiers: [{ threshold: 20000000, amount: 300000 }],
+    },
+  });
+}
+console.log("Chấm công và cấu hình lương mẫu xong.");
 console.log("Hoàn tất nạp dữ liệu mẫu QA.");

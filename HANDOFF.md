@@ -34,6 +34,8 @@ Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift
 
 - **06/12 — chốt Web PWA + môi trường QA** (nhánh trên, PR #2): tài khoản ngân hàng & QR (`web_bank.ts`), chuyển kho Web độc lập (tự tạo quầy nhận), chặn xung đột bảng size (`STALE_VERSION`), sửa sao lưu tự động bị kẹt khóa từ 24/11 (`free_d1_backup.py`, đã chạy lại + kiểm khôi phục đạt), và 3 lỗi chỉ lộ khi chạy trình duyệt thật (`1 << 52` = 0 trên JS làm Phải thu = 0; `db.batch([])` rỗng bị D1 từ chối nên thanh toán 500; sắp tên có dấu). Chạy thử: `.scriptsqa-web.ps1` (Web http://localhost:8080, tài khoản ở `artifacts/qa-web/TAI-KHOAN-QA.txt`, dữ liệu mẫu bịa, chỉ local). Chi tiết mục 10–12 của [web-operations-20261206.md](docs/phases/web-operations-20261206.md).
 
+- **08/12 — bấm thử các trang còn lại** (nhánh trên, PR #2): sửa môi trường QA bị trống dữ liệu, nạp đủ dữ liệu mẫu; sửa "Quầy trình duyệt" làm treo khóa nhân viên/chốt lương và có thể bị thu hồi nhầm; thêm cấu hình/chốt/hủy lương trên Web; sửa lỗi JavaScript do dart2js ở nút chốt lương; sửa ngày, thứ tự size và vài lỗi hiển thị. Chi tiết và danh sách chưa bấm: mục 13 của [web-operations-20261206.md](docs/phases/web-operations-20261206.md). Lưu ý khi viết Dart cho Web: test máy ảo không bắt được lỗi sinh mã dart2js, phải bấm thử bản build.
+
 ## Công việc còn thiếu
 Việc Web còn lại: widget test khối Ưu đãi POS và các trang mới (bảng giá/size/phụ thu), chủ tự trải nghiệm bằng `scripts/qa-web.ps1` rồi phản hồi, rà bố cục máy tính rộng bằng mắt, rà UI/UX trên điện thoại thật, xác minh bản sao sao lưu ngoài máy. Ngoài ra cần chủ hoặc thiết bị/QA riêng:
 1. Thử cài PWA trên Android Chrome/iOS Safari thật với API staging (cần HTTPS khi deploy) và đăng nhập bằng tài khoản QA. Windows/Android native: tạm dừng.

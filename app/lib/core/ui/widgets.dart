@@ -430,7 +430,12 @@ class AppTable extends StatelessWidget {
                                       ),
                                     ),
                                   ),
-                                  Expanded(child: cell(c, rows[r][c])),
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: cell(c, rows[r][c]),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -450,6 +455,8 @@ class AppTable extends StatelessWidget {
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: box.maxWidth - 2),
             child: DataTable(
+              // Bấm dòng để mở, không có chọn nhiều nên ẩn cột ô tích.
+              showCheckboxColumn: false,
               dataRowMinHeight: 48,
               dataRowMaxHeight: 64,
               columnSpacing: 28,

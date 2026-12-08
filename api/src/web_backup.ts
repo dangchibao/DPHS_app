@@ -104,7 +104,7 @@ export async function webBackup(
     count("SELECT MAX(created_at) n FROM change_feed WHERE store_id=?"),
     db.prepare("SELECT MAX(version) n FROM schema_metadata"),
     count(
-      "SELECT COUNT(*) n FROM devices WHERE store_id=? AND status='approved' AND kind='native'",
+      "SELECT COUNT(*) n FROM devices WHERE store_id=? AND status='approved' AND kind='native' AND id<>'web-counter-'||store_id",
     ),
   ]);
   const [

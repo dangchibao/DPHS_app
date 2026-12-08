@@ -1,5 +1,5 @@
 import { auditArchives, archiveObject } from "./audit_archives";
-import { webPayroll } from "./web_payroll";
+import { webPayroll, webPayrollCommand } from "./web_payroll";
 import { webCatalog } from "./web_catalog";
 import {
   webSellProducts,
@@ -459,6 +459,12 @@ async function route(request: Request, env: Env): Promise<Response> {
     );
   if (url.pathname === "/web/payroll" && request.method === "GET")
     return webPayroll(env.DB, await authenticate(request, env, "payroll"), url);
+  if (url.pathname === "/web/payroll" && request.method === "POST")
+    return webPayrollCommand(
+      env.DB,
+      await authenticate(request, env, "payroll"),
+      await readBody(),
+    );
   if (
     url.pathname === "/audit/archives" &&
     ["GET", "POST"].includes(request.method)

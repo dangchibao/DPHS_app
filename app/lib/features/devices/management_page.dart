@@ -318,7 +318,10 @@ class _ManagementPageState extends State<ManagementPage> {
                                           : () => status(d, 'approved'),
                                       child: const Text('Duyệt máy'),
                                     ),
-                                if (d['id'] != here && d['status'] != 'revoked')
+                                // Quầy trình duyệt là nơi ghi bán hàng/kho của Web: không thu hồi.
+                                if (d['id'] != here &&
+                                    d['id'] != 'web-counter-${d['store_id']}' &&
+                                    d['status'] != 'revoked')
                                   TextButton(
                                     style: TextButton.styleFrom(
                                       foregroundColor: AppColors.danger,

@@ -53,6 +53,8 @@ if ($Reset -and (Test-Path -LiteralPath (Join-Path $qa 'accounts.json'))) { Remo
 $seededFlag = Join-Path $qa 'seeded.flag'
 $fresh = !(Test-Path -LiteralPath (Join-Path $qa 'accounts.json')) -or !(Test-Path -LiteralPath $persist)
 if ($fresh) {
+  # Cơ sở dữ liệu mới thì phải nạp lại dữ liệu mẫu: bỏ cờ của lần trước.
+  if (Test-Path -LiteralPath $seededFlag) { Remove-Item -LiteralPath $seededFlag }
   if (Test-Path -LiteralPath $persist) { Remove-Item -LiteralPath $persist -Recurse -Force }
   Invoke-Npx @('wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', $persist) $api
   & node (Join-Path $api 'scripts/seed-qa-local.mjs') sql $qa

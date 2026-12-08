@@ -116,7 +116,7 @@ void main() {
       await tester.tap(find.text('Bán đơn mới'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Chọn sản phẩm bên cạnh để thêm vào giỏ.'),
+        find.text('Bấm một sản phẩm trong danh sách để thêm vào giỏ.'),
         findsOneWidget,
       );
     },

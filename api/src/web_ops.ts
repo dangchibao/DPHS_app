@@ -17,6 +17,10 @@ import { push, type SyncRecord } from "./sync";
  * native dùng, nên mọi kiểm tra bất biến/audit/báo cáo đều áp dụng như nhau.
  */
 
+/** Xếp size như người bán đọc: XS, S, M, L, XL…; size số theo giá trị (6, 8, 10). */
+export const sizeOrder =
+  "CASE UPPER(v.size) WHEN 'XXS' THEN 1 WHEN 'XS' THEN 2 WHEN 'S' THEN 3 WHEN 'M' THEN 4 WHEN 'L' THEN 5 WHEN 'XL' THEN 6 WHEN 'XXL' THEN 7 WHEN 'XXXL' THEN 8 ELSE 9 END,CAST(v.size AS INTEGER),v.size";
+
 export function uuidv7(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16)),
     time = BigInt(Date.now());
@@ -188,7 +192,7 @@ export async function webSellProducts(
       FROM product_variants v JOIN products p ON p.id=v.product_id
       LEFT JOIN stock_balances b ON b.store_id=?3 AND b.variant_id=v.id
       LEFT JOIN device_stock_allocations a ON a.store_id=?3 AND a.device_id=?4 AND a.variant_id=v.id
-      WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6) ${where} ORDER BY p.name,v.size,v.color LIMIT 60`,
+      WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6) ${where} ORDER BY p.name,${sizeOrder},v.color LIMIT 60`,
     )
     .bind(
       search ? like(search) : "",
@@ -1086,7 +1090,7 @@ export async function webStock(
       LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?3 AND a.variant_id=v.id
       LEFT JOIN store_variant_settings s ON s.store_id=?1 AND s.variant_id=v.id
       WHERE v.active=1 AND p.active=1 ${search ? "AND (p.name LIKE ?2 ESCAPE '\\' OR v.sku LIKE ?2 ESCAPE '\\' OR v.size LIKE ?2 ESCAPE '\\' OR v.color LIKE ?2 ESCAPE '\\')" : "AND ?2=?2"}
-      ORDER BY p.name,v.size,v.color LIMIT 100`,
+      ORDER BY p.name,${sizeOrder},v.color LIMIT 100`,
     )
     .bind(actor.store_id, search ? like(search) : "", actor.device_id)
     .all();

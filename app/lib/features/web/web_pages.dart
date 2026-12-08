@@ -396,16 +396,22 @@ class RevenueChart extends StatelessWidget {
                     message: '${short(r[0])}: ${formatWholeVnd(_big(r[1]))}',
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                      child: FractionallySizedBox(
-                        heightFactor: (_big(r[1]) <= BigInt.zero
-                            ? 0.02
-                            : (_big(r[1]).toDouble() / maxValue.toDouble())
-                                  .clamp(0.02, 1.0)),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: AppColors.primary,
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(4),
+                      // Giới hạn bề ngang để kỳ chỉ có một, hai ngày không
+                      // thành một mảng màu phủ kín khung.
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: FractionallySizedBox(
+                          heightFactor: (_big(r[1]) <= BigInt.zero
+                              ? 0.02
+                              : (_big(r[1]).toDouble() / maxValue.toDouble())
+                                    .clamp(0.02, 1.0)),
+                          child: Container(
+                            constraints: const BoxConstraints(maxWidth: 48),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(4),
+                              ),
                             ),
                           ),
                         ),

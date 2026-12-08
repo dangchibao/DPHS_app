@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/format.dart';
 import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
@@ -172,7 +173,7 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
                       '${shown[i]['code']} · ${shown[i]['customer_name']}',
                     ),
                     subtitle: Text(
-                      'Hẹn ${shown[i]['due_date']} · tổng ${vnd(intOf(shown[i]['total']))}',
+                      'Hẹn ${formatDate(shown[i]['due_date'])} · tổng ${vnd(intOf(shown[i]['total']))}',
                     ),
                     trailing: Wrap(
                       spacing: 8,
@@ -364,7 +365,7 @@ class _TailorDetailState extends State<_TailorDetail> {
             '${order['customer_name']} · ${order['phone']}',
           ),
           KeyValue('Ngày nhận', dayText(order['issued_at'])),
-          KeyValue('Hẹn trả', '${tailoring['due_date']}'),
+          KeyValue('Hẹn trả', formatDate(tailoring['due_date'])),
           KeyValue('Bảng phụ thu', '${tailoring['rule_name']}'),
           KeyValue('Phụ thu mỗi bộ', vnd(intOf(tailoring['per_unit_fee']))),
           if ((tailoring['option_labels'] as List).isNotEmpty)

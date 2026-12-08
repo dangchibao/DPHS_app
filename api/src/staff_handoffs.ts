@@ -128,7 +128,7 @@ export async function staffChangeGate(
       : [actor.store_id];
     const count = await db
       .prepare(
-        "SELECT COUNT(*) AS n FROM devices d WHERE d.kind='native' AND d.store_id IN(SELECT value FROM json_each(?)) AND (d.status='approved' OR d.status='revoked' AND EXISTS(SELECT 1 FROM sessions s WHERE s.store_id=d.store_id AND s.device_id=d.id))",
+        "SELECT COUNT(*) AS n FROM devices d WHERE d.kind='native' AND d.id<>'web-counter-'||d.store_id AND d.store_id IN(SELECT value FROM json_each(?)) AND (d.status='approved' OR d.status='revoked' AND EXISTS(SELECT 1 FROM sessions s WHERE s.store_id=d.store_id AND s.device_id=d.id))",
       )
       .bind(JSON.stringify(scopes))
       .first<{ n: number }>();
@@ -159,7 +159,7 @@ export async function staffChangeGate(
         ),
       db
         .prepare(
-          "INSERT INTO staff_change_devices SELECT store_id,?,id,NULL,NULL FROM devices d WHERE d.kind='native' AND d.store_id IN(SELECT value FROM json_each(?)) AND(d.status='approved' OR d.status='revoked' AND EXISTS(SELECT 1 FROM sessions s WHERE s.store_id=d.store_id AND s.device_id=d.id))",
+          "INSERT INTO staff_change_devices SELECT store_id,?,id,NULL,NULL FROM devices d WHERE d.kind='native' AND d.id<>'web-counter-'||d.store_id AND d.store_id IN(SELECT value FROM json_each(?)) AND(d.status='approved' OR d.status='revoked' AND EXISTS(SELECT 1 FROM sessions s WHERE s.store_id=d.store_id AND s.device_id=d.id))",
         )
         .bind(id, JSON.stringify(scopes)),
       await auditStatement(

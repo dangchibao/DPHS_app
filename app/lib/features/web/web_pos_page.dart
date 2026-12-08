@@ -576,7 +576,7 @@ class _WebPosPageState extends State<WebPosPage> {
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(
               child: Text(
-                'Chọn sản phẩm bên cạnh để thêm vào giỏ.',
+                'Bấm một sản phẩm trong danh sách để thêm vào giỏ.',
                 style: TextStyle(color: AppColors.muted),
               ),
             ),
