@@ -116,11 +116,8 @@ if (mode === "sql") {
     "",
     `Địa chỉ Web: ${WEB}`,
     "",
-    "Lần đầu mở trình duyệt: bấm 'Cài đặt kết nối' trên màn đăng nhập, điền Mã cửa hàng + Mã trình duyệt (bảng dưới), bấm Xong, rồi đăng nhập.",
-    "Mỗi 'Mã trình duyệt' chỉ gắn với MỘT trình duyệt đầu tiên dùng nó (bảo mật). Cần thêm trình duyệt khác thì dùng mã còn lại (A/B).",
-    "",
-    "Cửa hàng 1: Mã cửa hàng = qa-store-1 | Mã trình duyệt = qa-web-1a hoặc qa-web-1b",
-    "Cửa hàng 2: Mã cửa hàng = qa-store-2 | Mã trình duyệt = qa-web-2a hoặc qa-web-2b",
+    "Mở địa chỉ Web, nhập tài khoản + mật khẩu là vào. Không cần mã cửa hàng hay mã trình duyệt.",
+    "Tài khoản làm ở cả hai cửa hàng (qa-owner) được hỏi chọn cửa hàng lần đầu; muốn đổi thì bấm 'Đổi cửa hàng' trên màn đăng nhập.",
     "",
     ...accounts.map(
       (a) =>

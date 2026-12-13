@@ -104,8 +104,8 @@ class _WebApi extends CloudApi {
   Future<Map<String, Object?>> loginWeb(
     String username,
     String password,
-    String store,
-    String device, {
+    String? store,
+    String? device, {
     String? installation,
   }) async {
     token = 'fixture-token';
@@ -117,8 +117,8 @@ class _WebApi extends CloudApi {
         'role': role,
         'must_change_password': true,
       },
-      'store_id': store,
-      'device_id': device,
+      'store_id': store ?? 's1',
+      'device_id': device ?? 'w1',
       'expires_at': DateTime.now()
           .add(const Duration(hours: 8))
           .toIso8601String(),
@@ -413,15 +413,7 @@ void main() {
     await settle(tester);
     await shot(tester, 'web_enroll_${w.toInt()}');
     Finder field(String label) => find.widgetWithText(TextField, label);
-    await tester.tap(find.text('Cài đặt kết nối'));
-    await settle(tester);
-    await shot(tester, 'web_settings_${w.toInt()}');
-    await tester.enterText(field('Mã cửa hàng'), 's1');
-    await tester.enterText(field('Mã trình duyệt'), 'w1');
-    await tester.tap(find.text('Xong'));
-    await settle(tester);
-    await shot(tester, 'web_login_${w.toInt()}');
-    await tester.enterText(field('Tài khoản'), 'lan.nguyen');
+    await tester.enterText(field('Email hoặc tên đăng nhập'), 'lan.nguyen');
     await tester.enterText(field('Mật khẩu'), 'fixture-password-only');
     await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
     await settle(tester);

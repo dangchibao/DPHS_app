@@ -55,7 +55,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
         builder: (context, setDialogState) => AlertDialog(
           title: Text(
             user == null
-                ? 'Tạo tài khoản nhân viên'
+                ? 'Tạo tài khoản'
                 : 'Phân quyền / vị trí nhân viên',
           ),
           content: SizedBox(
@@ -67,7 +67,12 @@ class _EmployeesPageState extends State<EmployeesPage> {
                   TextField(
                     controller: username,
                     enabled: user == null,
-                    decoration: const InputDecoration(labelText: 'Tài khoản'),
+                    keyboardType: TextInputType.emailAddress,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Email hoặc tên đăng nhập',
+                      helperText: 'Nhân viên dùng để đăng nhập',
+                    ),
                   ),
                   const SizedBox(height: 14),
                   TextField(
@@ -106,7 +111,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                   TextField(
                     controller: reason,
                     decoration: const InputDecoration(
-                      labelText: 'Lý do thay đổi (bắt buộc)',
+                      labelText: 'Ghi chú (không bắt buộc)',
                     ),
                   ),
                 ],
@@ -127,6 +132,11 @@ class _EmployeesPageState extends State<EmployeesPage> {
       ),
     );
     if (accepted == true) {
+      if (reason.text.trim().isEmpty) {
+        reason.text = user == null
+            ? 'Tạo tài khoản ${username.text.trim()}'
+            : 'Cập nhật nhân viên ${username.text.trim()}';
+      }
       try {
         if (widget.service != null) {
           await widget.service!.saveEmployee(
@@ -139,10 +149,8 @@ class _EmployeesPageState extends State<EmployeesPage> {
             active: active,
           );
         } else {
-          if (name.text.trim().isEmpty ||
-              username.text.trim().isEmpty ||
-              reason.text.trim().isEmpty) {
-            throw ArgumentError('Nhập tài khoản, họ tên và lý do.');
+          if (name.text.trim().isEmpty || username.text.trim().isEmpty) {
+            throw ArgumentError('Nhập tài khoản và họ tên.');
           }
           if (user == null && password.text.length < 10) {
             throw ArgumentError('Mật khẩu tối thiểu 10 ký tự.');
@@ -162,7 +170,18 @@ class _EmployeesPageState extends State<EmployeesPage> {
             );
           }
         }
-        if (mounted) setState(reload);
+        if (mounted) {
+          setState(reload);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                user == null
+                    ? 'Đã tạo tài khoản ${username.text.trim()}. Gửi tài khoản và mật khẩu cho người dùng để đăng nhập.'
+                    : 'Đã lưu thay đổi.',
+              ),
+            ),
+          );
+        }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context)
@@ -187,7 +206,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
           children: [
             PageHeader(
               title: 'Nhân viên',
-              subtitle: 'Tạo tài khoản, chọn vị trí làm việc (quyền) hoặc khóa tài khoản khi nhân viên nghỉ.',
+              subtitle: 'Tạo tài khoản cho nhân viên hoặc thêm chủ cửa hàng, chọn vai trò, khóa khi nghỉ việc. Tài khoản mới làm ở cửa hàng đang đăng nhập; giao thêm cửa hàng trong "Cửa hàng và máy".',
               actions: [
                 if (handoffApi != null)
                   OutlinedButton.icon(
@@ -210,7 +229,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                 FilledButton.icon(
                   onPressed: () => edit(),
                   icon: const Icon(Icons.person_add_outlined),
-                  label: const Text('Thêm nhân viên'),
+                  label: const Text('Thêm tài khoản'),
                 ),
               ],
             ),

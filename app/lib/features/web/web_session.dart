@@ -15,7 +15,7 @@ class WebSession extends ChangeNotifier {
   final CloudApi api;
   final DateTime Function() clock;
   Map<String, Object?>? user;
-  String? storeId, deviceId, message;
+  String? storeId, storeName, deviceId, message;
   DateTime? expiresAt;
   Timer? _timer;
   bool _checking = false;
@@ -35,6 +35,8 @@ class WebSession extends ChangeNotifier {
     _networkFailures = 0;
     user = Map<String, Object?>.from(response['user'] as Map);
     storeId = response['store_id'] as String;
+    final store = response['store'];
+    storeName = store is Map ? store['name'] as String? : null;
     deviceId = response['device_id'] as String;
     expiresAt = DateTime.parse(response['expires_at'] as String);
     message = null;

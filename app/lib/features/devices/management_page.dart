@@ -144,7 +144,7 @@ class _ManagementPageState extends State<ManagementPage> {
     });
   }
 
-  Future<void> invite({bool web = false}) async {
+  Future<void> invite() async {
     final values = await form('Đăng ký máy tại chi nhánh', [
       ('code', 'Mã máy (không dùng lại)'),
       ('name', 'Tên máy'),
@@ -153,7 +153,7 @@ class _ManagementPageState extends State<ManagementPage> {
     if (values == null || !mounted) return;
     await mutate({
       'action': 'invite_device',
-      'kind': web ? 'web' : 'native',
+      'kind': 'native',
       'id': const Uuid().v7(),
       'enrollment_id': const Uuid().v7(),
       'store_id': selected,
@@ -210,7 +210,7 @@ class _ManagementPageState extends State<ManagementPage> {
       children: [
         PageHeader(
           title: 'Cửa hàng và máy',
-          subtitle: 'Chỉ chủ hệ thống dùng. Máy mới cần mã đăng ký rồi được duyệt. Thu hồi máy sẽ chặn máy đó đăng nhập; hãy đồng bộ hết giao dịch trước khi thu hồi.',
+          subtitle: 'Chỉ chủ hệ thống dùng. Trình duyệt tự có mặt ở đây khi nhân viên đăng nhập; thu hồi để chặn trình duyệt lạ. Máy bán hàng Windows/Android cần mã đăng ký rồi được duyệt; đồng bộ hết giao dịch trước khi thu hồi máy.',
           actions: [
             OutlinedButton(
               onPressed: busy ? null : load,
@@ -253,12 +253,7 @@ class _ManagementPageState extends State<ManagementPage> {
                       FilledButton.icon(
                         onPressed: busy ? null : () => invite(),
                         icon: const Icon(Icons.add),
-                        label: const Text('Mời máy mới'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: busy ? null : () => invite(web: true),
-                        icon: const Icon(Icons.language),
-                        label: const Text('Mời trình duyệt web'),
+                        label: const Text('Mời máy bán hàng'),
                       ),
                       OutlinedButton(
                         onPressed: busy ? null : assign,

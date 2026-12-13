@@ -36,6 +36,8 @@ Phần mềm bán đồng phục: Windows/Android offline-first (Flutter + Drift
 
 - **08/12 — bấm thử các trang còn lại** (nhánh trên, PR #2): sửa môi trường QA bị trống dữ liệu, nạp đủ dữ liệu mẫu; sửa "Quầy trình duyệt" làm treo khóa nhân viên/chốt lương và có thể bị thu hồi nhầm; thêm cấu hình/chốt/hủy lương trên Web; sửa lỗi JavaScript do dart2js ở nút chốt lương; sửa ngày, thứ tự size và vài lỗi hiển thị. Chi tiết và danh sách chưa bấm: mục 13 của [web-operations-20261206.md](docs/phases/web-operations-20261206.md). Lưu ý khi viết Dart cho Web: test máy ảo không bắt được lỗi sinh mã dart2js, phải bấm thử bản build.
 
+- **13/12 — đăng nhập Web đơn giản** (nhánh trên, PR #2): Web chỉ hỏi tài khoản + mật khẩu, máy chủ tự nhận trình duyệt và hỏi chọn cửa hàng khi cần; chủ tạo được chủ khác/nhân viên. Chi tiết: [web-login-20261213.md](docs/phases/web-login-20261213.md).
+
 ## Công việc còn thiếu
 Việc Web còn lại: widget test khối Ưu đãi POS và các trang mới (bảng giá/size/phụ thu), chủ tự trải nghiệm bằng `scripts/qa-web.ps1` rồi phản hồi, rà bố cục máy tính rộng bằng mắt, rà UI/UX trên điện thoại thật, xác minh bản sao sao lưu ngoài máy. Ngoài ra cần chủ hoặc thiết bị/QA riêng:
 1. Thử cài PWA trên Android Chrome/iOS Safari thật với API staging (cần HTTPS khi deploy) và đăng nhập bằng tài khoản QA. Windows/Android native: tạm dừng.

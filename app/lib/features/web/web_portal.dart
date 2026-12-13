@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/auth/device_identity.dart';
 import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import 'web_login.dart';
@@ -33,16 +32,20 @@ class _WebPortalState extends State<WebPortal> {
         text: const String.fromEnvironment('API_URL'),
       ),
       username = TextEditingController(),
-      password = TextEditingController(),
-      store = TextEditingController(),
-      device = TextEditingController(),
-      enrollment = TextEditingController();
+      password = TextEditingController();
   WebSession? session;
   bool busy = false, ready = false;
   String? error, notice;
+
+  /// Cửa hàng đã chọn lần trước của tài khoản đang nhập: {id, code, name}.
+  Map<String, Object?>? storeChoice;
+  int _choiceRead = 0;
   static const storage = FlutterSecureStorage();
   String get endpointUrl =>
       endpoint.text.trim().replaceFirst(RegExp(r'/+$'), '');
+  String storeKey(String url, String user) =>
+      'web_last_store:$url:${user.trim().toLowerCase()}';
+
   @override
   void initState() {
     super.initState();
@@ -52,12 +55,11 @@ class _WebPortalState extends State<WebPortal> {
       // Máy chủ phục vụ giao diện cũng chính là API, nên người dùng không phải nhập.
       endpoint.text = Uri.base.origin;
     }
+    username.addListener(loadStoreChoice);
     unawaited(
-      restoreIdentity(endpointUrl)
-          .then((_) => resumeSession())
-          .whenComplete(() {
-            if (mounted) setState(() => ready = true);
-          }),
+      rememberUser(endpointUrl).then((_) => resumeSession()).whenComplete(() {
+        if (mounted) setState(() => ready = true);
+      }),
     );
   }
 
@@ -76,55 +78,53 @@ class _WebPortalState extends State<WebPortal> {
     }
   }
 
-  Future<void> restoreIdentity(String url) async {
-    if (url.isEmpty || store.text.isNotEmpty || device.text.isNotEmpty) return;
+  /// Điền sẵn tài khoản đăng nhập lần trước (không bao giờ lưu mật khẩu).
+  Future<void> rememberUser(String url) async {
+    if (url.isEmpty) return;
     try {
       final name = await storage.read(key: 'web_user:$url');
       if (mounted && name != null && username.text.isEmpty) {
         username.text = name;
       }
-      final encoded = await storage.read(key: 'web_identity:$url');
-      final saved = encoded == null
-          ? {
-              'store_id': await storage.read(key: 'web_store:$url'),
-              'device_id': await storage.read(key: 'web_device:$url'),
-            }
-          : jsonDecode(encoded);
-      // Loading configuration must not overwrite manual edits or a different
-      // endpoint selected while secure storage was being read.
-      if (!mounted ||
-          endpointUrl != url ||
-          store.text.isNotEmpty ||
-          device.text.isNotEmpty) {
-        return;
-      }
-      if (saved is Map &&
-          saved['store_id'] is String &&
-          saved['device_id'] is String &&
-          (saved['store_id'] as String).isNotEmpty &&
-          (saved['device_id'] as String).isNotEmpty) {
-        setState(() {
-          store.text = saved['store_id'] as String;
-          device.text = saved['device_id'] as String;
-        });
-      }
     } catch (_) {
-      // Corrupt/unavailable local configuration does not prevent entering IDs.
-      // Authentication and permissions still come from the online API.
+      // Bộ nhớ trình duyệt lỗi thì người dùng tự nhập tài khoản.
     }
   }
 
-  Future<void> saveIdentity(String url, String storeId, String deviceId) =>
-      storage.write(
-        key: 'web_identity:$url',
-        value: jsonEncode({'store_id': storeId, 'device_id': deviceId}),
-      );
+  Future<void> loadStoreChoice() async {
+    final ticket = ++_choiceRead, url = endpointUrl, user = username.text;
+    Map<String, Object?>? choice;
+    if (url.isNotEmpty && user.trim().isNotEmpty) {
+      try {
+        final raw = await storage.read(key: storeKey(url, user));
+        if (raw != null) choice = Map<String, Object?>.from(jsonDecode(raw));
+      } catch (_) {}
+    }
+    if (!mounted || ticket != _choiceRead) return;
+    if (choice?['id'] != storeChoice?['id']) {
+      setState(() => storeChoice = choice);
+    }
+  }
+
+  Future<void> forgetStoreChoice() async {
+    try {
+      await storage.delete(key: storeKey(endpointUrl, username.text));
+    } catch (_) {}
+    _choiceRead++;
+    if (mounted) {
+      setState(() {
+        storeChoice = null;
+        notice = 'Lần đăng nhập này sẽ hỏi chọn cửa hàng.';
+      });
+    }
+  }
 
   @override
   void dispose() {
+    username.removeListener(loadStoreChoice);
     session?.dispose();
     session?.api.close();
-    for (final c in [endpoint, username, password, store, device, enrollment]) {
+    for (final c in [endpoint, username, password]) {
       c.dispose();
     }
     super.dispose();
@@ -138,7 +138,6 @@ class _WebPortalState extends State<WebPortal> {
       session?.api.close();
       session = WebSession(widget.apiFactory?.call(url) ?? CloudApi(url));
     }
-    await restoreIdentity(url);
     return session!;
   }
 
@@ -160,71 +159,48 @@ class _WebPortalState extends State<WebPortal> {
     }
   }
 
-  Future<void> enroll() => run(() async {
-    final s = await connection();
-    final response = await s.api.send(
-      '/devices/enroll',
-      authenticated: false,
-      body: {
-        'token': enrollment.text.trim(),
-        'kind': 'web',
-        'installation_id': await installationId(),
-      },
-    );
-    final claimed = Map<String, Object?>.from(response['device'] as Map);
-    if (claimed['kind'] != 'web') {
-      throw StateError(
-        'Mã này dành cho máy bán hàng. Cần chủ mời trình duyệt online.',
-      );
-    }
-    store.text = (response['store'] as Map)['id'] as String;
-    device.text = claimed['id'] as String;
-    await saveIdentity(s.api.baseUrl, store.text, device.text);
-    enrollment.clear();
-    notice = claimed['status'] == 'approved'
-        ? 'Trình duyệt đã được duyệt. Có thể đăng nhập.'
-        : 'Đã đăng ký trình duyệt. Chủ cần duyệt thiết bị trước khi đăng nhập.';
-  });
   Future<void> login() => run(() async {
-    if (username.text.trim().isEmpty || password.text.isEmpty) {
+    final name = username.text.trim();
+    if (name.isEmpty || password.text.isEmpty) {
       throw StateError('Nhập tài khoản và mật khẩu.');
     }
     final s = await connection();
-    final response = await s.api.loginWeb(
-      username.text.trim(),
+    var response = await s.api.loginWeb(
+      name,
       password.text,
-      store.text.trim(),
-      device.text.trim(),
+      storeChoice?['id'] as String?,
+      null,
     );
-    if (!mounted) {
+    if (response['choose_store'] case final List stores when mounted) {
+      final picked = await pickStore(context, [
+        for (final store in stores) Map<String, Object?>.from(store as Map),
+      ]);
+      if (picked == null || !mounted) return;
+      response = await s.api.loginWeb(
+        name,
+        password.text,
+        picked['id'] as String,
+        null,
+      );
+    }
+    if (!mounted || response['token'] == null) {
       s.api.token = null;
+      if (mounted) throw StateError('Chưa chọn được cửa hàng. Thử lại.');
       return;
     }
     try {
-      await storage.write(
-        key: 'web_user:${s.api.baseUrl}',
-        value: username.text.trim(),
-      );
-    } catch (_) {
-      // Chỉ là tiện ích nhớ tên đăng nhập; không ảnh hưởng đăng nhập.
-    }
-    try {
-      // A single record keeps the two IDs together. No password, token,
-      // role or offline grant is persisted by the portal.
-      await saveIdentity(
-        s.api.baseUrl,
-        response['store_id'] as String,
-        response['device_id'] as String,
-      );
-    } catch (_) {
-      if (mounted) {
-        s.invalidate(
-          'Không lưu được cấu hình trình duyệt. Kiểm tra quyền lưu trữ rồi đăng nhập lại.',
+      // Chỉ nhớ tên đăng nhập và cửa hàng đã chọn; không lưu mật khẩu/token.
+      await storage.write(key: 'web_user:${s.api.baseUrl}', value: name);
+      final store = response['store'];
+      if (store is Map) {
+        await storage.write(
+          key: storeKey(s.api.baseUrl, name),
+          value: jsonEncode(store),
         );
-      } else {
-        s.api.token = null;
+        storeChoice = Map<String, Object?>.from(store);
       }
-      rethrow;
+    } catch (_) {
+      // Chỉ là tiện ích ghi nhớ; không ảnh hưởng đăng nhập.
     }
     if (!mounted) {
       s.api.token = null;
@@ -232,6 +208,7 @@ class _WebPortalState extends State<WebPortal> {
     }
     s.accept(response);
   });
+
   @override
   Widget build(BuildContext context) {
     final s = session;
@@ -251,46 +228,29 @@ class _WebPortalState extends State<WebPortal> {
     return loginForm(null);
   }
 
-  bool get registered =>
-      store.text.trim().isNotEmpty && device.text.trim().isNotEmpty;
-
   Future<void> openSettings() async {
     await showDialog<void>(
       context: context,
-      builder: (context) => ConnectionSettingsDialog(
-        endpoint: endpoint,
-        store: store,
-        device: device,
-        onForget: () async {
-          final url = endpointUrl;
-          try {
-            await storage.delete(key: 'web_identity:$url');
-            await storage.delete(key: 'web_store:$url');
-            await storage.delete(key: 'web_device:$url');
-          } catch (_) {}
-          store.clear();
-          device.clear();
-          if (context.mounted) Navigator.pop(context);
-        },
-      ),
+      builder: (context) => ConnectionSettingsDialog(endpoint: endpoint),
     );
     if (!mounted) return;
     setState(() {});
-    await restoreIdentity(endpointUrl);
+    await loadStoreChoice();
   }
 
   Widget loginForm(String? message) => WebLoginView(
     username: username,
     password: password,
-    enrollment: enrollment,
     busy: busy,
     ready: ready,
-    registered: registered,
+    store: storeChoice == null
+        ? null
+        : 'Cửa hàng: ${storeChoice!['name'] ?? storeChoice!['code']}',
+    onChangeStore: forgetStoreChoice,
     error: error,
     notice: notice,
     sessionMessage: message,
     onLogin: login,
-    onEnroll: enroll,
     onSettings: openSettings,
   );
 }

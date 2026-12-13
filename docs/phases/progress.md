@@ -4,6 +4,8 @@ Người dùng đã cho phép tiếp tục tự động giữa các phase. Đây
 
 ## Trạng thái hiện tại — 0.7.0+7/schema 30
 
+13/12 · [Đăng nhập Web chỉ bằng tài khoản và mật khẩu](web-login-20261213.md). Bỏ mã cửa hàng/mã trình duyệt/mã mời; máy chủ tự nhận trình duyệt, hỏi chọn cửa hàng khi làm nhiều nơi. Chủ tạo được chủ khác và nhân viên. API 207/207, analyze sạch, bấm thử trên trình duyệt QA. Chưa triển khai.
+
 13/12 · [Đổi size, danh mục và nhật ký Web](web-ops-qa-20261213.md). Thu ngân đổi M sang L trên trình duyệt QA, không phát sinh thu chi và kho chi nhánh khác giữ nguyên. Đã tạo và đối chiếu tám biểu mẫu quản lý, sửa lỗi lưu giá riêng, bổ sung nhật ký cho bảy nhóm và chuẩn hóa giờ Việt Nam. Kiểm tra kiểu TypeScript đạt, 206/206 kiểm thử API và 29/29 kiểm thử Flutter liên quan đạt. Chưa triển khai.
 
 13/12 · [Quầy bán và quản lý Web](web-counter-20261213.md) theo [kế hoạch UI/UX](web-ux-plan-20261213.md). Đã sửa quét liên tục, kiểm giá, gửi lại, giữ giỏ trong phiên, giao phiếu riêng, bộ lọc và điều hướng theo quyền. Trình duyệt QA đã bán ba áo, tạo phiếu giữ và nhận đơn may có cọc trên D1 cục bộ. Đã kiểm 64 ca Flutter và 31 ca API Web. Chưa triển khai, còn kiểm thêm thao tác ghi của các màn quản trị và thiết bị thực tế.

@@ -2,6 +2,8 @@
 
 Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA hỗ trợ bán hàng, quản lý và báo cáo khi có mạng. Tiền nguyên VND, UI tiếng Việt.
 
+**13/12/2026 · [Đăng nhập Web chỉ cần tài khoản + mật khẩu](docs/phases/web-login-20261213.md)** — không còn mã cửa hàng/mã trình duyệt.
+
 **13/12/2026 · [Đổi size, danh mục và nhật ký Web](docs/phases/web-ops-qa-20261213.md)** · [Hướng dẫn quầy Web](docs/phases/web-counter-20261213.md) · [Kế hoạch UI/UX](docs/phases/web-ux-plan-20261213.md) · [Các nghiệp vụ Web hiện có](docs/phases/web-operations-20261206.md)
 
 Quầy Web mới giữ giỏ khi chuyển trang trong phiên, nhận lần lượt các lượt quét và kiểm tra lại giá trước khi thu tiền. Nếu mất phản hồi sau khi gửi, giữ nguyên tab và chọn **Thử lại cùng đơn**. Bản đang kiểm thử cục bộ cần dùng cùng phiên bản Worker. Chưa triển khai lên Cloudflare.

@@ -162,9 +162,9 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: WebPortal()));
       await tester.pumpAndSettle();
       expect(find.text('Đồng phục Ngọc Thanh'), findsOneWidget);
-      // Trình duyệt chưa đăng ký: chỉ hỏi mã mời, cấu hình kỹ thuật ở riêng.
-      expect(find.text('Kết nối trình duyệt này'), findsOneWidget);
-      expect(find.text('Mã mời trình duyệt'), findsOneWidget);
+      // Chỉ hỏi tài khoản + mật khẩu; cấu hình máy chủ để riêng.
+      expect(find.text('Email hoặc tên đăng nhập'), findsOneWidget);
+      expect(find.text('Mã mời trình duyệt'), findsNothing);
       expect(find.text('Địa chỉ máy chủ'), findsNothing);
       expect(find.text('Mã cửa hàng'), findsNothing);
       await tester.tap(find.text('Cài đặt kết nối'));
@@ -231,7 +231,7 @@ void main() {
                 .join(' | '),
           );
         } else {
-          expect(find.text('Kết nối trình duyệt này'), findsOneWidget);
+          expect(find.text('Email hoặc tên đăng nhập'), findsOneWidget);
         }
         await tester.pumpWidget(const SizedBox());
       },

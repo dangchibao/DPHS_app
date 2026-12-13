@@ -3,28 +3,32 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 
-/// Màn đăng nhập Web: chỉ hỏi tài khoản và mật khẩu. Cấu hình kỹ thuật
-/// (địa chỉ máy chủ, mã cửa hàng/trình duyệt) nằm ở "Cài đặt kết nối".
+/// Màn đăng nhập Web: chỉ hỏi tài khoản (email hoặc tên đăng nhập) và mật
+/// khẩu. Máy chủ tự nhận trình duyệt và cửa hàng; làm ở nhiều cửa hàng thì
+/// hỏi chọn một lần rồi nhớ cho lần sau.
 class WebLoginView extends StatefulWidget {
   const WebLoginView({
     super.key,
     required this.username,
     required this.password,
-    required this.enrollment,
     required this.busy,
     required this.ready,
-    required this.registered,
     required this.onLogin,
-    required this.onEnroll,
     required this.onSettings,
+    this.store,
+    this.onChangeStore,
     this.error,
     this.notice,
     this.sessionMessage,
   });
 
-  final TextEditingController username, password, enrollment;
-  final bool busy, ready, registered;
-  final VoidCallback onLogin, onEnroll, onSettings;
+  final TextEditingController username, password;
+  final bool busy, ready;
+  final VoidCallback onLogin, onSettings;
+
+  /// Cửa hàng đã chọn lần trước cho tài khoản đang nhập (nếu có).
+  final String? store;
+  final VoidCallback? onChangeStore;
   final String? error, notice, sessionMessage;
 
   @override
@@ -105,35 +109,34 @@ class _WebLoginViewState extends State<WebLoginView> {
         child: Center(child: CircularProgressIndicator()),
       );
     }
-    final registered = widget.registered;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          registered ? 'Đăng nhập' : 'Kết nối trình duyệt này',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          registered ? 'Nhập tài khoản và mật khẩu do cửa hàng cấp.' : 'Lần đầu dùng, nhập mã mời do chủ cửa hàng gửi. Chủ duyệt xong là đăng nhập được.',
-          style: const TextStyle(color: AppColors.muted, fontSize: 15),
-        ),
-        const SizedBox(height: 20),
-        if (widget.sessionMessage != null)
-          InlineMessage(widget.sessionMessage!, tone: Tone.warning),
-        if (widget.notice != null)
-          InlineMessage(widget.notice!, tone: Tone.success),
-        if (widget.error != null)
-          InlineMessage(widget.error!, tone: Tone.danger),
-        if (registered) ...[
+    return AutofillGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Đăng nhập', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 6),
+          const Text(
+            'Dùng tài khoản do chủ cửa hàng cấp.',
+            style: TextStyle(color: AppColors.muted, fontSize: 15),
+          ),
+          const SizedBox(height: 20),
+          if (widget.sessionMessage != null)
+            InlineMessage(widget.sessionMessage!, tone: Tone.warning),
+          if (widget.notice != null)
+            InlineMessage(widget.notice!, tone: Tone.success),
+          if (widget.error != null)
+            InlineMessage(widget.error!, tone: Tone.danger),
           TextField(
             controller: widget.username,
             enabled: !widget.busy,
+            autofocus: widget.username.text.isEmpty,
+            keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
-            autofillHints: const [AutofillHints.username],
+            autocorrect: false,
+            autofillHints: const [AutofillHints.username, AutofillHints.email],
             decoration: const InputDecoration(
-              labelText: 'Tài khoản',
+              labelText: 'Email hoặc tên đăng nhập',
               prefixIcon: Icon(Icons.person_outline),
             ),
           ),
@@ -141,6 +144,7 @@ class _WebLoginViewState extends State<WebLoginView> {
           TextField(
             controller: widget.password,
             enabled: !widget.busy,
+            autofocus: widget.username.text.isNotEmpty,
             obscureText: !reveal,
             autofillHints: const [AutofillHints.password],
             onSubmitted: (_) {
@@ -160,51 +164,54 @@ class _WebLoginViewState extends State<WebLoginView> {
               ),
             ),
           ),
+          if (widget.store != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Icon(
+                  Icons.storefront_outlined,
+                  size: 18,
+                  color: AppColors.muted,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.store!,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.muted),
+                  ),
+                ),
+                TextButton(
+                  onPressed: widget.busy ? null : widget.onChangeStore,
+                  child: const Text('Đổi cửa hàng'),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 20),
           FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
             onPressed: widget.busy ? null : widget.onLogin,
             child: Text(widget.busy ? 'Đang đăng nhập…' : 'Đăng nhập'),
           ),
-        ] else ...[
-          TextField(
-            controller: widget.enrollment,
-            enabled: !widget.busy,
-            obscureText: !reveal,
-            onSubmitted: (_) {
-              if (!widget.busy) widget.onEnroll();
-            },
-            decoration: InputDecoration(
-              labelText: 'Mã mời trình duyệt',
-              prefixIcon: const Icon(Icons.vpn_key_outlined),
-              suffixIcon: IconButton(
-                tooltip: reveal ? 'Ẩn mã' : 'Hiện mã',
-                onPressed: () => setState(() => reveal = !reveal),
-                icon: Icon(
-                  reveal
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                ),
-              ),
+          const SizedBox(height: 4),
+          BusyBar(widget.busy),
+          const SizedBox(height: 8),
+          const Text(
+            'Quên mật khẩu hoặc chưa có tài khoản: nhờ chủ cửa hàng hỗ trợ.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.muted, fontSize: 13),
+          ),
+          Align(
+            alignment: Alignment.center,
+            child: TextButton.icon(
+              onPressed: widget.busy ? null : widget.onSettings,
+              icon: const Icon(Icons.settings_outlined, size: 18),
+              label: const Text('Cài đặt kết nối'),
             ),
           ),
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: widget.busy ? null : widget.onEnroll,
-            child: Text(widget.busy ? 'Đang gửi…' : 'Gửi đăng ký'),
-          ),
         ],
-        const SizedBox(height: 4),
-        BusyBar(widget.busy),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.center,
-          child: TextButton.icon(
-            onPressed: widget.busy ? null : widget.onSettings,
-            icon: const Icon(Icons.settings_outlined, size: 18),
-            label: const Text('Cài đặt kết nối'),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -274,59 +281,70 @@ class _WebLoginViewState extends State<WebLoginView> {
   );
 }
 
-/// Hộp thoại Cài đặt kết nối: dành cho người cài đặt, không hiện ở đăng nhập.
+/// Chọn cửa hàng khi một tài khoản làm ở nhiều nơi.
+Future<Map<String, Object?>?> pickStore(
+  BuildContext context,
+  List<Map<String, Object?>> stores,
+) => showDialog<Map<String, Object?>>(
+  context: context,
+  builder: (context) => SimpleDialog(
+    title: const Text('Chọn cửa hàng làm việc'),
+    children: [
+      for (final s in stores)
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, s),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          child: Row(
+            children: [
+              const Icon(Icons.storefront_outlined, color: AppColors.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${s['name']}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      '${s['code']}',
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  ),
+);
+
+/// Cài đặt kết nối: chỉ cần khi giao diện và máy chủ ở hai địa chỉ khác nhau.
 class ConnectionSettingsDialog extends StatelessWidget {
-  const ConnectionSettingsDialog({
-    super.key,
-    required this.endpoint,
-    required this.store,
-    required this.device,
-    required this.onForget,
-  });
-  final TextEditingController endpoint, store, device;
-  final VoidCallback onForget;
+  const ConnectionSettingsDialog({super.key, required this.endpoint});
+  final TextEditingController endpoint;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('Cài đặt kết nối'),
     content: SizedBox(
       width: 460,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Chỉ thay đổi khi người cài đặt hướng dẫn. Đăng nhập thông thường không cần mục này.',
-              style: TextStyle(color: AppColors.muted),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: endpoint,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(labelText: 'Địa chỉ máy chủ'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: store,
-              decoration: const InputDecoration(labelText: 'Mã cửa hàng'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: device,
-              decoration: const InputDecoration(labelText: 'Mã trình duyệt'),
-            ),
-            const SizedBox(height: 12),
-            TextButton.icon(
-              onPressed: onForget,
-              icon: const Icon(Icons.link_off, color: AppColors.danger),
-              label: const Text(
-                'Xóa đăng ký trình duyệt này',
-                style: TextStyle(color: AppColors.danger),
-              ),
-            ),
-          ],
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Thường không cần đổi. Chỉ sửa khi người cài đặt hướng dẫn.',
+            style: TextStyle(color: AppColors.muted),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: endpoint,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(labelText: 'Địa chỉ máy chủ'),
+          ),
+        ],
       ),
     ),
     actions: [

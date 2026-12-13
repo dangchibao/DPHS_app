@@ -703,7 +703,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
             children: [
               Text(current.title, overflow: TextOverflow.ellipsis),
               Text(
-                'Quầy · ${s.storeId}',
+                s.storeName ?? 'Quầy · ${s.storeId}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13, color: AppColors.muted),

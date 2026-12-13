@@ -235,12 +235,17 @@ class CloudApi {
     return data;
   }
 
+  ({String username, String password, String salt, String proof})? _webProof;
+
   /// Phiên Web chỉ giữ token trong RAM; không có sync token hoặc lease offline.
+  /// Không gửi [device] thì máy chủ tự nhận trình duyệt; không gửi [store] mà
+  /// tài khoản làm ở nhiều cửa hàng thì kết quả có `choose_store` (chưa có
+  /// token) để người dùng chọn rồi gọi lại.
   Future<Map<String, Object?>> loginWeb(
     String username,
     String password,
-    String store,
-    String device, {
+    String? store,
+    String? device, {
     String? installation,
   }) async {
     final challenge = await send(
@@ -248,22 +253,39 @@ class CloudApi {
       body: {'username': username},
       authenticated: false,
     );
+    final salt = _challengeSalt(challenge);
+    // Lần gọi lại sau khi chọn cửa hàng không phải tính PBKDF2 thêm lần nữa.
+    final cached = _webProof;
+    final proof =
+        cached != null &&
+            cached.username == username &&
+            cached.password == password &&
+            cached.salt == salt
+        ? cached.proof
+        : await Passwords.cloudCredential(password, salt);
+    _webProof = null;
     final response = await send(
       '/auth/web/login',
       authenticated: false,
       body: {
         'username': username,
-        'credential': await Passwords.cloudCredential(
-          password,
-          _challengeSalt(challenge),
-        ),
-        'store_id': store,
-        'device_id': device,
+        'credential': proof,
+        'store_id': ?store,
+        'device_id': ?device,
         'installation_id': installation ?? await installationId(),
       },
     );
     if (response.containsKey('sync_token')) {
       throw StateError('Phiên Web không được cấp quyền đồng bộ offline.');
+    }
+    if (response['choose_store'] is List) {
+      _webProof = (
+        username: username,
+        password: password,
+        salt: salt,
+        proof: proof,
+      );
+      return response;
     }
     token = response['token'] as String;
     currentUserId = (response['user'] as Map)['id'] as String;

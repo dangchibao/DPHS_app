@@ -12,8 +12,8 @@ class _Api extends CloudApi {
   Future<Map<String, Object?>> loginWeb(
     String username,
     String password,
-    String store,
-    String device, {
+    String? store,
+    String? device, {
     String? installation,
   }) async {
     token = 'fixture-token';
@@ -25,8 +25,8 @@ class _Api extends CloudApi {
         'role': role,
         'must_change_password': true,
       },
-      'store_id': store,
-      'device_id': device,
+      'store_id': store ?? 's1',
+      'device_id': device ?? 'w1',
       'expires_at': DateTime.now()
           .add(const Duration(hours: 8))
           .toIso8601String(),
@@ -67,13 +67,7 @@ Future<_Api> _login(WidgetTester tester, String role) async {
   );
   await tester.pumpAndSettle();
   Finder field(String label) => find.widgetWithText(TextField, label);
-  await tester.tap(find.text('Cài đặt kết nối'));
-  await tester.pumpAndSettle();
-  await tester.enterText(field('Mã cửa hàng'), 's1');
-  await tester.enterText(field('Mã trình duyệt'), 'w1');
-  await tester.tap(find.text('Xong'));
-  await tester.pumpAndSettle();
-  await tester.enterText(field('Tài khoản'), 'nguoi.thu');
+  await tester.enterText(field('Email hoặc tên đăng nhập'), 'nguoi.thu');
   await tester.enterText(field('Mật khẩu'), 'fixture-password-only');
   await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
   await tester.pumpAndSettle();
@@ -127,7 +121,7 @@ void main() {
     // Tên đăng nhập được nhớ, mật khẩu thì không.
     expect(
       tester
-          .widget<TextField>(find.widgetWithText(TextField, 'Tài khoản'))
+          .widget<TextField>(find.widgetWithText(TextField, 'Email hoặc tên đăng nhập'))
           .controller!
           .text,
       'nguoi.thu',

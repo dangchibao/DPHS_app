@@ -214,6 +214,96 @@ it("Loại Web bất biến; ledger không cấp tồn cho Web; Web không là �
   }
 });
 
+it("Web chỉ cần tài khoản + mật khẩu: tự nhận trình duyệt, hỏi cửa hàng khi làm nhiều nơi, chặn trình duyệt bị thu hồi", async () => {
+  const { sqlite, send, login } = await fixture();
+  const auto = {
+    username: "ADMIN",
+    credential: login.credential,
+    installation_id: "auto-browser-installation-1",
+  };
+  try {
+    // Một cửa hàng: vào thẳng, tạo trình duyệt mới đã duyệt.
+    const first = await send("/auth/web/login", auto);
+    expect(first.status).toBe(200);
+    const one = (await first.json()) as {
+      token: string;
+      device_id: string;
+      store_id: string;
+      store: { code: string };
+    };
+    expect(one.store_id).toBe("s1");
+    expect(one.store.code).toBe("NT-CN01");
+    expect(one.device_id).toMatch(/^web-[a-f0-9]{22}$/);
+    expect(
+      sqlite
+        .prepare("SELECT kind,status FROM devices WHERE id=?")
+        .get(one.device_id),
+    ).toMatchObject({ kind: "web", status: "approved" });
+    expect((await send("/auth/me", undefined, one.token)).status).toBe(200);
+    // Đăng nhập lại cùng trình duyệt dùng lại thiết bị cũ.
+    const again = (await (await send("/auth/web/login", auto)).json()) as {
+      device_id: string;
+    };
+    expect(again.device_id).toBe(one.device_id);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM audit_logs WHERE action='DEVICE_AUTO_ENROLL'",
+        )
+        .get()?.n,
+    ).toBe(1);
+    // Sai mật khẩu không tạo thiết bị.
+    expect(
+      (
+        await send("/auth/web/login", {
+          ...auto,
+          credential: "c".repeat(64),
+          installation_id: "auto-browser-installation-2",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS n FROM devices WHERE kind='web'").get()
+        ?.n,
+    ).toBe(2);
+    // Nhiều cửa hàng: đúng mật khẩu thì trả danh sách, chọn rồi vào.
+    const now = new Date().toISOString();
+    sqlite.exec(
+      `INSERT INTO stores VALUES('s2','NT-CN02','CN02',1,'${now}'); INSERT INTO employee_store_assignments VALUES('a2','s2','u1','manager',1,'${now}');`,
+    );
+    const choose = (await (await send("/auth/web/login", auto)).json()) as {
+      choose_store: { id: string }[];
+      token?: string;
+    };
+    expect(choose.token).toBeUndefined();
+    expect(choose.choose_store.map((s) => s.id)).toEqual(["s1", "s2"]);
+    const second = (await (
+      await send("/auth/web/login", { ...auto, store_id: "s2" })
+    ).json()) as {
+      store_id: string;
+      user: { role: string };
+      device_id: string;
+    };
+    expect(second.store_id).toBe("s2");
+    expect(second.user.role).toBe("manager");
+    expect(second.device_id).not.toBe(one.device_id);
+    // Chủ thu hồi trình duyệt: không tự tạo lại.
+    sqlite.exec(
+      `UPDATE devices SET status='revoked' WHERE id='${one.device_id}'`,
+    );
+    const blocked = await send("/auth/web/login", { ...auto, store_id: "s1" });
+    expect(blocked.status).toBe(403);
+    expect(((await blocked.json()) as { code: string }).code).toBe(
+      "DEVICE_REVOKED",
+    );
+    // Tài khoản không có cửa hàng.
+    sqlite.exec("UPDATE employee_store_assignments SET active=0");
+    expect((await send("/auth/web/login", auto)).status).toBe(403);
+  } finally {
+    sqlite.close();
+  }
+});
+
 it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đối và bị thu hồi khi đăng xuất/đổi quyền", async () => {
   const { sqlite, send, login, env } = await fixture();
   const restore = (cookie?: string, origin?: string) =>
