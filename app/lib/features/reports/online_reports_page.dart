@@ -210,7 +210,8 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
       children: [
         const PageHeader(
           title: 'Báo cáo',
-          subtitle: 'Doanh thu, lãi gộp và các bảng chi tiết. Cần có mạng; muốn bán hàng khi mất mạng hãy dùng ứng dụng trên máy cửa hàng.',
+          subtitle:
+              'Chọn cửa hàng và thời gian để xem hoặc xuất báo cáo trực tuyến.',
         ),
         BusyBar(busy),
         if (error != null)
@@ -419,25 +420,46 @@ class _OnlineReportsPageState extends State<OnlineReportsPage> {
             ],
           ),
           const SizedBox(height: 20),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final name in data!.tables.keys)
-                ChoiceChip(
-                  label: Text(name),
-                  selected: selected == name,
-                  onSelected: busy
+          LayoutBuilder(
+            builder: (context, box) {
+              void choose(String name) => setState(() {
+                selected = name;
+                visible = 200;
+              });
+              if (box.maxWidth < 700) {
+                return DropdownButtonFormField<String>(
+                  key: ValueKey(selected),
+                  initialValue: selected,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Loại báo cáo'),
+                  items: [
+                    for (final name in data!.tables.keys)
+                      DropdownMenuItem(
+                        value: name,
+                        child: Text(name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: busy
                       ? null
-                      : (_) => setState(() {
-                          selected = name;
-                          visible = 200;
-                        }),
-                ),
-            ],
+                      : (name) {
+                          if (name != null) choose(name);
+                        },
+                );
+              }
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final name in data!.tables.keys)
+                    ChoiceChip(
+                      label: Text(name),
+                      selected: selected == name,
+                      onSelected: busy ? null : (_) => choose(name),
+                    ),
+                ],
+              );
+            },
           ),
-          const SizedBox(height: 12),
-          Text(selected, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,

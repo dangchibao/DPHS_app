@@ -101,14 +101,19 @@ class HubGate extends StatelessWidget {
             padding: EdgeInsets.symmetric(vertical: 48),
             child: Center(child: Text('Đang tải số liệu…')),
           )
-        else if (hub.data != null)
+        else if (hub.data != null && !hub.loading)
           ...builder(context),
       ],
     );
   }
 }
 
-typedef Shortcut = ({IconData icon, String title, String hint});
+typedef Shortcut = ({
+  IconData icon,
+  String title,
+  String hint,
+  VoidCallback open,
+});
 
 class DashboardPage extends StatelessWidget {
   const DashboardPage({
@@ -117,13 +122,11 @@ class DashboardPage extends StatelessWidget {
     required this.userName,
     required this.hasReports,
     required this.shortcuts,
-    required this.onOpen,
   });
   final WebDataHub hub;
   final String userName;
   final bool hasReports;
   final List<Shortcut> shortcuts;
-  final void Function(String page) onOpen;
 
   String get dateText {
     final now = hub.clock().toUtc().add(const Duration(hours: 7));
@@ -141,7 +144,7 @@ class DashboardPage extends StatelessWidget {
 
   List<Widget> attention(BuildContext context) {
     final d = hub.data!;
-    final items = <({IconData icon, Tone tone, String text, String page})>[];
+    final items = <({IconData icon, Tone tone, String text, Widget page})>[];
     final debts = d.tables['Công nợ hiện tại']!.rows;
     final late = debts.where((r) => r[5] == 'Quá hạn').length;
     if (late > 0) {
@@ -150,7 +153,7 @@ class DashboardPage extends StatelessWidget {
         tone: Tone.danger,
         text:
             '$late khoản nợ quá hạn, tổng ${formatWholeVnd(d.totals['overdue']!)}',
-        page: 'Công nợ',
+        page: debtPage(hub, alert: true),
       ));
     }
     final out = d.tables['Tồn kho hiện tại']!.rows
@@ -161,7 +164,7 @@ class DashboardPage extends StatelessWidget {
         icon: Icons.inventory_2_outlined,
         tone: Tone.warning,
         text: '$out mặt hàng đã hết hoặc đã được giữ hết',
-        page: 'Kho hàng',
+        page: stockPage(hub, alert: true),
       ));
     }
     final today = hub.today;
@@ -178,7 +181,7 @@ class DashboardPage extends StatelessWidget {
         icon: Icons.content_cut,
         tone: Tone.warning,
         text: '$overdueTailoring đơn may riêng quá hẹn trả',
-        page: 'May riêng',
+        page: tailoringPage(hub, alert: true),
       ));
     }
     if (items.isEmpty) {
@@ -198,7 +201,14 @@ class DashboardPage extends StatelessWidget {
               leading: Icon(item.icon, color: toneColors(item.tone).fg),
               title: Text(item.text),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => onOpen(item.page),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('Chi tiết cảnh báo')),
+                    body: item.page,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -223,10 +233,18 @@ class DashboardPage extends StatelessWidget {
               final top = d.tables['Sản phẩm · lãi gộp']!.rows.take(5).toList();
               return [
                 Text(
-                  d.storeLabel,
+                  '${d.storeLabel} · Cập nhật ${formatDateTime(hub.loadedAt?.toIso8601String())}',
                   style: const TextStyle(color: AppColors.muted),
                 ),
                 const SizedBox(height: 8),
+                const SizedBox(height: 6),
+                Text(
+                  'Việc cần xử lý',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                ...attention(context),
+                const SizedBox(height: 12),
                 KpiGrid(
                   children: [
                     KpiCard(
@@ -258,14 +276,7 @@ class DashboardPage extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
-                Text(
-                  'Cần chú ý',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                ...attention(context),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 LayoutBuilder(
                   builder: (context, box) {
                     final chart = SectionCard(
@@ -356,7 +367,7 @@ class DashboardPage extends StatelessWidget {
                         leading: Icon(s.icon, color: AppColors.primary),
                         title: Text(s.title),
                         subtitle: Text(s.hint),
-                        onTap: () => onOpen(s.title),
+                        onTap: s.open,
                       ),
                     ),
                   ),
@@ -455,6 +466,7 @@ class ReportListPage extends StatefulWidget {
     this.money = const {},
     this.rightAligned = const {},
     this.filters = const [],
+    this.initialFilter = 0,
     this.summary,
     this.badge,
   });
@@ -463,6 +475,7 @@ class ReportListPage extends StatefulWidget {
   final List<int> columns;
   final Set<int> searchColumns, money, rightAligned;
   final List<ListFilter> filters;
+  final int initialFilter;
   final List<Widget> Function(List<List<Object?>> rows)? summary;
   final Widget? Function(String header, String value)? badge;
   @override
@@ -471,7 +484,8 @@ class ReportListPage extends StatefulWidget {
 
 class _ReportListPageState extends State<ReportListPage> {
   String query = '';
-  int filter = 0, visible = 100;
+  late int filter = widget.initialFilter;
+  int visible = 100;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -480,6 +494,11 @@ class _ReportListPageState extends State<ReportListPage> {
       children: [
         PageHeader(title: widget.title, subtitle: widget.subtitle),
         HubControls(hub: widget.hub, showRange: false),
+        if (widget.hub.data != null && !widget.hub.loading)
+          Text(
+            '${widget.hub.data!.storeLabel} · Chỉ xem',
+            style: const TextStyle(color: AppColors.muted),
+          ),
         const SizedBox(height: 8),
         HubGate(
           hub: widget.hub,
@@ -499,9 +518,13 @@ class _ReportListPageState extends State<ReportListPage> {
             }).toList();
             final total = shown.length;
             shown = shown.take(visible).toList();
-            final headers = [for (final c in widget.columns) source.headers[c]];
+            final columns = [
+              ...widget.columns,
+              if (widget.hub.store == 'all') 0,
+            ];
+            final headers = [for (final c in columns) source.headers[c]];
             return [
-              if (widget.summary != null) ...[
+              if (widget.summary != null && filter == 0 && needle.isEmpty) ...[
                 KpiGrid(children: widget.summary!(all)),
                 const SizedBox(height: 16),
               ],
@@ -548,8 +571,8 @@ class _ReportListPageState extends State<ReportListPage> {
                 AppTable(
                   columns: headers,
                   rightAligned: {
-                    for (var i = 0; i < widget.columns.length; i++)
-                      if (widget.rightAligned.contains(widget.columns[i])) i,
+                    for (var i = 0; i < columns.length; i++)
+                      if (widget.rightAligned.contains(columns[i])) i,
                   },
                   badge: widget.badge == null
                       ? null
@@ -557,7 +580,7 @@ class _ReportListPageState extends State<ReportListPage> {
                   rows: [
                     for (final r in shown)
                       [
-                        for (final c in widget.columns)
+                        for (final c in columns)
                           _cell(r[c], widget.money.contains(c)),
                       ],
                   ],
@@ -581,7 +604,8 @@ class _ReportListPageState extends State<ReportListPage> {
 }
 
 /// Ba trang tra cứu hiện trạng, cấu hình theo bảng báo cáo tương ứng.
-Widget stockPage(WebDataHub hub) => ReportListPage(
+Widget stockPage(WebDataHub hub, {bool alert = false}) => ReportListPage(
+  initialFilter: alert ? 2 : 0,
   hub: hub,
   title: 'Kho hàng',
   subtitle: 'Số lượng tồn hiện tại của từng mặt hàng.',
@@ -643,7 +667,8 @@ Widget stockPage(WebDataHub hub) => ReportListPage(
       : null,
 );
 
-Widget debtPage(WebDataHub hub) => ReportListPage(
+Widget debtPage(WebDataHub hub, {bool alert = false}) => ReportListPage(
+  initialFilter: alert ? 1 : 0,
   hub: hub,
   title: 'Công nợ',
   subtitle: 'Khách còn nợ tiền. Nợ quá hạn được tô màu đỏ.',
@@ -690,7 +715,8 @@ Widget debtPage(WebDataHub hub) => ReportListPage(
       : null,
 );
 
-Widget tailoringPage(WebDataHub hub) => ReportListPage(
+Widget tailoringPage(WebDataHub hub, {bool alert = false}) => ReportListPage(
+  initialFilter: alert ? 2 : 0,
   hub: hub,
   title: 'May riêng',
   subtitle: 'Các đơn may theo số đo và tiến độ.',
@@ -703,6 +729,13 @@ Widget tailoringPage(WebDataHub hub) => ReportListPage(
   filters: [
     (label: 'Tất cả', test: (r) => true),
     (label: 'Chưa giao', test: (r) => r[4] != 'Đã giao'),
+    (
+      label: 'Quá hẹn',
+      test: (r) =>
+          '${r[3]}'.isNotEmpty &&
+          '${r[3]}'.compareTo(hub.today) < 0 &&
+          r[4] != 'Đã giao',
+    ),
     for (final s in const ['Mới nhận', 'Đang may', 'Xong', 'Đã giao'])
       (label: s, test: (r) => r[4] == s),
   ],

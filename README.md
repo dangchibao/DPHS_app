@@ -1,10 +1,16 @@
 # Đồng phục Ngọc Thanh
 
-Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA quản lý/báo cáo online. Tiền nguyên VND, UI tiếng Việt.
+Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA hỗ trợ bán hàng, quản lý và báo cáo khi có mạng. Tiền nguyên VND, UI tiếng Việt.
+
+**13/12/2026 · [Đổi size, danh mục và nhật ký Web](docs/phases/web-ops-qa-20261213.md)** · [Hướng dẫn quầy Web](docs/phases/web-counter-20261213.md) · [Kế hoạch UI/UX](docs/phases/web-ux-plan-20261213.md) · [Các nghiệp vụ Web hiện có](docs/phases/web-operations-20261206.md)
+
+Quầy Web mới giữ giỏ khi chuyển trang trong phiên, nhận lần lượt các lượt quét và kiểm tra lại giá trước khi thu tiền. Nếu mất phản hồi sau khi gửi, giữ nguyên tab và chọn **Thử lại cùng đơn**. Bản đang kiểm thử cục bộ cần dùng cùng phiên bản Worker. Chưa triển khai lên Cloudflare.
+
+Khi đổi size cùng mẫu, kiểm tra **Cách tính giá đổi** để giữ giá khách đã mua. Trước khi xác nhận, kiểm tra tiền thu thêm, tiền hoàn và công nợ. Nếu chưa nhận được phản hồi, chọn **Thử lại cùng phiếu** ngay trong tab đang mở.
 
 Đã [kiểm lưu danh mục trực tiếp trên browser](docs/phases/web-catalog-browser-20261129.md): chạm ngoài/Escape không đóng khi đang lưu;503 giữ form, retry cùng payload,ACK đóng và refresh đúng. POST2/GET2, idle Escape vẫn đóng/console0. Dùng fixture bộ nhớ, không ghi cloud; gói Web102734Z giữ nguyên hash, chưa deploy.
 
-Web candidate mới nhất29/11: [gói bảo vệ dialog đang lưu danh mục](artifacts/releases/ngoc-thanh-web-0.7.0-staging-candidate-20261129T102734Z.zip), gồm cả sửa báo cáo/phiên trước. Chạm ngoài hoặc quay lại nội bộ không đóng form khi đang gửi; ACK thành công vẫn đóng và refresh đúng. **18/18 test/analyze sạch**, build/78manifest/hash/giải nén đạt, chưa deploy. [Phạm vi và giới hạn](docs/phases/web-catalog-save-20261129.md).
+Bản Web ngày 29/11 có [gói bảo vệ hộp thoại đang lưu danh mục](artifacts/releases/ngoc-thanh-web-0.7.0-staging-candidate-20261129T102734Z.zip), gồm cả sửa báo cáo và phiên trước. Đã kiểm tra 18/18 ca, phân tích mã, build và giải nén. [Phạm vi và giới hạn](docs/phases/web-catalog-save-20261129.md).
 
 Đã [kiểm phục hồi báo cáo trực tiếp trong browser](docs/phases/web-report-browser-20261129.md):200.000đ → lỗi503 bỏ dữ liệu/nút xuất → tải lại330.000đ; ngày sai cũng bỏ dữ liệu, sửa ngày thì phục hồi. Callback Excel/PDF kiểm3 lần, console0; dùng fixture HTTP, không tải file thật hoặc ghi cloud. Gói Web101435Z giữ nguyên hash, chưa deploy.
 

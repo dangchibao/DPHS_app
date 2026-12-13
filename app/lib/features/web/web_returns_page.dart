@@ -24,6 +24,7 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
   List<Map<String, Object?>> rows = [], history = [];
   bool busy = false, showHistory = false;
   String error = '';
+  int loadTicket = 0;
 
   @override
   void initState() {
@@ -38,6 +39,7 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
   }
 
   Future<void> load() async {
+    final mine = ++loadTicket;
     setState(() {
       busy = true;
       error = '';
@@ -46,16 +48,19 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
       final list = await client.get('/web/returns', {
         'search': search.text.trim(),
       });
+      if (!mounted || mine != loadTicket) return;
       final past = await client.get('/web/returns', {'history': '1'});
-      if (!mounted) return;
+      if (!mounted || mine != loadTicket) return;
       setState(() {
         rows = rowsOf(list);
         history = rowsOf(past);
       });
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (mounted && mine == loadTicket) {
+        setState(() => error = friendlyError(e));
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && mine == loadTicket) setState(() => busy = false);
     }
   }
 
@@ -70,10 +75,8 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
         canVoid: widget.canVoid,
       ),
     );
-    if (done == true) {
-      if (mounted) {
-        toast(context, voidMode ? 'Đã hủy hóa đơn.' : 'Đã lưu phiếu đổi/trả.');
-      }
+    if (done == true && mounted) {
+      toast(context, 'Đã lưu phiếu và cập nhật kho.');
       await load();
     }
   }
@@ -215,12 +218,20 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
   final received = TextEditingController();
   final customer = CustomerChoice();
   String method = 'cash', error = '';
-  bool busy = false, loading = true, receivedTouched = false;
+  bool busy = false, loading = true;
   late bool voidMode = widget.voidMode;
   Map<String, Object?>? quote;
   Timer? timer;
   final requestId = const Uuid().v7();
   int ticket = 0;
+  bool quoting = false, amountEdited = false;
+  Map<String, Object?>? retryBody;
+  int get due => intOf(quote?['cash_due']);
+  int get tender => due > 0 ? parseVnd(received.text) : 0;
+  bool get invalidTender =>
+      due > 0 &&
+      ((received.text.isNotEmpty && int.tryParse(received.text) == null) ||
+          tender > due);
 
   @override
   void initState() {
@@ -241,6 +252,7 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       final data = await widget.client.get('/web/returns', {
         'id': widget.documentId,
       });
+      if (!mounted) return;
       doc = Map<String, Object?>.from(data['document'] as Map);
       lines = rowsOf(data, 'lines');
       if (doc!['cancelled'] == 1) throw StateError('Chứng từ này đã hủy.');
@@ -268,8 +280,20 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
   void changed() {
     timer?.cancel();
     quote = null;
-    if (mounted) setState(() {});
-    timer = Timer(const Duration(milliseconds: 400), requote);
+    final mine = ++ticket;
+    for (final r in replacements) {
+      if (r.source != null && (quantities[r.source] ?? 0) == 0) r.source = null;
+    }
+    error = '';
+    quoting = quantities.values.any((v) => v > 0);
+    if (!quoting) {
+      amountEdited = false;
+      received.clear();
+    }
+    setState(() {});
+    if (quoting) {
+      timer = Timer(const Duration(milliseconds: 400), () => requote(mine));
+    }
   }
 
   Map<String, Object?> payload({bool preview = false}) => {
@@ -288,7 +312,8 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
         },
     ],
     'reason': reason.text.trim().isEmpty ? 'Đổi trả' : reason.text.trim(),
-    'received': preview && !receivedTouched ? 0 : parseVnd(received.text),
+    'received': preview ? 0 : tender,
+    if (customer.id != null) 'customer_id': customer.id,
     'method': method,
     'void_original': voidMode,
     if (customer.id == null && customer.name.trim().isNotEmpty) ...{
@@ -297,34 +322,33 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
     },
   };
 
-  Future<void> requote() async {
-    final mine = ++ticket;
-    if (quantities.values.every((q) => q <= 0)) return;
+  // Giá và công nợ cũ do máy chủ tính. Số khách đưa chỉ phân bổ phần
+  // chênh lệch thành tiền thu và nợ mới, không cần gửi lại sau mỗi phím.
+  Future<void> requote(int mine) async {
     try {
-      var data = await widget.client.post('/web/returns', {
+      final data = await widget.client.post('/web/returns', {
         ...payload(preview: true),
         'quote': true,
       });
-      var q = Map<String, Object?>.from(data['quote'] as Map);
-      if (!receivedTouched && intOf(q['cash_due']) > 0) {
-        received.text = '${q['cash_due']}';
-        data = await widget.client.post('/web/returns', {
-          ...payload(),
-          'quote': true,
-        });
-        q = Map<String, Object?>.from(data['quote'] as Map);
-      }
       if (!mounted || mine != ticket) return;
-      setState(() {
-        quote = q;
-        error = '';
-      });
+      final result = Map<String, Object?>.from(data['quote'] as Map);
+      quote = result;
+      if (due <= 0) {
+        amountEdited = false;
+        received.clear();
+      } else if (!amountEdited) {
+        received.text = '$due';
+      }
     } catch (e) {
-      if (mounted && mine == ticket) setState(() => error = friendlyError(e));
+      if (mounted && mine == ticket) error = friendlyError(e);
+    } finally {
+      if (mounted && mine == ticket) setState(() => quoting = false);
     }
   }
 
   Future<void> submit() async {
+    if (busy || quoting || invalidTender) return;
+    if (retryBody != null) return send(retryBody!);
     if (reason.text.trim().isEmpty) {
       setState(() => error = 'Nhập lý do đổi/trả.');
       return;
@@ -334,29 +358,66 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       setState(() => error = 'Chọn món trả và chờ tính toán xong.');
       return;
     }
+    final debt = due > 0 ? due - tender : 0;
+    if (debt > 0 && doc!['customer_id'] == null && customer.isEmpty) {
+      setState(() => error = 'Chọn khách hàng hoặc nhập tên khách để ghi nợ.');
+      return;
+    }
+    final body = {
+      ...payload(),
+      'expected_cash_due': due,
+      'expected_settlement': {...q, 'received': tender, 'new_debt': debt},
+    };
+    final summary = [
+      if (voidMode) 'Nhập lại hàng và hủy hóa đơn.',
+      if (intOf(q['debt_offset']) > 0)
+        'Trừ nợ cũ ${vnd(intOf(q['debt_offset']))}.',
+      if (intOf(q['refund']) > 0) 'Hoàn khách ${vnd(intOf(q['refund']))}.',
+      if (tender > 0) 'Thu thêm ${vnd(tender)}.',
+      if (debt > 0)
+        'Ghi nợ ${doc!['customer_name'] ?? customer.name} ${vnd(debt)}.',
+      if (due == 0 && intOf(q['refund']) == 0) 'Không thu hoặc hoàn tiền.',
+      'Không thể sửa sau khi lưu.',
+    ];
     if (!await confirmAction(
       context,
       title: voidMode ? 'Hủy hóa đơn?' : 'Xác nhận đổi/trả?',
-      message: voidMode
-          ? 'Hóa đơn bị hủy và hàng được nhập lại kho. Không thể hoàn tác.'
-          : 'Phiếu đổi/trả được ghi vào sổ kho và công nợ. Không thể sửa sau khi lưu.',
+      message: summary.join(' '),
       confirm: voidMode ? 'Hủy hóa đơn' : 'Lưu phiếu',
       danger: voidMode,
     )) {
       return;
     }
+    if (mounted && !busy) await send(body);
+  }
+
+  Future<void> send(Map<String, Object?> body) async {
     setState(() {
       busy = true;
       error = '';
     });
     try {
-      await widget.client.post('/web/returns', {
-        ...payload(),
-        'expected_cash_due': q['cash_due'],
-      });
+      final result = await widget.client.post('/web/returns', body);
+      if (result['document_id'] != body['id'] || result['code'] is! String) {
+        throw const FormatException();
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (!mounted) return;
+      if (e is CloudError &&
+          e.status >= 400 &&
+          e.status < 500 &&
+          e.status != 429 &&
+          e.status != 408 &&
+          e.code != 'INVALID_RESPONSE' &&
+          e.code != 'RETURN_CONFLICT') {
+        retryBody = null;
+        if (e.code == 'RETURN_CHANGED') changed();
+        error = friendlyError(e);
+      } else {
+        retryBody = body;
+        error = e is CloudError && e.code == 'RETURN_CONFLICT' ? e.message : 'Chưa xác nhận được phiếu. Kiểm tra lịch sử hoặc thử lại cùng phiếu.';
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -367,12 +428,19 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Chọn hàng đổi sang'),
+        insetPadding: const EdgeInsets.all(12),
         content: SizedBox(
           width: 520,
-          child: ProductPicker(
-            client: widget.client,
-            maxHeight: 360,
-            onPick: (r) => Navigator.pop(context, r),
+          child: SingleChildScrollView(
+            child: ProductPicker(
+              client: widget.client,
+              maxHeight: 360,
+              onPick: (r) {
+                if (ModalRoute.of(context)?.isCurrent == true) {
+                  Navigator.pop(context, r);
+                }
+              },
+            ),
           ),
         ),
         actions: [
@@ -383,14 +451,23 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
         ],
       ),
     );
-    if (row == null) return;
+    if (row == null || !mounted) return;
+    final matches = lines
+        .where(
+          (l) =>
+              row['product_id'] != null &&
+              l['product_id'] == row['product_id'] &&
+              (quantities[l['id']] ?? 0) > 0,
+        )
+        .toList();
+    final source = matches.length == 1 ? matches.single['id'] as String : null;
     final existing = replacements.where(
-      (r) => r.row['id'] == row['id'] && r.source == null,
+      (r) => r.row['id'] == row['id'] && r.source == source,
     );
     if (existing.isNotEmpty) {
       existing.first.quantity++;
     } else {
-      replacements.add(_Replacement(row, 1, null));
+      replacements.add(_Replacement(row, 1, source));
     }
     changed();
   }
@@ -418,243 +495,274 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
           style: voidMode
               ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
               : null,
-          onPressed: busy || q == null ? null : submit,
-          child: Text(voidMode ? 'Hủy hóa đơn' : 'Lưu phiếu'),
+          onPressed: busy || q == null || invalidTender ? null : submit,
+          child: Text(
+            retryBody != null
+                ? 'Thử lại cùng phiếu'
+                : voidMode
+                ? 'Hủy hóa đơn'
+                : 'Lưu phiếu',
+          ),
         ),
       ],
-      child: doc == null
-          ? const SizedBox(height: 80)
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (widget.canVoid && doc!['type'] == 'HD')
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Hủy cả hóa đơn'),
-                    subtitle: const Text(
-                      'Nhận lại toàn bộ hàng còn lại và hủy hóa đơn.',
-                    ),
-                    value: voidMode,
-                    onChanged: busy ? null : (v) => setState(() => setVoid(v)),
-                  ),
-                const Text(
-                  'Món khách trả lại',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                for (final l in lines)
-                  if (intOf(l['remaining']) > 0)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('${l['name']} · ${l['size']}/${l['color']}'),
-                      subtitle: Text(
-                        'Đã mua ${l['quantity']} · đã trả ${l['returned']} · giá ${vnd(intOf(l['unit_price']))}',
-                      ),
-                      trailing: voidMode
-                          ? Text('${quantities['${l['id']}'] ?? 0}')
-                          : _QuantityStepper(
-                              value: quantities['${l['id']}'] ?? 0,
-                              max: intOf(l['remaining']),
-                              onChanged: (v) {
-                                quantities['${l['id']}'] = v;
-                                changed();
-                              },
-                            ),
-                    ),
-                if (!voidMode) ...[
-                  const Divider(),
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Hàng đổi sang (nếu có)',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+      child: IgnorePointer(
+        ignoring: busy || retryBody != null,
+        child: ExcludeFocus(
+          excluding: busy || retryBody != null,
+          child: doc == null
+              ? const SizedBox(height: 80)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.canVoid && doc!['type'] == 'HD')
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Hủy cả hóa đơn'),
+                        subtitle: const Text(
+                          'Nhận lại toàn bộ hàng còn lại và hủy hóa đơn.',
                         ),
+                        value: voidMode,
+                        onChanged: busy
+                            ? null
+                            : (v) => setState(() => setVoid(v)),
                       ),
-                      TextButton.icon(
-                        onPressed: busy ? null : addReplacement,
-                        icon: const Icon(Icons.add),
-                        label: const Text('Thêm hàng đổi'),
-                      ),
-                    ],
-                  ),
-                  for (final r in replacements)
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
+                    const Text(
+                      'Món khách trả lại',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    for (final l in lines)
+                      if (intOf(l['remaining']) > 0)
+                        OperationRow(
                           title: Text(
-                            '${r.row['name']} · ${r.row['size']}/${r.row['color']}',
+                            '${l['name']} · ${l['size']}/${l['color']}',
                           ),
-                          subtitle: Text(vnd(intOf(r.row['price']))),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _QuantityStepper(
-                                value: r.quantity,
-                                max: 1000,
-                                min: 1,
-                                onChanged: (v) {
-                                  r.quantity = v;
-                                  changed();
-                                },
-                              ),
-                              IconButton(
-                                tooltip: 'Bỏ',
-                                onPressed: () {
-                                  replacements.remove(r);
-                                  changed();
-                                },
-                                icon: const Icon(Icons.close),
-                              ),
-                            ],
+                          subtitle: Text(
+                            'Đã mua ${l['quantity']} · đã trả ${l['returned']} · giá ${vnd(intOf(l['unit_price']))}',
                           ),
-                        ),
-                        if (selected.isNotEmpty)
-                          DropdownButtonFormField<String?>(
-                            initialValue: r.source,
-                            decoration: const InputDecoration(
-                              labelText: 'Đổi cho món nào (cùng sản phẩm khác size: tính theo giá đã mua)',
-                              isDense: true,
-                            ),
-                            items: [
-                              const DropdownMenuItem(
-                                value: null,
-                                child: Text(
-                                  'Mua thêm, tính theo giá bán hiện tại',
+                          trailing: voidMode
+                              ? Text('${quantities['${l['id']}'] ?? 0}')
+                              : _QuantityStepper(
+                                  value: quantities['${l['id']}'] ?? 0,
+                                  max: intOf(l['remaining']),
+                                  onChanged: (v) {
+                                    quantities['${l['id']}'] = v;
+                                    changed();
+                                  },
                                 ),
-                              ),
-                              for (final l in selected)
-                                DropdownMenuItem(
-                                  value: '${l['id']}',
-                                  child: Text(
-                                    '${l['name']} ${l['size']}/${l['color']}',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                            ],
-                            onChanged: (v) {
-                              r.source = v;
-                              changed();
-                            },
-                          ),
-                        const SizedBox(height: 8),
-                      ],
-                    ),
-                ],
-                const Divider(),
-                TextField(
-                  controller: reason,
-                  maxLength: 200,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Lý do đổi/trả (bắt buộc)',
-                  ),
-                ),
-                if (doc!['customer_id'] == null)
-                  CustomerPicker(
-                    client: widget.client,
-                    choice: customer,
-                    onChanged: changed,
-                  ),
-                if (q != null) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.primarySoft,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Column(
-                      children: [
-                        KeyValue(
-                          'Giá trị hàng trả lại',
-                          vnd(intOf(q['returned_value'])),
                         ),
-                        if (intOf(q['replacement_value']) > 0)
-                          KeyValue(
-                            'Giá trị hàng đổi sang',
-                            vnd(intOf(q['replacement_value'])),
-                          ),
-                        if (intOf(q['debt_offset']) > 0)
-                          KeyValue(
-                            'Trừ vào công nợ cũ',
-                            vnd(intOf(q['debt_offset'])),
-                          ),
-                        if (intOf(q['refund']) > 0)
-                          KeyValue(
-                            'Hoàn tiền cho khách',
-                            vnd(intOf(q['refund'])),
-                            bold: true,
-                          ),
-                        if (intOf(q['cash_due']) > 0)
-                          KeyValue(
-                            'Khách cần trả thêm',
-                            vnd(intOf(q['cash_due'])),
-                            bold: true,
-                          ),
-                        if (intOf(q['new_debt']) > 0)
-                          KeyValue(
-                            'Ghi nợ mới',
-                            vnd(intOf(q['new_debt'])),
-                            bold: true,
-                          ),
-                        if (intOf(q['cash_due']) == 0 &&
-                            intOf(q['refund']) == 0)
-                          const KeyValue(
-                            'Chênh lệch',
-                            'Không phải thu/hoàn tiền',
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (intOf(q['cash_due']) > 0 || intOf(q['refund']) > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    if (!voidMode) ...[
+                      const Divider(),
+                      Row(
                         children: [
-                          if (intOf(q['cash_due']) > 0)
-                            Expanded(
-                              child: MoneyField(
-                                controller: received,
-                                label: 'Khách trả thêm',
-                                onChanged: (_) {
-                                  receivedTouched = true;
-                                  changed();
-                                },
-                              ),
+                          const Expanded(
+                            child: Text(
+                              'Hàng đổi sang (nếu có)',
+                              style: TextStyle(fontWeight: FontWeight.w700),
                             ),
-                          if (intOf(q['cash_due']) > 0)
-                            const SizedBox(width: 12),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: method,
-                              decoration: const InputDecoration(
-                                labelText: 'Hình thức',
-                              ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'cash',
-                                  child: Text('Tiền mặt'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'bank',
-                                  child: Text('Chuyển khoản'),
-                                ),
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => method = v ?? 'cash'),
-                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: busy ? null : addReplacement,
+                            icon: const Icon(Icons.add),
+                            label: const Text('Thêm hàng đổi'),
                           ),
                         ],
                       ),
+                      for (final r in replacements)
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            OperationRow(
+                              title: Text(
+                                '${r.row['name']} · ${r.row['size']}/${r.row['color']}',
+                              ),
+                              subtitle: Text(vnd(intOf(r.row['price']))),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _QuantityStepper(
+                                    value: r.quantity,
+                                    max: 1000,
+                                    min: 1,
+                                    onChanged: (v) {
+                                      r.quantity = v;
+                                      changed();
+                                    },
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Bỏ',
+                                    onPressed: () {
+                                      replacements.remove(r);
+                                      changed();
+                                    },
+                                    icon: const Icon(Icons.close),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (selected.isNotEmpty)
+                              DropdownButtonFormField<String?>(
+                                key: ValueKey((r, r.source)),
+                                initialValue: r.source,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Cách tính giá đổi',
+                                  isDense: true,
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: null,
+                                    child: Text(
+                                      'Theo giá bán hiện tại',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  for (final l in selected.where(
+                                    (l) =>
+                                        l['product_id'] != null &&
+                                        l['product_id'] == r.row['product_id'],
+                                  ))
+                                    DropdownMenuItem(
+                                      value: '${l['id']}',
+                                      child: Text(
+                                        'Giá đã mua · ${l['size']}/${l['color']}',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (v) {
+                                  r.source = v;
+                                  changed();
+                                },
+                              ),
+                            const SizedBox(height: 8),
+                          ],
+                        ),
+                    ],
+                    const Divider(),
+                    TextField(
+                      controller: reason,
+                      maxLength: 200,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Lý do đổi/trả (bắt buộc)',
+                      ),
                     ),
-                ],
-              ],
-            ),
+                    if (doc!['customer_id'] == null)
+                      CustomerPicker(
+                        client: widget.client,
+                        choice: customer,
+                        onChanged: () => setState(() => error = ''),
+                      ),
+                    if (quoting) const Text('Đang tính chênh lệch…'),
+                    if (!quoting && q == null && selected.isNotEmpty)
+                      TextButton(
+                        onPressed: changed,
+                        child: const Text('Tính lại chênh lệch'),
+                      ),
+                    if (q != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          children: [
+                            KeyValue(
+                              'Giá trị hàng trả lại',
+                              vnd(intOf(q['returned_value'])),
+                            ),
+                            if (intOf(q['replacement_value']) > 0)
+                              KeyValue(
+                                'Giá trị hàng đổi sang',
+                                vnd(intOf(q['replacement_value'])),
+                              ),
+                            if (intOf(q['debt_offset']) > 0)
+                              KeyValue(
+                                'Trừ vào công nợ cũ',
+                                vnd(intOf(q['debt_offset'])),
+                              ),
+                            if (intOf(q['refund']) > 0)
+                              KeyValue(
+                                'Hoàn tiền cho khách',
+                                vnd(intOf(q['refund'])),
+                                bold: true,
+                              ),
+                            if (intOf(q['cash_due']) > 0)
+                              KeyValue(
+                                'Khách cần trả thêm',
+                                vnd(intOf(q['cash_due'])),
+                                bold: true,
+                              ),
+                            if (due > tender && !invalidTender)
+                              KeyValue(
+                                'Ghi nợ mới',
+                                vnd(due - tender),
+                                bold: true,
+                              ),
+                            if (intOf(q['cash_due']) == 0 &&
+                                intOf(q['refund']) == 0)
+                              const KeyValue(
+                                'Chênh lệch',
+                                'Không phải thu/hoàn tiền',
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (intOf(q['cash_due']) > 0 || intOf(q['refund']) > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (intOf(q['cash_due']) > 0)
+                                Expanded(
+                                  child: MoneyField(
+                                    controller: received,
+                                    label: 'Khách trả thêm',
+                                    onChanged: (_) => setState(() {
+                                      amountEdited = true;
+                                      error = '';
+                                    }),
+                                  ),
+                                ),
+                              if (intOf(q['cash_due']) > 0)
+                                const SizedBox(width: 12),
+                              Expanded(
+                                child: DropdownButtonFormField<String>(
+                                  initialValue: method,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Hình thức',
+                                  ),
+                                  items: const [
+                                    DropdownMenuItem(
+                                      value: 'cash',
+                                      child: Text('Tiền mặt'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'bank',
+                                      child: Text('Chuyển khoản'),
+                                    ),
+                                  ],
+                                  onChanged: (v) =>
+                                      setState(() => method = v ?? 'cash'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (invalidTender)
+                        const InlineMessage(
+                          'Tiền nhận vượt chênh lệch cần thu.',
+                          tone: Tone.danger,
+                        ),
+                    ],
+                  ],
+                ),
+        ),
+      ),
     );
   }
 }

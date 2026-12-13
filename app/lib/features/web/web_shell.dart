@@ -39,9 +39,52 @@ import 'web_tailoring_page.dart';
 import 'web_tailoring_rules_page.dart';
 import 'web_transfers_page.dart';
 
+enum _Tab {
+  home('Tổng quan'),
+  sales('Bán hàng'),
+  invoices('Hóa đơn'),
+  customers('Khách hàng'),
+  holds('Giữ hàng'),
+  returns('Đổi trả'),
+  tailoring('May riêng'),
+  inventory('Kho hàng'),
+  schools('Trường học'),
+  combos('Combo'),
+  transfers('Chuyển kho'),
+  debt('Công nợ'),
+  reports('Báo cáo'),
+  catalog('Sản phẩm'),
+  employees('Nhân viên'),
+  attendance('Chấm công'),
+  payroll('Lương'),
+  devices('Cửa hàng và máy'),
+  audit('Nhật ký hoạt động'),
+  usage('Giới hạn sử dụng'),
+  prices('Bảng giá & khuyến mãi'),
+  sizes('Bảng size'),
+  fees('Phụ thu may'),
+  labels('In tem mã vạch'),
+  bank('Tài khoản & QR'),
+  backup('Sao lưu & dữ liệu'),
+  password('Đổi mật khẩu');
+
+  const _Tab(this.label);
+  final String label;
+}
+
+List<_Tab> _favorites(Role role) => switch (role) {
+  Role.owner => const [_Tab.home, _Tab.reports, _Tab.inventory],
+  Role.manager => const [_Tab.home, _Tab.sales, _Tab.inventory],
+  Role.cashier => const [_Tab.sales, _Tab.invoices, _Tab.holds],
+  Role.warehouse => const [_Tab.inventory, _Tab.transfers, _Tab.holds],
+  Role.accountant => const [_Tab.debt, _Tab.reports, _Tab.payroll],
+};
+
 class _Page {
-  const _Page(this.group, this.icon, this.title, this.hint, this.build);
-  final String group, title, hint;
+  const _Page(this.group, this.icon, this.id, this.hint, this.build);
+  final String group, hint;
+  final _Tab id;
+  String get title => id.label;
   final IconData icon;
   final Widget Function() build;
 }
@@ -56,16 +99,18 @@ class WebWorkspace extends StatefulWidget {
 
 class _WebWorkspaceState extends State<WebWorkspace>
     with WidgetsBindingObserver {
-  // Giữ theo tiêu đề để danh sách quyền thay đổi không mở nhầm trang.
-  String? selected;
+  _Tab selected = _Tab.home;
   bool passwordReminderHidden = false;
   late final hub = WebDataHub(
     widget.session.api,
     homeStore: widget.session.storeId,
   );
-  final pageCache = <String, Widget>{};
+  final pageCache = <_Tab, Widget>{};
   // Phiếu giữ hàng đang giao ở trang Bán hàng (null: bán lẻ bình thường).
   String? posReservation;
+  final retailKey = GlobalKey();
+  final deliveryKey = GlobalKey();
+  bool retailOpened = false, submitting = false;
 
   @override
   void initState() {
@@ -118,45 +163,55 @@ class _WebWorkspaceState extends State<WebWorkspace>
     );
   }
 
+  List<_Page> priorities(List<_Page> pages) {
+    final role = Role.values.byName(widget.session.user!['role'] as String);
+    return [
+      for (final id in _favorites(role))
+        for (final page in pages)
+          if (page.id == id) page,
+    ];
+  }
+
   List<_Page> buildPages() {
     final s = widget.session;
     return [
       _Page(
         'Tổng quan',
         Icons.dashboard_outlined,
-        'Tổng quan',
+        _Tab.home,
         'Tình hình hôm nay',
         () => DashboardPage(
           hub: hub,
           userName: '${s.user!['name']}',
           hasReports: s.can(Permission.reports),
           shortcuts: [
-            for (final p in buildPages().skip(1))
-              if (p.group != 'Tài khoản')
-                (icon: p.icon, title: p.title, hint: p.hint),
+            for (final p in priorities(buildPages()))
+              if (p.id != _Tab.home)
+                (
+                  icon: p.icon,
+                  title: p.title,
+                  hint: p.hint,
+                  open: () => open(p.id),
+                ),
           ],
-          onOpen: open,
         ),
       ),
       if (s.can(Permission.sell)) ...[
         _Page(
           'Bán hàng',
           Icons.point_of_sale,
-          'Bán hàng',
+          _Tab.sales,
           'Lập hóa đơn cho khách tại quầy',
           () => WebPosPage(
             api: s.api,
-            reservationId: posReservation,
-            onDelivered: () => setState(() {
-              posReservation = null;
-              pageCache.remove('Bán hàng');
-            }),
+            key: retailKey,
+            onSubmitting: (v) => submitting = v,
           ),
         ),
         _Page(
           'Bán hàng',
           Icons.receipt_outlined,
-          'Hóa đơn',
+          _Tab.invoices,
           'Tra cứu, thu nợ, hủy hóa đơn',
           () => WebInvoicesPage(
             api: s.api,
@@ -168,7 +223,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Bán hàng',
           Icons.people_outline,
-          'Khách hàng',
+          _Tab.customers,
           'Danh sách khách và công nợ',
           () => WebCustomersPage(
             api: s.api,
@@ -180,7 +235,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Bán hàng',
           Icons.bookmark_border,
-          'Giữ hàng',
+          _Tab.holds,
           'Giữ hàng cho khách đến lấy',
           () => WebReservationsPage(
             api: s.api,
@@ -192,7 +247,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Bán hàng',
           Icons.assignment_return_outlined,
-          'Đổi trả',
+          _Tab.returns,
           'Trả hàng, đổi size, hoàn tiền',
           () => WebReturnsPage(
             api: s.api,
@@ -203,7 +258,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Bán hàng',
           Icons.content_cut,
-          'May riêng',
+          _Tab.tailoring,
           'Đơn may, tiền cọc, hẹn trả',
           () => WebTailoringPage(
             api: s.api,
@@ -215,7 +270,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Bán hàng',
           Icons.content_cut,
-          'May riêng',
+          _Tab.tailoring,
           'Đơn may và hẹn trả',
           () => tailoringPage(hub),
         ),
@@ -223,7 +278,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Kinh doanh',
           Icons.inventory_2_outlined,
-          'Kho hàng',
+          _Tab.inventory,
           'Tồn kho, nhập hàng, điều chỉnh',
           () => WebStockPage(api: s.api, canWrite: true),
         )
@@ -231,7 +286,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Kinh doanh',
           Icons.inventory_2_outlined,
-          'Kho hàng',
+          _Tab.inventory,
           'Còn bao nhiêu hàng',
           () => stockPage(hub),
         ),
@@ -239,7 +294,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Danh mục',
           Icons.school_outlined,
-          'Trường học',
+          _Tab.schools,
           'Trường, lớp, học sinh',
           () => WebSchoolsPage(api: s.api, canEdit: s.can(Permission.catalog)),
         ),
@@ -247,7 +302,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Danh mục',
           Icons.inventory_outlined,
-          'Combo',
+          _Tab.combos,
           'Bộ đồng phục bán theo một giá',
           () => WebCombosPage(api: s.api, canEdit: s.can(Permission.catalog)),
         ),
@@ -255,7 +310,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Kinh doanh',
           Icons.local_shipping_outlined,
-          'Chuyển kho',
+          _Tab.transfers,
           'Gửi và nhận hàng giữa cửa hàng',
           () => WebTransfersPage(api: s.api),
         ),
@@ -263,7 +318,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Kinh doanh',
           Icons.account_balance_wallet_outlined,
-          'Công nợ',
+          _Tab.debt,
           'Khách còn nợ, thu tiền',
           () => WebDebtsPage(api: s.api),
         )
@@ -271,7 +326,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Kinh doanh',
           Icons.receipt_long_outlined,
-          'Công nợ',
+          _Tab.debt,
           'Khách còn nợ, nợ quá hạn',
           () => debtPage(hub),
         ),
@@ -279,7 +334,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Kinh doanh',
           Icons.bar_chart,
-          'Báo cáo',
+          _Tab.reports,
           'Doanh thu, lãi, xuất Excel/PDF',
           () => OnlineReportsPage(
             api: s.api,
@@ -291,7 +346,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Danh mục',
           Icons.checkroom,
-          'Sản phẩm',
+          _Tab.catalog,
           'Giá, size, màu, ngừng bán',
           () => WebCatalogPage(
             api: s.api,
@@ -304,7 +359,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Nhân sự',
           Icons.people_outline,
-          'Nhân viên',
+          _Tab.employees,
           'Tài khoản và quyền',
           () => EmployeesPage.online(api: s.api),
         ),
@@ -312,7 +367,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Nhân sự',
           Icons.how_to_reg_outlined,
-          'Chấm công',
+          _Tab.attendance,
           'Ghi công từng ngày cho nhân viên',
           () => WebAttendancePage(api: s.api),
         ),
@@ -320,7 +375,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Nhân sự',
           Icons.account_balance_wallet_outlined,
-          'Lương',
+          _Tab.payroll,
           'Dự tính và lịch sử lương',
           () => WebPayrollPage(api: s.api),
         ),
@@ -328,7 +383,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Hệ thống',
           Icons.store_outlined,
-          'Cửa hàng và máy',
+          _Tab.devices,
           'Chi nhánh, trình duyệt, máy bán hàng',
           () => ManagementPage.online(api: s.api, deviceId: s.deviceId),
         ),
@@ -336,7 +391,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Hệ thống',
           Icons.manage_search,
-          'Nhật ký hoạt động',
+          _Tab.audit,
           'Ai đã làm gì, lúc nào',
           () => CloudAuditPage(
             api: s.api,
@@ -348,7 +403,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Hệ thống',
           Icons.data_usage,
-          'Giới hạn sử dụng',
+          _Tab.usage,
           'Mức dùng dịch vụ trong ngày',
           () => CloudUsagePage(api: s.api),
         ),
@@ -356,7 +411,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Danh mục',
           Icons.sell_outlined,
-          'Bảng giá & khuyến mãi',
+          _Tab.prices,
           'Giá riêng cho trường, đại lý, ưu đãi',
           () => WebPricingPage(api: s.api, canEdit: s.can(Permission.catalog)),
         ),
@@ -366,7 +421,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Danh mục',
           Icons.straighten_outlined,
-          'Bảng size',
+          _Tab.sizes,
           'Gợi ý size theo chiều cao, cân nặng',
           () => WebSizesPage(api: s.api, canEdit: s.can(Permission.catalog)),
         ),
@@ -374,7 +429,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Danh mục',
           Icons.content_cut_outlined,
-          'Phụ thu may',
+          _Tab.fees,
           'Cách tính tiền công may riêng',
           () => WebTailoringRulesPage(api: s.api, canEdit: true),
         ),
@@ -382,7 +437,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Danh mục',
           Icons.qr_code_2_outlined,
-          'In tem mã vạch',
+          _Tab.labels,
           'Tem giá, mã vạch cho từng mặt hàng',
           () => WebLabelsPage(api: s.api),
         ),
@@ -390,7 +445,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Hệ thống',
           Icons.qr_code_2,
-          'Tài khoản & QR',
+          _Tab.bank,
           'Tài khoản ngân hàng, QR chuyển khoản',
           () => WebBankPage(api: s.api),
         ),
@@ -398,34 +453,44 @@ class _WebWorkspaceState extends State<WebWorkspace>
         _Page(
           'Hệ thống',
           Icons.cloud_download_outlined,
-          'Sao lưu & dữ liệu',
+          _Tab.backup,
           'Tình trạng dữ liệu, tải bản xuất',
           () => WebBackupPage(api: s.api),
         ),
       _Page(
         'Tài khoản',
         Icons.key_outlined,
-        'Đổi mật khẩu',
+        _Tab.password,
         'Đổi mật khẩu đăng nhập',
         () => WebPasswordPage(session: s),
       ),
     ];
   }
 
-  void open(String title) => setState(() {
-    // Mở Bán hàng từ menu: bán lẻ mới, bỏ phiếu giữ đang giao dở.
-    if (title == 'Bán hàng' && posReservation != null) {
-      posReservation = null;
-      pageCache.remove('Bán hàng');
-    }
-    selected = title;
-  });
+  void open(_Tab id) {
+    if (submitting) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      if (id == _Tab.sales) retailOpened = true;
+      selected = id;
+    });
+  }
 
-  void deliver(String reservationId) => setState(() {
-    posReservation = reservationId;
-    pageCache.remove('Bán hàng');
-    selected = 'Bán hàng';
-  });
+  void deliver(String reservationId) {
+    if (submitting) return;
+    if (posReservation != null && posReservation != reservationId) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Hãy hoàn tất hoặc quay lại phiếu đang giao trước.'),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      posReservation = reservationId;
+      selected = _Tab.sales;
+    });
+  }
 
   String roleLabel(Object? role) {
     final value = Role.values.where((r) => r.name == role);
@@ -433,6 +498,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
   }
 
   Future<void> confirmLogout() async {
+    if (submitting) return;
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -481,9 +547,9 @@ class _WebWorkspaceState extends State<WebWorkspace>
                 ),
                 leading: Icon(page.icon),
                 title: Text(page.title),
-                selected: page.title == current.title,
+                selected: page.id == current.id,
                 onTap: () {
-                  open(page.title);
+                  open(page.id);
                   if (sheet) Navigator.pop(context);
                 },
               ),
@@ -499,7 +565,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
       tooltip: 'Tài khoản',
       offset: const Offset(0, 48),
       onSelected: (value) {
-        if (value == 'password') open('Đổi mật khẩu');
+        if (value == 'password') open(_Tab.password);
         if (value == 'logout') confirmLogout();
       },
       itemBuilder: (context) => [
@@ -564,16 +630,18 @@ class _WebWorkspaceState extends State<WebWorkspace>
   Widget build(BuildContext context) {
     final s = widget.session;
     final pages = buildPages();
-    final found = pages.indexWhere((p) => p.title == selected);
+    final found = pages.indexWhere((p) => p.id == selected);
     final index = found < 0 ? 0 : found;
     final current = pages[index];
     final showReminder =
         s.user!['must_change_password'] == true &&
         !passwordReminderHidden &&
-        current.title != 'Đổi mật khẩu';
+        current.id != _Tab.password;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 900;
+        // Giữ đủ chỗ cho cả giỏ và danh sách hàng trên máy tính bảng ngang.
+        final wide =
+            constraints.maxWidth >= (current.id == _Tab.sales ? 1100 : 900);
         final content = Column(
           children: [
             if (showReminder)
@@ -583,30 +651,75 @@ class _WebWorkspaceState extends State<WebWorkspace>
                   'Bạn đang dùng mật khẩu ban đầu.',
                   tone: Tone.warning,
                   action: TextButton(
-                    onPressed: () => open('Đổi mật khẩu'),
+                    onPressed: () => open(_Tab.password),
                     child: const Text('Đổi ngay'),
                   ),
                   onClose: () => setState(() => passwordReminderHidden = true),
                 ),
               ),
             Expanded(
-              child: KeyedSubtree(
-                key: ValueKey(current.title),
-                child: pageCache[current.title] ??= current.build(),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (retailOpened && s.can(Permission.sell))
+                    Visibility(
+                      visible:
+                          current.id == _Tab.sales && posReservation == null,
+                      maintainState: true,
+                      child: pageCache[_Tab.sales] ??= pages
+                          .firstWhere((p) => p.id == _Tab.sales)
+                          .build(),
+                    ),
+                  if (posReservation != null && s.can(Permission.sell))
+                    Visibility(
+                      visible: current.id == _Tab.sales,
+                      maintainState: true,
+                      child: WebPosPage(
+                        key: deliveryKey,
+                        api: s.api,
+                        reservationId: posReservation,
+                        onSubmitting: (v) => submitting = v,
+                        onDelivered: () => setState(() {
+                          posReservation = null;
+                          retailOpened = true;
+                        }),
+                      ),
+                    ),
+                  if (current.id != _Tab.sales)
+                    WorkspaceTitle(
+                      title: current.title,
+                      key: ValueKey(current.id),
+                      child: pageCache[current.id] ??= current.build(),
+                    ),
+                ],
               ),
             ),
           ],
         );
         final appBar = AppBar(
           titleSpacing: wide ? 24 : null,
-          title: Text(current.title, overflow: TextOverflow.ellipsis),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(current.title, overflow: TextOverflow.ellipsis),
+              Text(
+                'Quầy · ${s.storeId}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, color: AppColors.muted),
+              ),
+            ],
+          ),
           actions: [accountMenu(s), const SizedBox(width: 8)],
         );
-        if (wide) {
-          return Scaffold(
-            appBar: appBar,
-            body: Row(
-              children: [
+        final main = priorities(pages);
+        final position = main.indexWhere((page) => page.id == current.id);
+        final navIndex = position < 0 ? main.length : position;
+        return Scaffold(
+          appBar: appBar,
+          body: Row(
+            children: [
+              if (wide) ...[
                 SizedBox(
                   width: 264,
                   child: Material(
@@ -615,48 +728,53 @@ class _WebWorkspaceState extends State<WebWorkspace>
                   ),
                 ),
                 const VerticalDivider(width: 1),
-                Expanded(child: content),
               ],
-            ),
-          );
-        }
-        final main = pages.take(3).toList();
-        final navIndex = index < main.length ? index : main.length;
-        return Scaffold(
-          appBar: appBar,
-          body: content,
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: navIndex,
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            onDestinationSelected: (i) {
-              if (i < main.length) {
-                open(main[i].title);
-              } else {
-                showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  showDragHandle: true,
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.8,
-                  ),
-                  builder: (context) =>
-                      SafeArea(child: navList(pages, current, sheet: true)),
-                );
-              }
-            },
-            destinations: [
-              for (final p in main)
-                NavigationDestination(
-                  icon: Icon(p.icon),
-                  selectedIcon: Icon(p.icon, color: AppColors.primaryDark),
-                  label: p.title,
-                ),
-              const NavigationDestination(
-                icon: Icon(Icons.menu),
-                label: 'Menu',
+              Expanded(
+                key: const ValueKey('workspace-content'),
+                child: content,
               ),
             ],
           ),
+          bottomNavigationBar:
+              wide || MediaQuery.viewInsetsOf(context).bottom > 0
+              ? null
+              : NavigationBar(
+                  height: 68,
+                  selectedIndex: navIndex,
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  onDestinationSelected: (i) {
+                    if (i < main.length) {
+                      open(main[i].id);
+                    } else {
+                      showModalBottomSheet<void>(
+                        context: context,
+                        isScrollControlled: true,
+                        showDragHandle: true,
+                        constraints: BoxConstraints(
+                          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+                        ),
+                        builder: (context) => SafeArea(
+                          child: navList(pages, current, sheet: true),
+                        ),
+                      );
+                    }
+                  },
+                  destinations: [
+                    for (final p in main)
+                      NavigationDestination(
+                        icon: Icon(p.icon),
+                        selectedIcon: Icon(
+                          p.icon,
+                          color: AppColors.primaryDark,
+                        ),
+                        label: p.title,
+                      ),
+                    const NavigationDestination(
+                      icon: Icon(Icons.menu),
+                      label: 'Menu',
+                    ),
+                  ],
+                ),
         );
       },
     );

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/sync/cloud_api.dart';
+import '../../core/format.dart';
 import 'audit_page.dart' show actionLabels;
 import '../../core/friendly_error.dart';
 import '../../core/ui/app_theme.dart';
@@ -33,8 +34,8 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
   String action = '', severity = '', cursor = '', error = '';
   String loadedFilter = '';
   bool busy = false, more = false, owner = false;
-  DateTime from = DateTime.now().subtract(const Duration(days: 7)),
-      to = DateTime.now();
+  late DateTime to = DateTime.now().toUtc().add(const Duration(hours: 7));
+  late DateTime from = to.subtract(const Duration(days: 7));
   String day(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   @override
@@ -130,7 +131,7 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
     children: [
       const PageHeader(
         title: 'Nhật ký hoạt động',
-        subtitle: 'Ai đã làm gì và lúc nào. Chỉ xem được, không sửa hay xóa. Mỗi lần xem tối đa 31 ngày.',
+        subtitle: 'Giờ Việt Nam · Mỗi lần xem tối đa 31 ngày. Chọn một dòng để xem chi tiết.',
       ),
       SectionCard(
         child: Wrap(
@@ -162,7 +163,7 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
             OutlinedButton.icon(
               onPressed: busy ? null : dates,
               icon: const Icon(Icons.date_range_outlined),
-              label: Text('${day(from)} - ${day(to)}'),
+              label: Text('${formatDate(day(from))} - ${formatDate(day(to))}'),
             ),
             SizedBox(
               width: 240,
@@ -262,7 +263,7 @@ class _CloudAuditPageState extends State<CloudAuditPage> {
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 subtitle: Text(
-                  '${r['client_time']}\n${r['user_id'] ?? 'Hệ thống'} · ${r['store_id']}',
+                  '${formatDateTime(r['client_time'])}\n${r['user_id'] ?? 'Hệ thống'} · ${r['store_id']}',
                 ),
                 children: [
                   Padding(

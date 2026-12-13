@@ -174,13 +174,14 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
             children: [
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0) const Divider(height: 1),
-                ListTile(
+                OperationRow(
                   title: Text('${rows[i]['code']}'),
                   subtitle: Text(
                     '${rows[i]['customer_name'] ?? 'Khách lẻ'} · ${dayText(rows[i]['issued_at'])}',
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  trailing: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    runSpacing: 6,
                     children: [
                       badge(rows[i]),
                       const SizedBox(width: 12),

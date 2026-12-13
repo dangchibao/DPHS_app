@@ -13,6 +13,14 @@ export async function auditStatement(
   reason: string,
   changes: Record<string, unknown> = {},
   documentCode: string | null = null,
+  catalogEntity?:
+    | "school"
+    | "class"
+    | "student"
+    | "combo"
+    | "commercial_rule"
+    | "size_rule"
+    | "tailoring_rule",
 ): Promise<D1PreparedStatement> {
   changes = redactAuditChanges(changes, action);
   const previousLog = await db
@@ -48,17 +56,19 @@ export async function auditStatement(
           .bind(actor.store_id, entity)
           .first<{ code: string }>()
       : null;
-  const entityType = action.startsWith("AUDIT_ARCHIVE_")
-    ? "audit_archive"
-    : action === "PRODUCT_WEB_SAVE"
-      ? "variant"
-      : documentAction
-        ? "document"
-        : action.startsWith("DEVICE_")
-          ? "device"
-          : action.startsWith("STORE_")
-            ? "store"
-            : "user";
+  const entityType =
+    catalogEntity ??
+    (action.startsWith("AUDIT_ARCHIVE_")
+      ? "audit_archive"
+      : action === "PRODUCT_WEB_SAVE"
+        ? "variant"
+        : documentAction
+          ? "document"
+          : action.startsWith("DEVICE_")
+            ? "device"
+            : action.startsWith("STORE_")
+              ? "store"
+              : "user");
   const payload = {
     id,
     store_id: actor.store_id,

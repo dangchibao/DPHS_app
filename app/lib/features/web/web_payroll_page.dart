@@ -310,6 +310,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
                       value: e['id'] as String,
                       child: Text(
                         '${e['display_name']}${e['active'] == 0 ? ' · Ngừng làm' : ''}',
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                 ],
@@ -328,10 +329,18 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
               child: TextField(
                 controller: month,
                 enabled: !busy,
+                onChanged: (_) {
+                  if (quote != null || rows.isNotEmpty) {
+                    setState(() {
+                      quote = null;
+                      rows = [];
+                    });
+                  }
+                },
                 decoration: const InputDecoration(
                   labelText: 'Kỳ lương',
                   hintText: '2026-11',
-                  helperText: 'Năm-tháng',
+                  helperText: 'Năm-tháng, ví dụ 2026-11',
                 ),
               ),
             ),

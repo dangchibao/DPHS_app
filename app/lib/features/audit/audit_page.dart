@@ -21,6 +21,7 @@ const actionLabels = {
   'BANK_ACCOUNT_SYNC': 'Tiếp nhận cấu hình chuyển khoản',
   'COMBO_SAVE': 'Cập nhật giá / thành phần combo',
   'COMMERCIAL_SAVE': 'Cập nhật bảng giá / khuyến mãi',
+  'SIZE_RULE_SAVE': 'Cập nhật bảng size',
   'DEALER_SAVE': 'Cập nhật đại lý',
   'TAILOR_RULE_SAVE': 'Cập nhật phụ thu may',
   'TAILOR_CREATE': 'Nhận đơn may riêng',

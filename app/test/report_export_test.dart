@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:xml/xml.dart';
 import 'package:ngoc_thanh_pos/core/export/report_export.dart';
 import 'package:ngoc_thanh_pos/core/export/xlsx_export.dart';
 import 'package:ngoc_thanh_pos/features/pos/sales_service.dart';
@@ -30,7 +32,24 @@ void main() {
         table.excelRows(),
         moneyColumns: table.moneyColumns,
       );
-      expect(xlsx.take(2), [80, 75]);
+      final workbook = ZipDecoder().decodeBytes(xlsx, verify: true);
+      final sheet = XmlDocument.parse(
+        utf8.decode(workbook.findFile('xl/worksheets/sheet1.xml')!.content),
+      );
+      final exported = sheet
+          .findAllElements('row')
+          .map(
+            (row) =>
+                row.findElements('c').map((cell) => cell.innerText).toList(),
+          )
+          .toList();
+      expect(exported.first, table.headers);
+      expect(exported[1][2], '190000');
+      expect(exported.skip(1), [
+        for (final row in table.excelRows())
+          [for (final value in row) value?.toString() ?? ''],
+      ]);
+      expect(sheet.findAllElements('f'), isEmpty);
       final pdf = await buildReportPdf(
         'NT-CN01 · Sản phẩm/lãi gộp · 2026-11-01 đến 2026-11-15',
         table.headers,
@@ -50,11 +69,15 @@ void main() {
       expect(ascii.decode(pdf.take(5).toList()), '%PDF-');
       expect(safeReportFilename('Trường A/B: báo cáo'), 'Trường A_B_ báo cáo');
       if (const bool.fromEnvironment('WRITE_REPORT_QA')) {
-        final directory = Directory('../artifacts/output/pdf');
+        const root = String.fromEnvironment(
+          'REPORT_QA_DIR',
+          defaultValue: '../artifacts',
+        );
+        final directory = Directory('$root/output/pdf');
         await directory.create(recursive: true);
         await File('${directory.path}/bao-cao-lai-gop-mau.pdf')
             .writeAsBytes(pdf);
-        await File('../artifacts/bao-cao-lai-gop-mau.xlsx').writeAsBytes(xlsx);
+        await File('$root/bao-cao-lai-gop-mau.xlsx').writeAsBytes(xlsx);
       }
     },
   );

@@ -226,11 +226,26 @@ class _VariantTile extends StatelessWidget {
           ],
         ),
       ),
-      trailing: IconButton(
-        tooltip: 'Thêm biến thể cùng sản phẩm',
-        onPressed: onAdd,
-        icon: const Icon(Icons.add_circle_outline),
-      ),
+      trailing: MediaQuery.sizeOf(context).width < 780
+          ? PopupMenuButton<String>(
+              tooltip: 'Thao tác sản phẩm',
+              onSelected: (value) => value == 'edit' ? onEdit() : onAdd(),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'edit', child: Text('Sửa')),
+                PopupMenuItem(value: 'add', child: Text('Thêm size/màu')),
+              ],
+            )
+          : Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton(onPressed: onEdit, child: const Text('Sửa')),
+                TextButton.icon(
+                  onPressed: onAdd,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Thêm size/màu'),
+                ),
+              ],
+            ),
     );
   }
 }

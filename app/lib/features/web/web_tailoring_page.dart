@@ -49,6 +49,7 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
   bool busy = false;
   String error = '';
   int? status;
+  bool lateOnly = false;
 
   @override
   void initState() {
@@ -105,9 +106,20 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
 
   @override
   Widget build(BuildContext context) {
+    final today = DateTime.now()
+        .toUtc()
+        .add(const Duration(hours: 7))
+        .toIso8601String()
+        .substring(0, 10);
+    bool late(Map<String, Object?> r) =>
+        intOf(r['status']) != 3 &&
+        '${r['due_date'] ?? ''}'.isNotEmpty &&
+        '${r['due_date']}'.compareTo(today) < 0;
     final shown = [
       for (final r in rows)
-        if (status == null || intOf(r['status']) == status) r,
+        if ((!lateOnly || late(r)) &&
+            (status == null || intOf(r['status']) == status))
+          r,
     ];
     return PageBody(
       children: [
@@ -143,11 +155,22 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
                 onPressed: busy ? null : load,
                 child: const Text('Tìm'),
               ),
+              FilterChip(
+                label: const Text('Quá hẹn'),
+                selected: lateOnly,
+                onSelected: (v) => setState(() {
+                  lateOnly = v;
+                  status = null;
+                }),
+              ),
               for (var i = 0; i < _steps.length; i++)
                 FilterChip(
                   label: Text(_steps[i]),
                   selected: status == i,
-                  onSelected: (v) => setState(() => status = v ? i : null),
+                  onSelected: (v) => setState(() {
+                    status = v ? i : null;
+                    lateOnly = false;
+                  }),
                 ),
             ],
           ),
@@ -156,10 +179,11 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)
-          const EmptyState(
+          EmptyState(
             icon: Icons.content_cut,
-            title: 'Chưa có đơn may',
-            message: 'Bấm Nhận đơn may để lập đơn đầu tiên.',
+            title: status != null || lateOnly || search.text.isNotEmpty
+                ? 'Không có đơn phù hợp'
+                : 'Chưa có đơn may',
           )
         else
           SectionCard(
@@ -168,7 +192,7 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
               children: [
                 for (var i = 0; i < shown.length; i++) ...[
                   if (i > 0) const Divider(height: 1),
-                  ListTile(
+                  OperationRow(
                     title: Text(
                       '${shown[i]['code']} · ${shown[i]['customer_name']}',
                     ),
@@ -179,6 +203,8 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
                       spacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (late(shown[i]))
+                          const StatusPill('Quá hẹn', tone: Tone.danger),
                         if (intOf(shown[i]['debt']) > 0)
                           StatusPill(
                             'Còn ${vnd(intOf(shown[i]['debt']))}',

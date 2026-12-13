@@ -8,7 +8,7 @@ import {
 } from "./commercial";
 import { loadComboSelections } from "./combos";
 import { priceCart, splitMoney } from "./pricing";
-import { ApiError, checkPermission, money, text } from "./security";
+import { ApiError, checkPermission, money, sha256, text } from "./security";
 import { push, type SyncRecord } from "./sync";
 
 /**
@@ -116,6 +116,18 @@ export function limitedSearch(url: URL): string {
   const search = (url.searchParams.get("search") ?? "").trim();
   if (search.length > 100) throw new ApiError(400, "Từ khóa quá dài.");
   return search;
+}
+
+// Số ngắn chỉ để tra cứu. Giữ mọi kết quả trùng số ở các quầy và ngày khác nhau.
+export function documentSearch(url: URL) {
+  const term = limitedSearch(url);
+  const m = /^(?:(HD|DT|MR|DH|CK)\s*-?\s*)?#?\s*(\d{1,9})$/i.exec(term);
+  if (m && (m[1] || term.startsWith("#") || term.length <= 3)) {
+    const prefix = m[1] ? `${m[1].toUpperCase()}-` : "";
+    const serial = m[2].replace(/^0+(?=\d)/, "").padStart(3, "0");
+    return { text: null, pattern: `${prefix}%-${serial}` };
+  }
+  return { text: term, pattern: like(term) };
 }
 
 /** Giao dịch này đã được máy chủ ghi nhận (gửi lại sau khi mất mạng). */
@@ -477,22 +489,39 @@ export async function webCheckout(
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
   const input = parseCheckout(body);
+  const expected =
+    body.expected_total == null ? null : money(body.expected_total);
   const existing = await db
     .prepare(
-      "SELECT d.id,d.code,d.total,COALESCE((SELECT SUM(amount) FROM payments p WHERE p.document_id=d.id AND p.direction='receive'),0) paid FROM documents d WHERE d.store_id=? AND d.id=?",
+      "SELECT id,code,total,metadata_json FROM documents WHERE store_id=? AND id=? AND device_id=? AND user_id=? AND type='HD' AND kind='sale'",
     )
-    .bind(actor.store_id, input.id)
-    .first<{ id: string; code: string; total: number; paid: number }>();
-  if (existing)
+    .bind(actor.store_id, input.id, actor.device_id, actor.user_id)
+    .first<{
+      id: string;
+      code: string;
+      total: number;
+      metadata_json: string;
+    }>();
+  const fingerprint = () => sha256(JSON.stringify([input, expected]));
+  if (existing) {
+    // Thu nợ về sau không thay đổi số đã nhận và tiền thừa tại lúc bán.
+    const snapshot = JSON.parse(existing.metadata_json);
+    if (body.quote === true || snapshot.checkout_hash !== (await fingerprint()))
+      throw new ApiError(
+        409,
+        "Mã hóa đơn đã dùng cho nội dung khác. Kiểm tra lại hóa đơn.",
+        "CHECKOUT_CONFLICT",
+      );
     return Response.json({
       document_id: existing.id,
       code: existing.code,
       total: existing.total,
-      paid: existing.paid,
-      debt: existing.total - existing.paid,
-      change: 0,
+      paid: snapshot.paid,
+      debt: existing.total - snapshot.paid,
+      change: snapshot.change,
       repeated: true,
     });
+  }
   const variants = await db.batch(
     input.items.map((item) =>
       db
@@ -675,6 +704,12 @@ export async function webCheckout(
         total,
       },
     });
+  if (expected !== null && expected !== total)
+    throw new ApiError(
+      409,
+      "Giá đã thay đổi. Kiểm tra lại số phải thu.",
+      "PRICE_CHANGED",
+    );
   // Khách: dùng khách có sẵn hoặc tạo mới theo tên. Nợ bắt buộc có khách.
   let customerId = input.customer_id;
   let customerName = input.customer_name,
@@ -749,6 +784,7 @@ export async function webCheckout(
         price_list_name: priceList?.name ?? null,
         promotion_name: promotion?.name ?? null,
         regular_subtotal: pricing.regularSubtotal,
+        checkout_hash: await fingerprint(),
         combo_groups: comboProofs.map((c) => ({
           rule_id: c.rule_id,
           version: c.version,
@@ -880,22 +916,22 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
     const doc = await db
       .prepare(
         `SELECT d.*,c.name customer_name,c.phone customer_phone,u.display_name user_name FROM documents d
-        LEFT JOIN customers c ON c.id=d.customer_id LEFT JOIN users u ON u.id=d.user_id WHERE d.store_id=? AND d.id=?`,
+        LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id LEFT JOIN users u ON u.id=d.user_id WHERE d.store_id=? AND d.id=?`,
       )
       .bind(actor.store_id, documentId)
       .first<Record<string, unknown>>();
     if (!doc) throw new ApiError(404, "Không tìm thấy hóa đơn.");
-    const [lines, payments, events, debts] = await db.batch([
+    const [lines, payments, events, debts, returned] = await db.batch([
       db
         .prepare(
-          "SELECT id,name,size,color,unit,quantity,unit_price,discount FROM invoice_lines WHERE document_id=? ORDER BY rowid",
+          "SELECT id,name,size,color,unit,quantity,unit_price,discount FROM invoice_lines WHERE store_id=? AND document_id=? ORDER BY rowid",
         )
-        .bind(documentId),
+        .bind(actor.store_id, documentId),
       db
         .prepare(
-          "SELECT id,amount,method,direction,created_at,note FROM payments WHERE document_id=? ORDER BY created_at",
+          "SELECT id,amount,method,direction,created_at,note FROM payments WHERE store_id=? AND document_id=? ORDER BY created_at",
         )
-        .bind(documentId),
+        .bind(actor.store_id, documentId),
       db
         .prepare(
           "SELECT id,type,reason,created_at FROM document_events WHERE store_id=? AND document_id=? ORDER BY created_at",
@@ -906,16 +942,30 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
           "SELECT COALESCE(SUM(amount),0) outstanding FROM receivable_ledger WHERE store_id=? AND document_id=?",
         )
         .bind(actor.store_id, documentId),
+      ...(doc.type === "DT"
+        ? [
+            db
+              .prepare(
+                `SELECT l.name,l.size,l.color,l.unit,r.quantity,r.credit
+                 FROM return_lines r JOIN invoice_lines l
+                 ON l.store_id=r.store_id AND l.id=r.original_line_id
+                 WHERE r.store_id=? AND r.document_id=? AND l.document_id=?
+                 ORDER BY r.rowid`,
+              )
+              .bind(actor.store_id, documentId, doc.original_id),
+          ]
+        : []),
     ]);
     return Response.json({
       document: doc,
+      returned_lines: returned?.results ?? [],
       lines: lines.results,
       payments: payments.results,
       events: events.results,
       outstanding: (debts.results[0] as { outstanding: number }).outstanding,
     });
   }
-  const search = limitedSearch(url).toUpperCase(),
+  const search = documentSearch(url),
     day = url.searchParams.get("day") ?? "";
   if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day))
     throw new ApiError(400, "Ngày không hợp lệ.");
@@ -925,16 +975,21 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
   const rows = await db
     .prepare(
       `SELECT d.id,d.code,d.type,d.kind,d.issued_at,d.total,d.customer_id,c.name customer_name,
-      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.document_id=d.id AND p.direction='receive'),0) paid,
+      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.store_id=d.store_id AND p.document_id=d.id AND p.direction='receive'),0) paid,
+      COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) outstanding,
+      CASE WHEN d.type='DT' THEN json_extract(d.metadata_json,'$.refund') END refund,
+      CASE WHEN d.type='DT' THEN json_extract(d.metadata_json,'$.void_original') END void_original,
       EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled
-      FROM documents d LEFT JOIN customers c ON c.id=d.customer_id
-      WHERE d.store_id=?1 AND d.type IN ('HD','DT') ${search ? "AND (instr(upper(d.code),?2)>0 OR instr(upper(COALESCE(c.name,'')),?2)>0 OR instr(COALESCE(c.phone,''),?2)>0)" : "AND ?2=?2"}
-      ${from ? "AND d.issued_at>=?3 AND d.issued_at<?4" : "AND ?3=?3 AND ?4=?4"}
+      FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
+      WHERE d.store_id=?1 AND d.type IN ('HD','DT')
+      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')))
+      ${from ? "AND d.issued_at>=?4 AND d.issued_at<?5" : "AND ?4=?4 AND ?5=?5"}
       ORDER BY d.issued_at DESC LIMIT 100`,
     )
     .bind(
       actor.store_id,
-      search,
+      search.text,
+      search.pattern,
       from?.toISOString() ?? "",
       from ? new Date(from.getTime() + 86400000).toISOString() : "",
     )
@@ -1084,15 +1139,26 @@ export async function webStock(
   const rows = await db
     .prepare(
       `SELECT v.id,v.sku,v.barcode,v.price,v.size,v.color,v.unit,p.name,COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
-      COALESCE(s.low_stock_threshold,5) low_stock_threshold
+      COALESCE(s.low_stock_threshold,5) low_stock_threshold,
+      (SELECT COALESCE(SUM(r.quantity),0) FROM reservation_lines r
+        WHERE r.store_id=?1 AND r.device_id=?3 AND r.variant_id=v.id AND r.created_at<=?4 AND r.expires_at>?4
+        AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=r.store_id AND e.document_id=r.document_id AND e.created_at<=?4)) reserved_quantity
       FROM product_variants v JOIN products p ON p.id=v.product_id
       LEFT JOIN stock_balances b ON b.store_id=?1 AND b.variant_id=v.id
       LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?3 AND a.variant_id=v.id
       LEFT JOIN store_variant_settings s ON s.store_id=?1 AND s.variant_id=v.id
-      WHERE v.active=1 AND p.active=1 ${search ? "AND (p.name LIKE ?2 ESCAPE '\\' OR v.sku LIKE ?2 ESCAPE '\\' OR v.size LIKE ?2 ESCAPE '\\' OR v.color LIKE ?2 ESCAPE '\\')" : "AND ?2=?2"}
+      WHERE v.active=1 AND p.active=1
+        AND (?5='' OR v.barcode=?5 OR p.name LIKE ?2 ESCAPE '\\' OR v.sku LIKE ?2 ESCAPE '\\'
+          OR v.size LIKE ?2 ESCAPE '\\' OR v.color LIKE ?2 ESCAPE '\\')
       ORDER BY p.name,${sizeOrder},v.color LIMIT 100`,
     )
-    .bind(actor.store_id, search ? like(search) : "", actor.device_id)
+    .bind(
+      actor.store_id,
+      search ? like(search) : "",
+      actor.device_id,
+      new Date().toISOString(),
+      search,
+    )
     .all();
   return Response.json({ rows: rows.results });
 }

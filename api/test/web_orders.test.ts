@@ -2,6 +2,7 @@ import { it, expect } from "vitest";
 import { fixture, actor } from "./report_fixtures";
 import {
   webCheckout,
+  webInvoices,
   webRules,
   webDebts,
   webSellProducts,
@@ -174,6 +175,9 @@ it("Web đổi/trả: trả một phần hoàn tiền, nhập lại kho; vượt
     expect((await json(await webReturns(f.db, f.a, base, body))).repeated).toBe(
       true,
     );
+    await expect(
+      webReturns(f.db, f.a, base, { ...body, reason: "Khác" }),
+    ).rejects.toMatchObject({ status: 409, code: "RETURN_CONFLICT" });
     expect(
       count(
         f,
@@ -184,6 +188,140 @@ it("Web đổi/trả: trả một phần hoàn tiền, nhập lại kho; vượt
       returned: 1,
       remaining: 2,
     });
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Đổi từ hóa đơn khách lẻ gắn phần nợ mới cho khách có sẵn ở đúng cửa hàng", async () => {
+  const f = setup();
+  try {
+    await stocked(f);
+    await sell(f, 1);
+    const known = (await detail(f, uid(1))).document.customer_id;
+    await sell(f, 2, { customer_name: "", phone: "" });
+    const original = await detail(f, uid(2));
+    expect(original.document.customer_id).toBeNull();
+    const body = {
+      id: uid(3),
+      original_id: uid(2),
+      items: [{ line_id: original.lines[0].id, quantity: 1 }],
+      replacements: [{ variant_id: "v1", quantity: 2 }],
+      reason: "Khách lấy thêm một áo",
+      received: 40000,
+      customer_id: known,
+    };
+    await expect(
+      webReturns(f.db, f.a, base, { ...body, customer_id: "unknown" }),
+    ).rejects.toMatchObject({ status: 404 });
+    const { settlement } = await json(await webReturns(f.db, f.a, base, body));
+    expect(settlement).toMatchObject({
+      cash_due: 100000,
+      received: 40000,
+      new_debt: 60000,
+    });
+    expect((await detail(f, uid(3))).document.customer_id).toBe(known);
+    expect(
+      count(f, "SELECT COUNT(*) n FROM customers WHERE store_id='s1'"),
+    ).toBe(1);
+    expect((await json(await webDebts(f.db, f.a, base))).rows[0].debt).toBe(
+      60000,
+    );
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Web đổi size giữ giá đã giảm, cách ly hai cửa hàng và kiểm lại báo giá", async () => {
+  const f = setup();
+  try {
+    await stocked(f);
+    f.sqlite
+      .exec(`INSERT INTO stores VALUES('s2','NT-CN02','CN02',1,'${stamp}');
+      INSERT INTO product_variants(id,product_id,sku,size,color,unit,cost,price,updated_at,lww_key)
+      VALUES('v2','p1','SKU-L','L','Trắng','cái',60000,150000,'${stamp}','${stamp}|d1|k2');`);
+    await webStock(f.db, f.a, base, {
+      id: uid(822),
+      kind: "receipt",
+      reason: "Nhập size L",
+      lines: [{ variant_id: "v2", quantity: 4 }],
+    });
+    await sell(f, 1, { manual_discount: 30000, received: 270000 });
+    const line = (await detail(f, uid(1))).lines[0];
+    const body = {
+      id: uid(2),
+      original_id: uid(1),
+      items: [{ line_id: line.id, quantity: 1 }],
+      replacements: [
+        { variant_id: "v2", quantity: 1, source_line_id: line.id },
+      ],
+      reason: "Đổi M lấy L",
+      received: 0,
+    };
+    const other = { ...f.a, store_id: "s2" };
+    await expect(
+      webReturns(f.db, other, new URL(`${base}?id=${uid(1)}`)),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(webReturns(f.db, other, base, body)).rejects.toMatchObject({
+      status: 404,
+    });
+    const { quote } = await json(
+      await webReturns(f.db, f.a, base, { ...body, quote: true }),
+    );
+    expect(quote).toMatchObject({
+      returned_value: 90000,
+      replacement_value: 90000,
+      cash_due: 0,
+    });
+    await expect(
+      webReturns(f.db, f.a, base, {
+        ...body,
+        expected_settlement: { ...quote, debt_offset: 10000 },
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "RETURN_CHANGED" });
+    expect(count(f, "SELECT COUNT(*) n FROM documents WHERE type='DT'")).toBe(
+      0,
+    );
+    const saved = { ...body, expected_settlement: quote };
+    const { settlement } = await json(await webReturns(f.db, f.a, base, saved));
+    expect(settlement).toEqual(quote);
+    const lookup = async (search: string) => {
+      const url = new URL(base);
+      url.searchParams.set("search", search);
+      const list = await json(await webInvoices(f.db, f.a, url));
+      return list.rows.map((r: { id: string }) => r.id).sort();
+    };
+    expect(await lookup("#001")).toEqual([uid(1), uid(2)]);
+    expect(await lookup("DT001")).toEqual([uid(2)]);
+    expect(await lookup("HD001")).toEqual([uid(1)]);
+    const byId = new URL(`${base}?id=${uid(2)}`);
+    const view = await json(await webInvoices(f.db, f.a, byId));
+    expect(view.returned_lines).toMatchObject([{ size: "M", quantity: 1, credit: 90000 }]);
+    expect(view.lines).toMatchObject([{ size: "L", quantity: 1 }]);
+    await expect(webInvoices(f.db, other, byId)).rejects.toMatchObject({ status: 404 });
+    expect((await json(await webReturns(f.db, f.a, new URL(`${base}?search=DT001`)))).rows).toMatchObject([{id: uid(2)}]);
+    expect(
+      (await json(await webReturns(f.db, f.a, base, saved))).repeated,
+    ).toBe(true);
+    expect(
+      count(
+        f,
+        "SELECT quantity n FROM device_stock_allocations WHERE device_id='web-counter-s1' AND variant_id='v1'",
+      ),
+    ).toBe(8);
+    expect(
+      count(
+        f,
+        "SELECT quantity n FROM device_stock_allocations WHERE device_id='web-counter-s1' AND variant_id='v2'",
+      ),
+    ).toBe(3);
+    expect(
+      count(f, "SELECT COUNT(*) n FROM stock_movements WHERE store_id='s2'"),
+    ).toBe(0);
+    expect(
+      (await json(await webReturns(f.db, other, new URL(`${base}?history=1`))))
+        .rows,
+    ).toEqual([]);
   } finally {
     f.sqlite.close();
   }
@@ -283,6 +421,12 @@ it("Web giữ hàng: trừ tồn khả dụng, giao hàng thành hóa đơn, gi�
       }),
     );
     expect(hold.code).toMatch(/^DH-CN01-WEB-/);
+    expect((await json(await webStock(f.db, f.a, base))).rows[0]).toMatchObject(
+      {
+        device_quantity: 5,
+        reserved_quantity: 4,
+      },
+    );
     const products = await json(await webSellProducts(f.db, f.a, base));
     expect(products.rows[0]).toMatchObject({
       device_quantity: 5,
@@ -305,6 +449,12 @@ it("Web giữ hàng: trừ tồn khả dụng, giao hàng thành hóa đơn, gi�
       }),
     );
     expect(invoice).toMatchObject({ total: 400000, debt: 0 });
+    expect((await json(await webStock(f.db, f.a, base))).rows[0]).toMatchObject(
+      {
+        device_quantity: 1,
+        reserved_quantity: 0,
+      },
+    );
     expect(
       (await json(await webReservations(f.db, f.a, base))).rows[0].state,
     ).toBe("delivered");

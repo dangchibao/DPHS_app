@@ -5,8 +5,7 @@ import { parseTailorConfig, tailorFee, measurementFields } from "./tailoring";
 import {
   counterActor,
   id as safeId,
-  like,
-  limitedSearch,
+  documentSearch,
   nextCode,
   requireWeb,
   reservedQuantity,
@@ -321,17 +320,17 @@ export async function webReservations(
       lines: lines.results,
     });
   }
-  const search = limitedSearch(url);
+  const search = documentSearch(url);
   const rows = await db
     .prepare(
       `SELECT d.id,d.code,d.issued_at,d.total,d.device_id=?4 own,c.name customer_name,c.phone customer_phone,
       json_extract(d.metadata_json,'$.expires_at') expires_at,${STATES} state
       FROM documents d LEFT JOIN customers c ON c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type='DH' AND d.kind='reservation'
-      AND (?3='' OR d.code LIKE ?5 ESCAPE '\\' OR c.name LIKE ?5 ESCAPE '\\' OR c.phone LIKE ?5 ESCAPE '\\')
+      AND (?3='' OR d.code LIKE ?5 ESCAPE '\\' OR (?3 IS NOT NULL AND (c.name LIKE ?5 ESCAPE '\\' OR c.phone LIKE ?5 ESCAPE '\\')))
       ORDER BY d.issued_at DESC LIMIT 200`,
     )
-    .bind(actor.store_id, nowIso, search, actor.device_id, like(search))
+    .bind(actor.store_id, nowIso, search.text, actor.device_id, search.pattern)
     .all();
   return Response.json({ rows: rows.results });
 }
@@ -456,7 +455,7 @@ export async function webTailoring(
       })),
     });
   }
-  const search = limitedSearch(url);
+  const search = documentSearch(url);
   const rows = await db
     .prepare(
       `SELECT d.id,d.code,d.issued_at,d.total,c.name customer_name,c.phone,json_extract(d.metadata_json,'$.tailoring.due_date') due_date,
@@ -466,10 +465,10 @@ export async function webTailoring(
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) debt
       FROM documents d JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type='MR' AND d.kind='tailoring'
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')
+      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')))
       ORDER BY d.issued_at DESC LIMIT 300`,
     )
-    .bind(actor.store_id, search, like(search))
+    .bind(actor.store_id, search.text, search.pattern)
     .all();
   return Response.json({ rows: rows.results });
 }

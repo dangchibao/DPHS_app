@@ -33,10 +33,10 @@ void main() {
               for (var n = start; n < start + 50; n++)
                 {
                   'id': 'row-$n',
-                  'action': 'LOGIN',
+                  'action': 'SIZE_RULE_SAVE',
                   'entity_id': 'target-$n',
                   'store_id': 's1',
-                  'client_time': '2026-11-23T00:00:00Z',
+                  'client_time': '2026-11-23T17:15:00Z',
                   'user_id': 'u1',
                   'device_id': 'd1',
                   'reason': 'QA',
@@ -69,7 +69,8 @@ void main() {
     await tester.tap(find.text('Trang tiếp'));
     await tester.pumpAndSettle();
     expect(reads, 2);
-    expect(find.textContaining('target-50'), findsOneWidget);
+    expect(find.text('Cập nhật bảng size · target-50'), findsOneWidget);
+    expect(find.textContaining('24/11/2026 00:15'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
   for (final changeFilter in [false, true]) {

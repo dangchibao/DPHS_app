@@ -95,6 +95,17 @@ it("Web quản lý trường/lớp/học sinh và bán theo học sinh hoặc c�
       }),
     ).rejects.toMatchObject({ status: 409, code: "STUDENT_CODE" });
     const dir = await json(await webSchools(f.db, f.a, base));
+    const logs = f.sqlite
+      .prepare(
+        "SELECT action,entity_type,entity_id,changes_json FROM audit_logs WHERE store_id='s1' AND user_id='u1' AND action IN ('SCHOOL_SAVE','CLASS_SAVE','STUDENT_SAVE') ORDER BY rowid",
+      )
+      .all();
+    expect(logs).toMatchObject([
+      { action: "SCHOOL_SAVE", entity_type: "school", entity_id: "sc1" },
+      { action: "CLASS_SAVE", entity_type: "class", entity_id: "cl1" },
+      { action: "STUDENT_SAVE", entity_type: "student", entity_id: "st1" },
+    ]);
+    expect(JSON.stringify(logs)).not.toMatch(/Bé An|Mẹ An|0911|HS001/);
     expect(dir.schools[0]).toMatchObject({
       name: "Trường Hoa Mai",
       class_count: 1,

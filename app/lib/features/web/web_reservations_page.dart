@@ -26,6 +26,8 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
   List<Map<String, Object?>> rows = [];
   bool busy = false;
   String error = '';
+  String query = '';
+  bool activeOnly = false;
 
   @override
   void initState() {
@@ -130,72 +132,96 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
   };
 
   @override
-  Widget build(BuildContext context) => PageBody(
-    children: [
-      PageHeader(
-        title: 'Giữ hàng cho khách',
-        subtitle: 'Hàng được giữ không bán cho người khác cho đến hạn. Khi khách đến lấy, bấm Giao hàng để lập hóa đơn.',
-        actions: [
-          if (widget.canSell)
-            FilledButton.icon(
-              onPressed: busy ? null : create,
-              icon: const Icon(Icons.bookmark_add_outlined),
-              label: const Text('Giữ hàng mới'),
-            ),
-        ],
-      ),
-      BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-      if (rows.isEmpty && !busy && error.isEmpty)
-        const EmptyState(
-          icon: Icons.bookmark_border,
-          title: 'Chưa có phiếu giữ hàng',
+  Widget build(BuildContext context) {
+    final shown = rows
+        .where(
+          (r) =>
+              (!activeOnly || r['state'] == 'active') &&
+              foldVi('${r['code']} ${r['customer_name']}')
+                  .contains(foldVi(query)),
         )
-      else
-        SectionCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0) const Divider(height: 1),
-                ListTile(
-                  title: Text(
-                    '${rows[i]['code']} · ${rows[i]['customer_name']}',
-                  ),
-                  subtitle: Text(
-                    'Báo giá ${vnd(intOf(rows[i]['total']))} · hạn ${dayText(rows[i]['expires_at'])}'
-                    '${rows[i]['own'] == 1 ? '' : ' · lập trên máy khác'}',
-                  ),
-                  trailing: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      StatusPill(
-                        state('${rows[i]['state']}').$1,
-                        tone: state('${rows[i]['state']}').$2,
-                      ),
-                      if (rows[i]['state'] == 'active' &&
-                          rows[i]['own'] == 1) ...[
-                        if (widget.canSell)
-                          FilledButton(
-                            onPressed: () =>
-                                widget.onDeliver('${rows[i]['id']}'),
-                            child: const Text('Giao hàng'),
-                          ),
-                        OutlinedButton(
-                          onPressed: () => release(rows[i]),
-                          child: const Text('Giải phóng'),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ],
+        .toList();
+    return PageBody(
+      children: [
+        PageHeader(
+          title: 'Giữ hàng cho khách',
+          subtitle: 'Hàng được giữ không bán cho người khác cho đến hạn. Khi khách đến lấy, bấm Giao hàng để lập hóa đơn.',
+          actions: [
+            if (widget.canSell)
+              FilledButton.icon(
+                onPressed: busy ? null : create,
+                icon: const Icon(Icons.bookmark_add_outlined),
+                label: const Text('Giữ hàng mới'),
+              ),
+          ],
+        ),
+        SearchBox(
+          hint: 'Tìm mã phiếu hoặc tên khách',
+          onChanged: (v) => setState(() => query = v.trim()),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilterChip(
+            label: const Text('Đang giữ'),
+            selected: activeOnly,
+            onSelected: (v) => setState(() => activeOnly = v),
           ),
         ),
-    ],
-  );
+        BusyBar(busy),
+        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (shown.isEmpty && !busy && error.isEmpty)
+          EmptyState(
+            icon: Icons.bookmark_border,
+            title: rows.isEmpty
+                ? 'Chưa có phiếu giữ hàng'
+                : 'Không có phiếu phù hợp',
+          )
+        else
+          SectionCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < shown.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  OperationRow(
+                    title: Text(
+                      '${shown[i]['code']} · ${shown[i]['customer_name']}',
+                    ),
+                    subtitle: Text(
+                      'Báo giá ${vnd(intOf(shown[i]['total']))} · hạn ${dayText(shown[i]['expires_at'])}'
+                      '${shown[i]['own'] == 1 ? '' : ' · lập trên máy khác'}',
+                    ),
+                    trailing: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        StatusPill(
+                          state('${shown[i]['state']}').$1,
+                          tone: state('${shown[i]['state']}').$2,
+                        ),
+                        if (shown[i]['state'] == 'active' &&
+                            shown[i]['own'] == 1) ...[
+                          if (widget.canSell)
+                            FilledButton(
+                              onPressed: () =>
+                                  widget.onDeliver('${shown[i]['id']}'),
+                              child: const Text('Giao hàng'),
+                            ),
+                          OutlinedButton(
+                            onPressed: () => release(shown[i]),
+                            child: const Text('Giải phóng'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class _ReserveLine {

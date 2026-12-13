@@ -51,6 +51,13 @@ it("Web tạo bảng giá và khuyến mãi, bán đúng giá, chặn cấu hìn
       config: { discount_type: "percent", value: 1000, voucher: "KM10" },
     });
     const list = await json(await webPricing(f.db, a, base));
+    expect(
+      f.sqlite
+        .prepare(
+          "SELECT entity_id FROM audit_logs WHERE action='COMMERCIAL_SAVE' AND entity_type='commercial_rule' ORDER BY rowid",
+        )
+        .all(),
+    ).toEqual([{ entity_id: "pl1" }, { entity_id: "pr1" }]);
     expect(list.rows).toHaveLength(2);
     expect(list.rows.find((r: any) => r.id === "pl1").items[0]).toMatchObject({
       variant_id: "v1",

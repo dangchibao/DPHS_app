@@ -21,6 +21,7 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
   List<Map<String, Object?>> rows = [];
   bool busy = false;
   String error = '', filter = '';
+  bool lateOnly = false;
 
   @override
   void initState() {
@@ -45,16 +46,22 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final shown = [
-      for (final r in rows)
-        if (filter.isEmpty ||
-            '${r['name']} ${r['phone']}'.toLowerCase().contains(
-              filter.toLowerCase(),
-            ))
-          r,
-    ];
-    final total = rows.fold<int>(0, (n, r) => n + intOf(r['debt']));
-    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final today = DateTime.now()
+        .toUtc()
+        .add(const Duration(hours: 7))
+        .toIso8601String()
+        .substring(0, 10);
+    bool late(Map<String, Object?> r) =>
+        '${r['due_date'] ?? ''}'.isNotEmpty &&
+        '${r['due_date']}'.compareTo(today) < 0;
+    final shown = rows
+        .where(
+          (r) =>
+              (!lateOnly || late(r)) &&
+              foldVi('${r['name']} ${r['phone']}').contains(foldVi(filter)),
+        )
+        .toList();
+    final total = shown.fold<int>(0, (n, r) => n + intOf(r['debt']));
     return PageBody(
       children: [
         PageHeader(
@@ -71,11 +78,11 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
         KpiGrid(
           children: [
             KpiCard(
-              label: 'Tổng khách còn nợ',
+              label: lateOnly ? 'Dư nợ của khách quá hạn' : 'Tổng khách còn nợ',
               value: vnd(total),
               icon: Icons.account_balance_wallet_outlined,
               tone: Tone.warning,
-              hint: '${rows.length} khách',
+              hint: '${shown.length} khách',
             ),
           ],
         ),
@@ -87,12 +94,22 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
           ),
         ),
         const SizedBox(height: Gap.md),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilterChip(
+            label: const Text('Khách có nợ quá hạn'),
+            selected: lateOnly,
+            onSelected: (v) => setState(() => lateOnly = v),
+          ),
+        ),
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)
-          const EmptyState(
+          EmptyState(
             icon: Icons.check_circle_outline,
-            title: 'Không có khách nào còn nợ',
+            title: rows.isEmpty
+                ? 'Không có khách nào còn nợ'
+                : 'Không có khách phù hợp',
           )
         else
           SectionCard(
@@ -101,7 +118,7 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
               children: [
                 for (var i = 0; i < shown.length; i++) ...[
                   if (i > 0) const Divider(height: 1),
-                  ListTile(
+                  OperationRow(
                     title: Text('${shown[i]['name']}'),
                     subtitle: Text(
                       [
@@ -110,8 +127,9 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
                           'hạn ${formatDate(shown[i]['due_date'])}',
                       ].where((e) => e.isNotEmpty).join(' · '),
                     ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    trailing: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      runSpacing: 6,
                       children: [
                         if ('${shown[i]['due_date'] ?? ''}'.isNotEmpty &&
                             '${shown[i]['due_date']}'.compareTo(today) < 0)

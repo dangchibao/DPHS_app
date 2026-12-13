@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngoc_thanh_pos/features/web/web_invoice_pdf.dart';
@@ -46,5 +47,14 @@ void main() {
     });
     expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
     expect(bytes.length, greaterThan(1000));
+    if (const bool.fromEnvironment('WRITE_REPORT_QA')) {
+      const root = String.fromEnvironment(
+        'REPORT_QA_DIR',
+        defaultValue: '../artifacts',
+      );
+      final directory = await Directory('$root/output/pdf')
+          .create(recursive: true);
+      await File('${directory.path}/hoa-don-web-mau.pdf').writeAsBytes(bytes);
+    }
   });
 }

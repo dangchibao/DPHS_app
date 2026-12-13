@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
@@ -8,7 +10,10 @@ import 'package:ngoc_thanh_pos/features/web/web_returns_page.dart';
 
 class _FakeApi extends CloudApi {
   _FakeApi(this.handler) : super('https://fixture.test');
-  final Map<String, Object?> Function(String path, Map<String, Object?>? body)
+  final FutureOr<Map<String, Object?>> Function(
+    String path,
+    Map<String, Object?>? body,
+  )
   handler;
   final calls = <(String, Map<String, Object?>?)>[];
   @override
@@ -173,6 +178,157 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Đã thu 50.000'), findsOneWidget);
     expect(api.calls.where((c) => c.$2 != null), hasLength(1));
+  });
+
+  testWidgets('Bỏ món đang chờ báo giá không được hiện lại số tiền hoàn cũ', (
+    t,
+  ) async {
+    await _wide(t);
+    final pending = Completer<Map<String, Object?>>();
+    final api = _FakeApi((path, body) {
+      if (body != null) return pending.future;
+      return {
+        'document': {'code': 'HD-01', 'type': 'HD', 'customer_id': 'c1'},
+        'lines': [
+          {
+            'id': 'l1',
+            'name': 'Áo',
+            'quantity': 2,
+            'remaining': 2,
+            'unit_price': 100000,
+          },
+        ],
+      };
+    });
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReturnFlowDialog(client: OpsClient(api), documentId: 'hd1'),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(Icons.add_circle_outline));
+    await t.pump(const Duration(milliseconds: 450));
+    expect(api.calls.last.$2?['quote'], true);
+    await t.tap(find.byIcon(Icons.remove_circle_outline));
+    pending.complete({
+      'quote': {
+        'refund': 100000,
+        'cash_due': -100000,
+        'returned_value': 100000,
+      },
+    });
+    await t.pump(const Duration(milliseconds: 50));
+    await t.pump();
+    expect(find.text('Hoàn tiền cho khách'), findsNothing);
+    expect(
+      t
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Lưu phiếu'))
+          .onPressed,
+      isNull,
+    );
+    await t.pump(const Duration(milliseconds: 450));
+    expect(api.calls, hasLength(2));
+  });
+
+  testWidgets('Đổi hàng 390 px giữ ô tiền, xác nhận nợ, thử lại đúng phiếu', (
+    t,
+  ) async {
+    await _wide(t);
+    t.view.physicalSize = const Size(390, 844);
+    final sent = <Map<String, Object?>>[];
+    final api = _FakeApi((path, body) {
+      if (body == null) {
+        return {
+          'document': {
+            'code': 'HD-01',
+            'type': 'HD',
+            'customer_id': 'c1',
+            'customer_name': 'An',
+          },
+          'lines': [
+            {
+              'id': 'l1',
+              'name': 'Áo sơ mi',
+              'size': 'M',
+              'color': 'Trắng',
+              'quantity': 2,
+              'remaining': 2,
+              'unit_price': 100000,
+            },
+          ],
+        };
+      }
+      if (body['quote'] == true) {
+        return {
+          'quote': {
+            'cash_due': 50000,
+            'received': 0,
+            'refund': 0,
+            'debt_offset': 0,
+            'new_debt': 50000,
+            'returned_value': 100000,
+            'replacement_value': 150000,
+            'total': 50000,
+          },
+        };
+      }
+      sent.add(body);
+      if (sent.length == 1) throw TimeoutException('QA');
+      return {'document_id': body['id'], 'code': 'DT-01'};
+    });
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<bool>(
+                context: context,
+                builder: (_) =>
+                    ReturnFlowDialog(client: OpsClient(api), documentId: 'hd1'),
+              ),
+              child: const Text('Mở'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('Mở'));
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(Icons.add_circle_outline));
+    await t.pump(const Duration(milliseconds: 450));
+    await t.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Lưu phiếu');
+    final field = find.widgetWithText(TextField, 'Khách trả thêm');
+    await t.enterText(
+      find.widgetWithText(TextField, 'Lý do đổi/trả (bắt buộc)'),
+      'Đổi áo',
+    );
+    await t.ensureVisible(field);
+    await t.enterText(field, '50001');
+    await t.pumpAndSettle();
+    expect(t.widget<FilledButton>(save).onPressed, isNull);
+    await t.enterText(field, '20000');
+    await t.pumpAndSettle();
+    expect(field, findsOneWidget);
+    expect(api.calls, hasLength(2));
+    await t.tap(save);
+    await t.pumpAndSettle();
+    expect(
+      find.textContaining('Thu thêm 20.000 đ. Ghi nợ An 30.000 đ.'),
+      findsOneWidget,
+    );
+    await t.tap(save.last);
+    await t.pumpAndSettle();
+    expect(sent, hasLength(1));
+    expect(sent.single['expected_settlement'], containsPair('new_debt', 30000));
+    await t.tap(find.text('Thử lại cùng phiếu'));
+    await t.pumpAndSettle();
+    expect(sent, hasLength(2));
+    expect(sent.first, equals(sent.last));
+    expect(find.text('Mở'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('Đổi trả Web: chọn món, xem chênh lệch rồi xác nhận lưu phiếu', (

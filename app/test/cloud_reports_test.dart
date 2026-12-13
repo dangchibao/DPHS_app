@@ -311,6 +311,7 @@ void main() {
       await tester.tap(find.text('Xuất Excel'));
       await tester.pumpAndSettle();
       expect(exported, 1);
+      expect(find.text('Loại báo cáo'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

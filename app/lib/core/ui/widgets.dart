@@ -34,6 +34,14 @@ class PageBody extends StatelessWidget {
   }
 }
 
+/// Tránh lặp tiêu đề trong nội dung khi khung Web đã hiển thị cùng tên.
+class WorkspaceTitle extends InheritedWidget {
+  const WorkspaceTitle({super.key, required this.title, required super.child});
+  final String title;
+  @override
+  bool updateShouldNotify(WorkspaceTitle oldWidget) => oldWidget.title != title;
+}
+
 /// Tiêu đề trang: tên chức năng, một câu giải thích và nút chính bên phải.
 class PageHeader extends StatelessWidget {
   const PageHeader({
@@ -47,12 +55,16 @@ class PageHeader extends StatelessWidget {
   final List<Widget> actions;
   @override
   Widget build(BuildContext context) {
+    final showTitle =
+        context.dependOnInheritedWidgetOfExactType<WorkspaceTitle>()?.title !=
+        title;
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: Theme.of(context).textTheme.headlineSmall),
+        if (showTitle)
+          Text(title, style: Theme.of(context).textTheme.headlineSmall),
         if (subtitle != null) ...[
-          const SizedBox(height: 4),
+          if (showTitle) const SizedBox(height: 4),
           Text(
             subtitle!,
             style: const TextStyle(color: AppColors.muted, fontSize: 15),

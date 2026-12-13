@@ -81,7 +81,8 @@ class _WebStockPageState extends State<WebStockPage> {
       children: [
         PageHeader(
           title: 'Kho hàng',
-          subtitle: 'Tồn kho toàn cửa hàng và số đang để ở quầy trình duyệt (dùng để bán trên Web).',
+          subtitle:
+              'Có thể bán trên Web = tại quầy Web trừ hàng đang giữ tại quầy.',
           actions: [
             if (widget.canWrite) ...[
               FilledButton.icon(
@@ -144,9 +145,11 @@ class _WebStockPageState extends State<WebStockPage> {
               'Mã',
               'Tồn cửa hàng',
               'Tại quầy Web',
+              'Đang giữ',
+              'Có thể bán',
               'Tình trạng',
             ],
-            rightAligned: const {2, 3},
+            rightAligned: const {2, 3, 4, 5},
             rows: [
               for (final r in shown)
                 [
@@ -154,6 +157,12 @@ class _WebStockPageState extends State<WebStockPage> {
                   '${r['sku']}',
                   '${r['store_quantity']}',
                   '${r['device_quantity']}',
+                  r.containsKey('reserved_quantity')
+                      ? '${intOf(r['reserved_quantity'])}'
+                      : 'Chưa rõ',
+                  r.containsKey('reserved_quantity')
+                      ? '${intOf(r['device_quantity']) - intOf(r['reserved_quantity'])}'
+                      : 'Chưa rõ',
                   intOf(r['store_quantity']) <= 0
                       ? 'Hết hàng'
                       : low(r)
@@ -161,7 +170,7 @@ class _WebStockPageState extends State<WebStockPage> {
                       : 'Còn hàng',
                 ],
             ],
-            badge: (c, v) => c == 4
+            badge: (c, v) => c == 6
                 ? StatusPill(
                     v,
                     tone: v == 'Hết hàng'

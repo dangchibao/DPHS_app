@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/widgets.dart';
+import '../pricing/percentage.dart';
 import 'web_ops_widgets.dart';
 
 const _customerKinds = {
@@ -51,7 +52,8 @@ String ruleScope(Map<String, Object?> rule, Map<String, String> schools) {
   }
   if (intOf(c['min_quantity']) > 1) parts.add('từ ${c['min_quantity']} món');
   if (intOf(c['min_total']) > 0) parts.add('từ ${vnd(intOf(c['min_total']))}');
-  if ('${c['voucher']}'.isNotEmpty) parts.add('mã ${c['voucher']}');
+  final voucher = c['voucher'];
+  if (voucher is String && voucher.isNotEmpty) parts.add('mã $voucher');
   return parts.isEmpty ? 'Mọi đơn hàng' : parts.join(' · ');
 }
 
@@ -221,7 +223,7 @@ class _RuleEditorState extends State<_RuleEditor> {
     text: widget.row == null || intOf(cfg['value']) == 0
         ? ''
         : discountType == 'percent'
-        ? '${intOf(cfg['value']) / 100}'.replaceFirst(RegExp(r'\.0$'), '')
+        ? _percent(intOf(cfg['value'])).replaceAll('%', '')
         : '${cfg['value']}',
   );
   late final voucher = TextEditingController(text: '${cfg['voucher'] ?? ''}');
@@ -262,28 +264,34 @@ class _RuleEditorState extends State<_RuleEditor> {
   }
 
   Future<void> save() async {
+    if (busy) return;
+    var discount = 0;
     String? problem;
     if (name.text.trim().isEmpty) {
       problem = 'Nhập tên.';
     } else if (kind == 'price_list' &&
         (lines.isEmpty || lines.any((l) => parseVnd(l.controller.text) <= 0))) {
       problem = 'Thêm ít nhất một mặt hàng và nhập giá lớn hơn 0 cho mỗi dòng.';
-    } else if (kind == 'promotion' &&
-        (double.tryParse(value.text.replaceAll(',', '.')) ?? 0) <= 0) {
-      problem = 'Nhập mức giảm lớn hơn 0.';
-    } else if (kind == 'promotion' &&
-        discountType == 'percent' &&
-        (double.tryParse(value.text.replaceAll(',', '.')) ?? 0) > 100) {
-      problem = 'Giảm theo % không quá 100.';
     } else if (from != null && to != null && to!.isBefore(from!)) {
       problem = 'Ngày kết thúc phải sau hoặc cùng ngày bắt đầu.';
+    } else if (kind == 'promotion') {
+      if (discountType == 'percent') {
+        try {
+          discount = percentBasisPoints(value.text);
+        } on ArgumentError catch (e) {
+          problem = e.message.toString();
+        }
+      } else {
+        discount = parseVnd(value.text);
+        if (discount <= 0 || discount > maxVnd) {
+          problem = 'Nhập số tiền giảm hợp lệ lớn hơn 0.';
+        }
+      }
     }
     if (problem != null) {
       setState(() => error = problem!);
       return;
     }
-    final percent = (double.parse(value.text.replaceAll(',', '.')) * 100)
-        .round();
     setState(() {
       busy = true;
       error = '';
@@ -314,7 +322,7 @@ class _RuleEditorState extends State<_RuleEditor> {
             },
           if (kind == 'promotion') ...{
             'discount_type': discountType,
-            'value': discountType == 'percent' ? percent : parseVnd(value.text),
+            'value': discount,
             'voucher': voucher.text.trim().toUpperCase(),
           },
         },
@@ -355,7 +363,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const InlineMessage(
-          'Thay đổi chỉ áp dụng cho các đơn bán sau đó; hóa đơn cũ giữ nguyên giá đã bán.',
+          'Giá mới áp dụng cho đơn bán sau khi lưu. Hóa đơn cũ giữ nguyên giá.',
         ),
         const SizedBox(height: 8),
         TextField(
@@ -540,6 +548,7 @@ class _RuleEditorState extends State<_RuleEditor> {
               ),
               decoration: const InputDecoration(
                 labelText: 'Phần trăm giảm',
+                helperText: 'Từ 0,01% đến 100%, ví dụ 12,5',
                 suffixText: '%',
               ),
             )

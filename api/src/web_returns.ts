@@ -1,5 +1,5 @@
 import type { Actor } from "./auth";
-import { ApiError, checkPermission, money, text } from "./security";
+import { ApiError, checkPermission, money, sha256, text } from "./security";
 import type { SyncRecord } from "./sync";
 import {
   priceReplacements,
@@ -12,8 +12,7 @@ import {
 import {
   counterActor,
   id as safeId,
-  like,
-  limitedSearch,
+  documentSearch,
   nextCode,
   requireWeb,
   reservedQuantity,
@@ -38,6 +37,7 @@ interface ReturnInput {
   received: number;
   method: "cash" | "bank";
   customer_name: string;
+  customer_id: string | null;
   phone: string;
   void_original: boolean;
   expected_cash_due: number | null;
@@ -83,6 +83,8 @@ function parseReturn(body: Record<string, unknown>): ReturnInput {
     replacements,
     reason: text(body.reason, "Lý do đổi/trả", 200),
     received: money(body.received ?? 0),
+    customer_id:
+      body.customer_id == null ? null : safeId(body.customer_id, "Khách hàng"),
     method,
     customer_name:
       typeof body.customer_name === "string" ? body.customer_name.trim() : "",
@@ -126,7 +128,7 @@ export async function webReturns(
         `SELECT d.id,d.code,d.type,d.kind,d.issued_at,d.total,d.customer_id,c.name customer_name,c.phone customer_phone,
         (SELECT COALESCE(SUM(amount),0) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id) balance,
         CASE WHEN ${NOT_CANCELLED} THEN 0 ELSE 1 END cancelled
-        FROM documents d LEFT JOIN customers c ON c.id=d.customer_id
+        FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
         WHERE d.store_id=? AND d.id=? AND ((d.type='HD' AND d.kind='sale') OR (d.type='DT' AND d.kind IN ('return','exchange')))`,
       )
       .bind(actor.store_id, documentId)
@@ -144,14 +146,14 @@ export async function webReturns(
         `SELECT d.id,d.code,d.kind,d.issued_at,d.total,o.code original_code,c.name customer_name,
         json_extract(d.metadata_json,'$.reason') reason,json_extract(d.metadata_json,'$.void_original') void_original,
         json_extract(d.metadata_json,'$.refund') refund,json_extract(d.metadata_json,'$.received') received
-        FROM documents d LEFT JOIN documents o ON o.id=d.original_id LEFT JOIN customers c ON c.id=d.customer_id
+        FROM documents d LEFT JOIN documents o ON o.store_id=d.store_id AND o.id=d.original_id LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
         WHERE d.store_id=? AND d.type='DT' ORDER BY d.issued_at DESC LIMIT 200`,
       )
       .bind(actor.store_id)
       .all();
     return Response.json({ rows: rows.results });
   }
-  const search = limitedSearch(url);
+  const search = documentSearch(url);
   const rows = await db
     .prepare(
       `SELECT d.id,d.code,d.type,d.kind,d.issued_at,d.total,COALESCE(c.name,json_extract(d.metadata_json,'$.customer_name'),'') customer_name
@@ -159,10 +161,10 @@ export async function webReturns(
       WHERE d.store_id=?1 AND ((d.type='HD' AND d.kind='sale') OR (d.type='DT' AND d.kind IN ('return','exchange')))
       AND ${NOT_CANCELLED}
       AND EXISTS(SELECT 1 FROM invoice_lines l WHERE l.store_id=d.store_id AND l.document_id=d.id AND l.quantity>COALESCE((SELECT SUM(quantity) FROM return_lines r WHERE r.store_id=l.store_id AND r.original_line_id=l.id),0))
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')
+      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')))
       ORDER BY d.issued_at DESC LIMIT 100`,
     )
-    .bind(actor.store_id, search, like(search))
+    .bind(actor.store_id, search.text, search.pattern)
     .all();
   return Response.json({ rows: rows.results });
 }
@@ -178,12 +180,48 @@ async function createReturn(
     checkPermission(webActor.role, "voidInvoice", webActor.issued_role);
   const prior = await db
     .prepare(
-      "SELECT id,code,metadata_json FROM documents WHERE store_id=? AND id=? AND type='DT'",
+      "SELECT id,code,metadata_json,user_id,device_id FROM documents WHERE store_id=? AND id=? AND type='DT'",
     )
     .bind(actor.store_id, input.id)
-    .first<{ id: string; code: string; metadata_json: string }>();
+    .first<{
+      id: string;
+      code: string;
+      metadata_json: string;
+      user_id: string;
+      device_id: string;
+    }>();
+  const expected = body.expected_settlement as
+    Record<string, unknown> | undefined;
+  const fields = [
+    "returned_value",
+    "replacement_value",
+    "debt_offset",
+    "cash_due",
+    "refund",
+    "received",
+    "new_debt",
+    "total",
+  ] as const;
+  if (
+    expected !== undefined &&
+    (!expected || fields.some((k) => !Number.isSafeInteger(expected[k])))
+  )
+    throw new ApiError(400, "Số tiền xác nhận chưa hợp lệ.");
+  const fingerprint = () =>
+    sha256(JSON.stringify([input, expected && fields.map((k) => expected[k])]));
   if (prior) {
     const m = JSON.parse(prior.metadata_json) as Record<string, unknown>;
+    if (
+      body.quote === true ||
+      prior.user_id !== actor.user_id ||
+      prior.device_id !== actor.device_id ||
+      m.return_hash !== (await fingerprint())
+    )
+      throw new ApiError(
+        409,
+        "Mã phiếu đã dùng. Đối chiếu lịch sử đổi trả.",
+        "RETURN_CONFLICT",
+      );
     return Response.json({
       document_id: prior.id,
       code: prior.code,
@@ -198,6 +236,12 @@ async function createReturn(
     .bind(actor.store_id, input.original_id)
     .first<Record<string, any>>();
   if (!original) throw new ApiError(404, "Không tìm thấy chứng từ gốc.");
+  if (
+    original.customer_id &&
+    input.customer_id &&
+    original.customer_id !== input.customer_id
+  )
+    throw new ApiError(400, "Khách đổi trả không khớp hóa đơn gốc.");
   if (
     await db
       .prepare(
@@ -327,18 +371,21 @@ async function createReturn(
     ...s,
   };
   if (body.quote === true) return Response.json({ quote });
-  if (input.expected_cash_due != null && s.cash_due !== input.expected_cash_due)
+  if (
+    (expected && fields.some((k) => expected[k] !== quote[k])) ||
+    (input.expected_cash_due != null && s.cash_due !== input.expected_cash_due)
+  )
     throw new ApiError(
       409,
       "Giá trị đổi/trả hoặc công nợ đã thay đổi. Kiểm tra lại.",
-      "RETURN_QUANTITY",
+      "RETURN_CHANGED",
     );
   const oldMeta = JSON.parse(String(original.metadata_json)) as Record<
     string,
     unknown
   >;
   const records: SyncRecord[] = [];
-  let customer: string | null = original.customer_id ?? null;
+  let customer: string | null = original.customer_id ?? input.customer_id;
   let name = input.customer_name,
     contact = input.phone,
     newCustomer = false;
@@ -347,6 +394,8 @@ async function createReturn(
       .prepare("SELECT name,phone FROM customers WHERE store_id=? AND id=?")
       .bind(actor.store_id, customer)
       .first<{ name: string; phone: string }>();
+    if (!c)
+      throw new ApiError(404, "Không tìm thấy khách hàng tại cửa hàng này.");
     name = c?.name ?? "";
     contact = c?.phone ?? "";
   }
@@ -380,6 +429,7 @@ async function createReturn(
   ])
     if (key in oldMeta) metadata[key] = oldMeta[key];
   Object.assign(metadata, {
+    return_hash: await fingerprint(),
     original_code: original.code,
     reason: input.reason,
     void_original: input.void_original,

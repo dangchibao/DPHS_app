@@ -551,6 +551,31 @@ function validateRecord(
   }
 }
 
+// Chỉ các lệnh danh mục do Worker dựng cho quầy Web. Mỗi lần lưu có một
+// bản ghi chính, kể cả khi lưu kèm khách hàng của trường hoặc phụ huynh.
+const webCatalogActions = [
+  ["schools", ["SCHOOL_SAVE", "school", "Cập nhật trường trên Web"]],
+  ["school_classes", ["CLASS_SAVE", "class", "Cập nhật lớp trên Web"]],
+  ["students", ["STUDENT_SAVE", "student", "Cập nhật học sinh trên Web"]],
+  ["combo_rules", ["COMBO_SAVE", "combo", "Cập nhật combo trên Web"]],
+  [
+    "commercial_rules",
+    [
+      "COMMERCIAL_SAVE",
+      "commercial_rule",
+      "Cập nhật bảng giá hoặc khuyến mãi trên Web",
+    ],
+  ],
+  [
+    "size_rules",
+    ["SIZE_RULE_SAVE", "size_rule", "Cập nhật bảng size trên Web"],
+  ],
+  [
+    "tailoring_rules",
+    ["TAILOR_RULE_SAVE", "tailoring_rule", "Cập nhật phụ thu may trên Web"],
+  ],
+] as const;
+
 export async function push(
   db: D1Database,
   actor: Actor,
@@ -991,6 +1016,28 @@ export async function push(
       );
     }
     statements.push(...transfers.projections);
+    if (actor.online_proxy) {
+      for (const [table, [action, entity, reason]] of webCatalogActions) {
+        const main = mutation.records.find((r) => r.table === table);
+        if (!main) continue;
+        statements.push(
+          await auditStatement(
+            db,
+            actor,
+            action,
+            String(main.row.id),
+            reason,
+            {
+              mutation_id: id,
+              active: main.row.active,
+            },
+            null,
+            entity,
+          ),
+        );
+        break;
+      }
+    }
     for (const record of mutation.records.filter(
       (r) => r.table === "bank_accounts",
     )) {
@@ -1084,7 +1131,9 @@ export async function push(
                   ? "TAILOR_SYNC"
                   : "INVOICE_SYNC",
           id,
-          "Tiếp nhận hóa đơn offline",
+          actor.online_proxy
+            ? "Ghi chứng từ tại quầy Web"
+            : "Tiếp nhận hóa đơn offline",
           returns.has(id)
             ? {
                 original_id: mutation.records.find(

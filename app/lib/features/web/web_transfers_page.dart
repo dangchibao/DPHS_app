@@ -126,15 +126,13 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
               : Column(
                   children: [
                     for (final o in waiting)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
+                      OperationRow(
                         title: Text(
                           '${o['source_code']} · từ ${o['source_store_code']} / ${o['source_device_code']}',
                         ),
                         subtitle: Text(
                           '${_items(o['items_json']).map((i) => '${_itemText(i)} ×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
                         ),
-                        isThreeLine: true,
                         trailing: FilledButton(
                           onPressed: busy ? null : () => receive(o),
                           child: const Text('Nhận hàng'),

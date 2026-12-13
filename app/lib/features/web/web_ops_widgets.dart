@@ -130,12 +130,18 @@ class ProductPicker extends StatefulWidget {
     required this.onPick,
     this.hint = 'Tìm hoặc quét mã vạch, bấm Enter',
     this.maxHeight = 320,
+    this.onScanning,
+    this.focusNode,
+    this.inCart = const {},
     this.path = '/web/sell/products',
   });
   final OpsClient client;
   final ValueChanged<Map<String, Object?>> onPick;
   final String hint, path;
   final double maxHeight;
+  final ValueChanged<bool>? onScanning;
+  final FocusNode? focusNode;
+  final Map<String, int> inCart;
   @override
   State<ProductPicker> createState() => _ProductPickerState();
 }
@@ -161,7 +167,7 @@ class _ProductPickerState extends State<ProductPicker> {
     super.dispose();
   }
 
-  Future<void> load({bool scan = false}) async {
+  Future<void> load() async {
     final mine = ++ticket, text = search.text.trim();
     setState(() {
       busy = true;
@@ -170,14 +176,7 @@ class _ProductPickerState extends State<ProductPicker> {
     try {
       final data = await widget.client.get(widget.path, {'search': text});
       if (!mounted || mine != ticket) return;
-      final found = sortByNameVi(rowsOf(data));
-      setState(() => rows = found);
-      // Máy quét gõ mã rồi Enter: đúng một sản phẩm thì thêm luôn.
-      if (scan && found.length == 1) {
-        widget.onPick(found.single);
-        search.clear();
-        load();
-      }
+      setState(() => rows = sortByNameVi(rowsOf(data)));
     } catch (e) {
       if (mounted && mine == ticket) setState(() => error = friendlyError(e));
     } finally {
@@ -185,20 +184,87 @@ class _ProductPickerState extends State<ProductPicker> {
     }
   }
 
+  // Mỗi Enter là một lần quét riêng. Không để tìm gợi ý hủy lần quét đã nhận.
+  Future<void> scans = Future.value();
+  int pending = 0;
+
+  void submit(String input) {
+    final code = input.trim();
+    if (code.isEmpty) return;
+    timer?.cancel();
+    search.clear();
+    final mine = ++ticket;
+    if (pending++ == 0) {
+      widget.onScanning?.call(true);
+      error = '';
+    }
+    setState(() => busy = false);
+    scans = scans.then((_) async {
+      if (!mounted) return;
+      try {
+        final data = await widget.client.get(widget.path, {'search': code});
+        if (!mounted) return;
+        final found = sortByNameVi(rowsOf(data));
+        if (found.length == 1) {
+          widget.onPick(found.single);
+        } else {
+          error = found.isEmpty
+              ? 'Không tìm thấy mã $code.'
+              : 'Mã $code có nhiều kết quả. Chọn đúng size và màu.';
+          if (mine == ticket) rows = found;
+        }
+      } catch (e) {
+        if (mounted) error = '$code · ${friendlyError(e)}';
+      } finally {
+        if (mounted) {
+          setState(() => pending--);
+          if (pending == 0) widget.onScanning?.call(false);
+        }
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SearchBox(
-        controller: search,
-        hint: widget.hint,
-        onChanged: (_) {
-          timer?.cancel();
-          timer = Timer(const Duration(milliseconds: 350), load);
+      // Chặn Enter ngay tại ô quét để trình duyệt không đổi focus khi máy HID
+      // gửi mã tiếp theo. Bàn phím ảo vẫn đi qua onSubmitted.
+      Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) {
+          if (event.logicalKey != LogicalKeyboardKey.enter &&
+              event.logicalKey != LogicalKeyboardKey.numpadEnter) {
+            return KeyEventResult.ignored;
+          }
+          if (!search.value.composing.isCollapsed) {
+            return KeyEventResult.ignored;
+          }
+          if (event is KeyDownEvent) submit(search.text);
+          return KeyEventResult.handled;
         },
-        onSubmitted: (_) => load(scan: true),
+        child: TextField(
+          focusNode: widget.focusNode,
+          autofocus:
+              widget.focusNode != null &&
+              MediaQuery.sizeOf(context).width >= 1100,
+          controller: search,
+          decoration: InputDecoration(
+            hintText: widget.hint,
+            prefixIcon: const Icon(Icons.search),
+            isDense: true,
+          ),
+          onChanged: (_) {
+            ticket++;
+            timer?.cancel();
+            timer = Timer(const Duration(milliseconds: 350), load);
+          },
+          onEditingComplete: () {},
+          onSubmitted: submit,
+        ),
       ),
-      BusyBar(busy),
+      BusyBar(busy || pending > 0),
       if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
       ConstrainedBox(
         constraints: BoxConstraints(maxHeight: widget.maxHeight),
@@ -218,11 +284,17 @@ class _ProductPickerState extends State<ProductPicker> {
                   final r = rows[i];
                   final free =
                       intOf(r['device_quantity']) -
-                      intOf(r['reserved_quantity']);
+                      intOf(r['reserved_quantity']) -
+                      (widget.inCart[r['id']] ?? 0);
                   return ListTile(
-                    dense: true,
+                    dense: widget.focusNode == null,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: widget.focusNode == null ? 16 : 5,
+                      vertical: 4,
+                    ),
                     title: Text(
                       '${r['name']} · ${r['size']}/${r['color']}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -232,14 +304,18 @@ class _ProductPickerState extends State<ProductPicker> {
                           : '${r['sku']} · ${vnd(intOf(r['price']))}',
                     ),
                     trailing: StatusPill(
-                      free > 0 ? 'Còn $free' : 'Hết hàng',
+                      free > 0
+                          ? 'Còn $free'
+                          : widget.inCart.containsKey(r['id'])
+                          ? 'Đã chọn hết'
+                          : 'Hết hàng',
                       tone: free > 5
                           ? Tone.success
                           : free > 0
                           ? Tone.warning
                           : Tone.danger,
                     ),
-                    onTap: () => widget.onPick(r),
+                    onTap: busy || pending > 0 ? null : () => widget.onPick(r),
                   );
                 },
               ),
@@ -280,6 +356,7 @@ class _CustomerPickerState extends State<CustomerPicker> {
   late final phone = TextEditingController(text: widget.choice.phone);
   Timer? timer;
   List<Map<String, Object?>> found = [];
+  int customerTicket = 0;
 
   @override
   void dispose() {
@@ -290,27 +367,32 @@ class _CustomerPickerState extends State<CustomerPicker> {
   }
 
   void search() {
+    final mine = ++customerTicket;
+    found = [];
     timer?.cancel();
     timer = Timer(const Duration(milliseconds: 350), () async {
       final text = name.text.trim().isEmpty
           ? phone.text.trim()
           : name.text.trim();
       if (text.length < 2 || widget.choice.id != null) {
-        if (mounted) setState(() => found = []);
+        if (mounted && mine == customerTicket) setState(() => found = []);
         return;
       }
       try {
         final data = await widget.client.get('/web/customers', {
           'search': text,
         });
-        if (mounted) setState(() => found = rowsOf(data).take(5).toList());
+        if (mounted && mine == customerTicket) {
+          setState(() => found = rowsOf(data).take(5).toList());
+        }
       } catch (_) {
-        if (mounted) setState(() => found = []);
+        if (mounted && mine == customerTicket) setState(() => found = []);
       }
     });
   }
 
   void pick(Map<String, Object?> row) {
+    customerTicket++;
     widget.choice
       ..id = row['id'] as String
       ..name = '${row['name']}'
@@ -484,6 +566,60 @@ class KeyValue extends StatelessWidget {
   );
 }
 
+/// Trạng thái và thao tác xuống dòng khi phần nội dung hẹp.
+class OperationRow extends StatelessWidget {
+  const OperationRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    this.onTap,
+  });
+  final Widget title, subtitle, trailing;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final compact = box.maxWidth < 620;
+      final details = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DefaultTextStyle.merge(
+            style: const TextStyle(fontWeight: FontWeight.w600),
+            child: title,
+          ),
+          const SizedBox(height: 4),
+          DefaultTextStyle.merge(
+            style: const TextStyle(color: AppColors.muted, fontSize: 14),
+            child: subtitle,
+          ),
+          if (compact) ...[const SizedBox(height: 10), trailing],
+        ],
+      );
+      return InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: compact
+              ? details
+              : Row(
+                  children: [
+                    Expanded(child: details),
+                    const SizedBox(width: 12),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: box.maxWidth * 0.55,
+                      ),
+                      child: trailing,
+                    ),
+                  ],
+                ),
+        ),
+      );
+    },
+  );
+}
+
 /// Hộp thoại công việc có thanh lỗi, nút chính bị khóa khi đang gửi.
 class OpsDialog extends StatelessWidget {
   const OpsDialog({
@@ -501,23 +637,27 @@ class OpsDialog extends StatelessWidget {
   final bool busy;
   final double width;
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(title),
-    content: SizedBox(
-      width: width,
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            BusyBar(busy),
-            if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-            child,
-          ],
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      title: Text(title),
+      content: SizedBox(
+        width: width,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              BusyBar(busy),
+              if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+              child,
+            ],
+          ),
         ),
       ),
+      actions: actions,
     ),
-    actions: actions,
   );
 }
 
