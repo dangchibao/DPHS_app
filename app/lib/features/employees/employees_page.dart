@@ -195,9 +195,44 @@ class _EmployeesPageState extends State<EmployeesPage> {
     reason.dispose();
   }
 
+  Future<void> resetPassword(Map<String, Object?> user) async {
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => _ResetPasswordDialog(
+        name: '${user['display_name']} (${user['username']})',
+      ),
+    );
+    if (password == null || !mounted) return;
+    try {
+      await widget.api!.resetStaffPassword(user['id'] as String, password);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Đã đặt lại mật khẩu'),
+          content: Text(
+            'Báo cho ${user['display_name']} mật khẩu mới. Lần đăng nhập tới sẽ được nhắc đổi sang mật khẩu riêng. Các phiên đang mở của tài khoản này đã bị đăng xuất.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Đã hiểu'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final handoffApi = widget.api ?? widget.service?.syncEngine?.api;
+    final me = widget.api?.currentUserId;
     return FutureBuilder(
       future: entries,
       builder: (context, snapshot) {
@@ -255,7 +290,16 @@ class _EmployeesPageState extends State<EmployeesPage> {
                   children: [
                     for (var i = 0; i < users.length; i++) ...[
                       if (i > 0) const Divider(),
-                      _StaffTile(user: users[i], onEdit: () => edit(users[i])),
+                      _StaffTile(
+                        user: users[i],
+                        onEdit: () => edit(users[i]),
+                        // Đặt lại mật khẩu chỉ có khi online; tự đổi của mình
+                        // dùng mục Đổi mật khẩu.
+                        onResetPassword:
+                            widget.api == null || users[i]['id'] == me
+                            ? null
+                            : () => resetPassword(users[i]),
+                      ),
                     ],
                   ],
                 ),
@@ -268,9 +312,14 @@ class _EmployeesPageState extends State<EmployeesPage> {
 }
 
 class _StaffTile extends StatelessWidget {
-  const _StaffTile({required this.user, required this.onEdit});
+  const _StaffTile({
+    required this.user,
+    required this.onEdit,
+    this.onResetPassword,
+  });
   final Map<String, Object?> user;
   final VoidCallback onEdit;
+  final VoidCallback? onResetPassword;
   @override
   Widget build(BuildContext context) {
     final working = user['active'] == 1;
@@ -306,11 +355,112 @@ class _StaffTile extends StatelessWidget {
           ],
         ),
       ),
-      trailing: IconButton(
-        tooltip: 'Sửa quyền / khóa tài khoản',
-        onPressed: onEdit,
-        icon: const Icon(Icons.manage_accounts_outlined),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onResetPassword != null)
+            IconButton(
+              tooltip: 'Đặt lại mật khẩu',
+              onPressed: onResetPassword,
+              icon: const Icon(Icons.lock_reset),
+            ),
+          IconButton(
+            tooltip: 'Sửa quyền / khóa tài khoản',
+            onPressed: onEdit,
+            icon: const Icon(Icons.manage_accounts_outlined),
+          ),
+        ],
       ),
     );
   }
+}
+
+/// Nhập mật khẩu mới hai lần cho nhân viên quên mật khẩu.
+class _ResetPasswordDialog extends StatefulWidget {
+  const _ResetPasswordDialog({required this.name});
+  final String name;
+  @override
+  State<_ResetPasswordDialog> createState() => _ResetPasswordDialogState();
+}
+
+class _ResetPasswordDialogState extends State<_ResetPasswordDialog> {
+  final password = TextEditingController(), confirm = TextEditingController();
+  bool reveal = false;
+  String? error;
+
+  @override
+  void dispose() {
+    password.dispose();
+    confirm.dispose();
+    super.dispose();
+  }
+
+  void submit() {
+    if (password.text.length < 10) {
+      setState(() => error = 'Mật khẩu mới tối thiểu 10 ký tự.');
+    } else if (password.text != confirm.text) {
+      setState(() => error = 'Hai lần nhập chưa trùng nhau.');
+    } else {
+      Navigator.pop(context, password.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Đặt lại mật khẩu'),
+    content: SizedBox(
+      width: 420,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Cho ${widget.name}. Người này phải đổi lại mật khẩu riêng khi đăng nhập.',
+              style: const TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: 16),
+            if (error != null) ...[
+              InlineMessage(error!, tone: Tone.danger),
+              const SizedBox(height: 8),
+            ],
+            TextField(
+              controller: password,
+              obscureText: !reveal,
+              autofocus: true,
+              autofillHints: const [AutofillHints.newPassword],
+              decoration: InputDecoration(
+                labelText: 'Mật khẩu mới (tối thiểu 10 ký tự)',
+                suffixIcon: IconButton(
+                  tooltip: reveal ? 'Ẩn mật khẩu' : 'Hiện mật khẩu',
+                  onPressed: () => setState(() => reveal = !reveal),
+                  icon: Icon(
+                    reveal
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: confirm,
+              obscureText: !reveal,
+              onSubmitted: (_) => submit(),
+              decoration: const InputDecoration(
+                labelText: 'Nhập lại mật khẩu mới',
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Quay lại'),
+      ),
+      FilledButton(onPressed: submit, child: const Text('Đặt lại')),
+    ],
+  );
 }

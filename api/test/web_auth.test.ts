@@ -304,6 +304,99 @@ it("Web chỉ cần tài khoản + mật khẩu: tự nhận trình duyệt, h�
   }
 });
 
+it("Chủ đặt lại mật khẩu nhân viên: mật khẩu cũ hết hiệu lực, phiên cũ bị đăng xuất, quản lý không đặt cho chủ", async () => {
+  const { sqlite, send, login } = await fixture();
+  const now = new Date().toISOString();
+  const staffProof = "d".repeat(64),
+    staffSalt = "e".repeat(64);
+  sqlite
+    .prepare("INSERT INTO users VALUES(?,?,?,?,?,?,?,?)")
+    .run(
+      "u2",
+      "thungan",
+      "Thu ngân",
+      await passwordHash(staffProof, staffSalt),
+      staffSalt,
+      1,
+      0,
+      now,
+    );
+  sqlite.exec(
+    `INSERT INTO employee_store_assignments VALUES('a2','s1','u2','cashier',1,'${now}');`,
+  );
+  const cashier = {
+    username: "thungan",
+    credential: staffProof,
+    installation_id: "cashier-browser-installation",
+  };
+  try {
+    const old = (await (await send("/auth/web/login", cashier)).json()) as {
+      token: string;
+    };
+    const owner = (await (await send("/auth/web/login", login)).json()) as {
+      token: string;
+    };
+    const newSalt = "f".repeat(64),
+      newProof = "1".repeat(64);
+    const reset = { user_id: "u2", salt: newSalt, credential: newProof };
+    // Cashier không có quyền nhân sự; không tự đặt lại cho chính mình.
+    expect((await send("/staff/password", reset, old.token)).status).toBe(403);
+    expect(
+      (await send("/staff/password", { ...reset, user_id: "u1" }, owner.token))
+        .status,
+    ).toBe(400);
+    expect((await send("/staff/password", reset, owner.token)).status).toBe(
+      200,
+    );
+    expect((await send("/auth/me", undefined, old.token)).status).toBe(401);
+    expect((await send("/auth/web/login", cashier)).status).toBe(401);
+    const fresh = await send("/auth/web/login", {
+      ...cashier,
+      credential: newProof,
+    });
+    expect(fresh.status).toBe(200);
+    expect(
+      ((await fresh.json()) as { user: { must_change_password: boolean } }).user
+        .must_change_password,
+    ).toBe(true);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM audit_logs WHERE action='PASSWORD_RESET' AND entity_id='u2'",
+        )
+        .get()?.n,
+    ).toBe(1);
+    // Quản lý không đặt lại mật khẩu cho chủ.
+    sqlite.exec(
+      "UPDATE employee_store_assignments SET role='manager' WHERE user_id='u2'",
+    );
+    const manager = (await (
+      await send("/auth/web/login", { ...cashier, credential: newProof })
+    ).json()) as { token: string };
+    expect(
+      (
+        await send(
+          "/staff/password",
+          { ...reset, user_id: "u1" },
+          manager.token,
+        )
+      ).status,
+    ).toBe(403);
+    // Không có ở cửa hàng này.
+    expect(
+      (
+        await send(
+          "/staff/password",
+          { ...reset, user_id: "ghost" },
+          owner.token,
+        )
+      ).status,
+    ).toBe(404);
+  } finally {
+    sqlite.close();
+  }
+});
+
 it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đối và bị thu hồi khi đăng xuất/đổi quyền", async () => {
   const { sqlite, send, login, env } = await fixture();
   const restore = (cookie?: string, origin?: string) =>

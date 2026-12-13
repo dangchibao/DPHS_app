@@ -38,6 +38,8 @@ const actionLabels = {
   'LOGIN_FAILED': 'Đăng nhập thất bại',
   'LOGOUT': 'Đăng xuất',
   'PASSWORD_CHANGE': 'Đổi mật khẩu',
+  'PASSWORD_RESET': 'Đặt lại mật khẩu nhân viên',
+  'DEVICE_AUTO_ENROLL': 'Trình duyệt tự đăng ký khi đăng nhập',
   'STAFF_CREATE': 'Tạo nhân viên',
   'STAFF_UPDATE': 'Đổi quyền / hồ sơ nhân viên',
   'INVOICE_CREATE': 'Tạo hóa đơn',

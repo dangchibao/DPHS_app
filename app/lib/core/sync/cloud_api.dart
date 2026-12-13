@@ -467,6 +467,22 @@ class CloudApi {
     return send('/staff', body: body);
   }
 
+  /// Chủ/quản lý đặt mật khẩu mới cho nhân viên; chỉ gửi credential đã băm.
+  Future<Map<String, Object?>> resetStaffPassword(
+    String userId,
+    String password,
+  ) async {
+    final salt = Passwords.cloudSalt();
+    return send(
+      '/staff/password',
+      body: {
+        'user_id': userId,
+        'salt': salt,
+        'credential': await Passwords.cloudCredential(password, salt),
+      },
+    );
+  }
+
   Future<Map<String, Object?>> changePassword(
     String oldPassword,
     String newPassword,

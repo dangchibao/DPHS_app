@@ -27,6 +27,7 @@ import {
   bootstrap,
   login,
   staff,
+  resetStaffPassword,
   challenge,
   restoreWeb,
   clearRestoreCookie,
@@ -640,6 +641,12 @@ async function route(request: Request, env: Env): Promise<Response> {
     );
   if (url.pathname === "/sync/pull" && request.method === "GET")
     return pull(env.DB, await authenticate(request, env), url);
+  if (url.pathname === "/staff/password" && request.method === "POST")
+    return resetStaffPassword(
+      env,
+      await authenticate(request, env, "staff"),
+      await readBody(),
+    );
   if (url.pathname === "/staff" && ["GET", "POST"].includes(request.method)) {
     const actor = await authenticate(request, env, "staff");
     return staff(

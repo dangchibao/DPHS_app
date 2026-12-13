@@ -296,10 +296,17 @@ it("Web đổi size giữ giá đã giảm, cách ly hai cửa hàng và kiểm 
     expect(await lookup("HD001")).toEqual([uid(1)]);
     const byId = new URL(`${base}?id=${uid(2)}`);
     const view = await json(await webInvoices(f.db, f.a, byId));
-    expect(view.returned_lines).toMatchObject([{ size: "M", quantity: 1, credit: 90000 }]);
+    expect(view.returned_lines).toMatchObject([
+      { size: "M", quantity: 1, credit: 90000 },
+    ]);
     expect(view.lines).toMatchObject([{ size: "L", quantity: 1 }]);
-    await expect(webInvoices(f.db, other, byId)).rejects.toMatchObject({ status: 404 });
-    expect((await json(await webReturns(f.db, f.a, new URL(`${base}?search=DT001`)))).rows).toMatchObject([{id: uid(2)}]);
+    await expect(webInvoices(f.db, other, byId)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(
+      (await json(await webReturns(f.db, f.a, new URL(`${base}?search=DT001`))))
+        .rows,
+    ).toMatchObject([{ id: uid(2) }]);
     expect(
       (await json(await webReturns(f.db, f.a, base, saved))).repeated,
     ).toBe(true);

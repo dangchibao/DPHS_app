@@ -127,7 +127,9 @@ it("Web nhập kho rồi bán: tồn máy giảm, chứng từ/thanh toán/audit
       const url = new URL(base);
       url.searchParams.set("search", term);
       const result = await json(await webInvoices(f.db, f.a, url));
-      expect(result.rows.map((r: { code: string }) => r.code)).toEqual([sale.code]);
+      expect(result.rows.map((r: { code: string }) => r.code)).toEqual([
+        sale.code,
+      ]);
     }
     const older = new URL(`${base}?search=HD001&day=2000-01-01`);
     expect((await json(await webInvoices(f.db, f.a, older))).rows).toEqual([]);

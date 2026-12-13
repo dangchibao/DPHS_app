@@ -88,6 +88,7 @@ export async function authenticate(
       "/auth/password",
       "/management",
       "/staff",
+      "/staff/password",
       "/staff/handoffs",
       "/payroll/pull",
       "/payroll/preview",
@@ -649,6 +650,60 @@ export async function challenge(
     algorithm: "PBKDF2-SHA256",
     iterations: 600000,
   });
+}
+
+/**
+ * Chủ (hoặc quản lý với thu ngân/kho/kế toán) đặt mật khẩu mới cho nhân viên
+ * quên mật khẩu. Mật khẩu vẫn băm PBKDF2 ở trình duyệt; máy chủ chỉ nhận
+ * credential. Buộc đổi lại khi đăng nhập và đăng xuất mọi phiên cũ.
+ */
+export async function resetStaffPassword(
+  env: Env,
+  actor: Actor,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  checkPermission(actor.role, "staff", actor.issued_role);
+  const owner =
+    actor.role === "owner" && (actor.issued_role ?? actor.role) === "owner";
+  const id = text(body.user_id, "Nhân viên", 100);
+  if (id === actor.user_id)
+    throw new ApiError(
+      400,
+      "Đổi mật khẩu của chính bạn trong mục Đổi mật khẩu.",
+    );
+  const target = await env.DB.prepare(
+    `SELECT a.role,u.username,${staffFreezeCondition("a.user_id", "a.store_id")} AS frozen FROM employee_store_assignments a JOIN users u ON u.id=a.user_id WHERE a.store_id=? AND a.user_id=?`,
+  )
+    .bind(actor.store_id, id)
+    .first<{ role: Role; username: string; frozen: number }>();
+  if (!target)
+    throw new ApiError(404, "Không tìm thấy nhân viên tại cửa hàng này.");
+  if (!owner && (target.role === "owner" || target.role === "manager"))
+    throw new ApiError(
+      403,
+      "Chỉ chủ được đặt lại mật khẩu của chủ hoặc quản lý.",
+    );
+  if (target.frozen)
+    throw new ApiError(
+      409,
+      "Nhân viên đang bàn giao quyền. Hoàn tất hoặc hủy bàn giao trước.",
+      "STAFF_HANDOFF_PENDING",
+    );
+  const salt = credential(body.salt),
+    hash = await passwordHash(credential(body.credential), salt),
+    now = new Date().toISOString();
+  const reason =
+    typeof body.reason === "string" && body.reason.trim()
+      ? text(body.reason, "Ghi chú")
+      : `Đặt lại mật khẩu cho ${target.username}`;
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE users SET password_hash=?,salt=?,must_change_password=1,updated_at=? WHERE id=?",
+    ).bind(hash, salt, now, id),
+    env.DB.prepare("UPDATE sessions SET revoked=1 WHERE user_id=?").bind(id),
+    await auditStatement(env.DB, actor, "PASSWORD_RESET", id, reason),
+  ]);
+  return Response.json({ ok: true });
 }
 
 export async function staff(
