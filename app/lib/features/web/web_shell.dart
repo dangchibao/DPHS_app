@@ -361,7 +361,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
           Icons.people_outline,
           _Tab.employees,
           'Tài khoản và quyền',
-          () => EmployeesPage.online(api: s.api),
+          () => EmployeesPage.online(api: s.api, storeId: s.storeId),
         ),
       if (s.can(Permission.attendance))
         _Page(

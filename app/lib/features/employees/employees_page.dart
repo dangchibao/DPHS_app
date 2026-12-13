@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/local_service.dart';
 import '../../core/auth/permissions.dart';
@@ -10,20 +11,46 @@ import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 
 class EmployeesPage extends StatefulWidget {
-  const EmployeesPage({super.key, required this.service}) : api = null;
-  const EmployeesPage.online({super.key, required this.api}) : service = null;
+  const EmployeesPage({super.key, required this.service})
+    : api = null,
+      storeId = null;
+  const EmployeesPage.online({super.key, required this.api, this.storeId})
+    : service = null;
   final LocalService? service;
   final CloudApi? api;
+
+  /// Cửa hàng đang đăng nhập (Web): tài khoản mới luôn làm ở đây.
+  final String? storeId;
   @override
   State<EmployeesPage> createState() => _EmployeesPageState();
 }
 
 class _EmployeesPageState extends State<EmployeesPage> {
   late Future<List<Map<String, Object?>>> entries;
+
+  /// Các cửa hàng chủ quản lý (chỉ chủ đọc được); dùng để giao thêm cửa hàng
+  /// ngay khi tạo tài khoản.
+  List<Map<String, Object?>> stores = [];
   @override
   void initState() {
     super.initState();
     reload();
+    if (widget.api != null && widget.storeId != null) loadStores();
+  }
+
+  Future<void> loadStores() async {
+    try {
+      final result = await widget.api!.send('/management');
+      if (!mounted) return;
+      setState(
+        () => stores = [
+          for (final s in result['stores'] as List)
+            if ((s as Map)['active'] == 1) Map<String, Object?>.from(s),
+        ],
+      );
+    } catch (_) {
+      // Quản lý không có quyền xem danh sách cửa hàng: chỉ tạo ở cửa hàng này.
+    }
   }
 
   void reload() {
@@ -49,14 +76,16 @@ class _EmployeesPageState extends State<EmployeesPage> {
         reason = TextEditingController();
     var role = Role.values.byName(user?['role'] as String? ?? 'cashier');
     var active = user?['active'] != 0;
+    final otherStores = user == null
+        ? stores.where((s) => s['id'] != widget.storeId).toList()
+        : const <Map<String, Object?>>[];
+    final extraStores = <String>{};
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(
-            user == null
-                ? 'Tạo tài khoản'
-                : 'Phân quyền / vị trí nhân viên',
+            user == null ? 'Tạo tài khoản' : 'Phân quyền / vị trí nhân viên',
           ),
           content: SizedBox(
             width: 420,
@@ -101,6 +130,29 @@ class _EmployeesPageState extends State<EmployeesPage> {
                     ],
                     onChanged: (value) => role = value!,
                   ),
+                  if (otherStores.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Làm thêm ở cửa hàng',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    for (final s in otherStores)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text('${s['name']}'),
+                        subtitle: Text('${s['code']}'),
+                        value: extraStores.contains(s['id']),
+                        onChanged: (on) => setDialogState(
+                          () => on == true
+                              ? extraStores.add(s['id'] as String)
+                              : extraStores.remove(s['id']),
+                        ),
+                      ),
+                  ],
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Đang làm việc'),
@@ -155,8 +207,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
           if (user == null && password.text.length < 10) {
             throw ArgumentError('Mật khẩu tối thiểu 10 ký tự.');
           }
+          final id = user?['id'] as String? ?? const Uuid().v7();
           final response = await widget.api!.saveStaff({
-            if (user != null) 'id': user['id'],
+            'id': id,
             'username': username.text.trim(),
             'display_name': name.text.trim(),
             'role': role.name,
@@ -168,6 +221,26 @@ class _EmployeesPageState extends State<EmployeesPage> {
             throw StateError(
               'Đã tạo yêu cầu bàn giao. Mở “Bàn giao quyền” để hoàn tất sau khi các máy cập nhật.',
             );
+          }
+          for (final store in extraStores) {
+            final s = otherStores.firstWhere((s) => s['id'] == store);
+            try {
+              await widget.api!.send(
+                '/management',
+                body: {
+                  'action': 'assign_staff',
+                  'id': const Uuid().v7(),
+                  'store_id': store,
+                  'user_id': id,
+                  'role': role.name,
+                  'reason': reason.text.trim(),
+                },
+              );
+            } catch (e) {
+              throw StateError(
+                'Đã tạo tài khoản nhưng chưa giao được cửa hàng ${s['name']}: ${friendlyError(e)} Giao lại trong "Cửa hàng và máy".',
+              );
+            }
           }
         }
         if (mounted) {
@@ -184,15 +257,21 @@ class _EmployeesPageState extends State<EmployeesPage> {
         }
       } catch (e) {
         if (mounted) {
+          // Có thể đã tạo xong một phần (tài khoản có, cửa hàng thêm lỗi).
+          setState(reload);
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text(friendlyError(e))));
         }
       }
     }
-    username.dispose();
-    name.dispose();
-    password.dispose();
-    reason.dispose();
+    // Chờ hiệu ứng đóng hộp thoại xong mới giải phóng ô nhập; giải phóng
+    // ngay khi lưu xong quá nhanh sẽ lỗi "used after being disposed".
+    Future<void>.delayed(const Duration(seconds: 1), () {
+      username.dispose();
+      name.dispose();
+      password.dispose();
+      reason.dispose();
+    });
   }
 
   Future<void> resetPassword(Map<String, Object?> user) async {
@@ -241,7 +320,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
           children: [
             PageHeader(
               title: 'Nhân viên',
-              subtitle: 'Tạo tài khoản cho nhân viên hoặc thêm chủ cửa hàng, chọn vai trò, khóa khi nghỉ việc. Tài khoản mới làm ở cửa hàng đang đăng nhập; giao thêm cửa hàng trong "Cửa hàng và máy".',
+              subtitle: 'Tạo tài khoản cho nhân viên hoặc thêm chủ cửa hàng, chọn vai trò, khóa khi nghỉ việc. Tài khoản mới làm ở cửa hàng đang đăng nhập; chủ có nhiều cửa hàng chọn thêm cửa hàng ngay khi tạo.',
               actions: [
                 if (handoffApi != null)
                   OutlinedButton.icon(
