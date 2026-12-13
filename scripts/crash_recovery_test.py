@@ -34,7 +34,9 @@ def main():
                         if code:
                             raise RuntimeError(log.read_text(encoding='utf-8', errors='replace'))
                     else:
-                        while not marker.exists():
+                        # Dart tạo tệp trước rồi mới ghi nội dung: chờ đến khi đọc được
+                        # nội dung, tránh đọc chuỗi rỗng giữa hai bước (lỗi chạy đua trên CI).
+                        while not marker.exists() or not marker.read_text():
                             if process.poll() is not None or time.monotonic() > deadline:
                                 raise RuntimeError(log.read_text(encoding='utf-8', errors='replace'))
                             time.sleep(.1)
