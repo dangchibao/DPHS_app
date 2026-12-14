@@ -13,6 +13,8 @@ import time
 import cloud_backup as backup
 
 
+STALE_LOCK_SECONDS = 6 * 3600
+
 BACKUP_STEPS = frozenset({'prepare', 'lock', 'export', 'bundle', 'verify_bundle',
                           'encrypt', 'persist', 'readback', 'sidecar', 'cleanup'})
 
@@ -69,7 +71,23 @@ def run(config_path, destination, public_key_path, fingerprint, *, execute=False
     started = time.monotonic()
     # Exclusive lock also protects manual runs from overlapping a scheduled run.
     with backup_step('lock'):
-        lock_file = lock.open('xb')
+        try:
+            lock_file = lock.open('xb')
+        except FileExistsError:
+            # A run killed mid-way (power loss, forced shutdown) leaves its lock
+            # forever and silently blocks every later backup. A backup takes
+            # minutes, so a lock older than STALE_LOCK_SECONDS is abandoned: set it
+            # aside (never delete) and take the lock once. A fresh lock still blocks.
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except FileNotFoundError:
+                age = 0
+            if age < STALE_LOCK_SECONDS:
+                raise
+            aside = lock.with_name('.backup.lock.stale-' + dt.datetime.now(
+                dt.timezone.utc).strftime('%Y%m%dT%H%M%S'))
+            os.replace(lock, aside)
+            lock_file = lock.open('xb')
     with lock_file:
         try:
             now = dt.datetime.now(dt.timezone.utc)

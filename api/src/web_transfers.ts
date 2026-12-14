@@ -1,0 +1,400 @@
+import type { Actor } from "./auth";
+import { ApiError, checkPermission, text } from "./security";
+import type { SyncRecord } from "./sync";
+import {
+  counterActor,
+  id,
+  nextCode,
+  requireWeb,
+  reservedQuantity,
+  submit,
+  uuidv7,
+} from "./web_ops";
+
+type Row = Record<string, unknown>;
+
+/**
+ * Chuyển kho trên Web: quầy trình duyệt gửi hàng cho máy/quầy của cửa hàng khác
+ * và nhận hàng được gửi tới quầy. Dùng đúng các bản ghi CK của native
+ * (phiếu xuất → sự kiện gửi → phiếu nhận có biên nhận) nên validator chuyển kho,
+ * sổ kho và đối soát chênh lệch giữ nguyên.
+ */
+export async function webTransfers(
+  db: D1Database,
+  webActor: Actor,
+  _url: URL,
+  body?: Record<string, unknown>,
+): Promise<Response> {
+  requireWeb(webActor);
+  checkPermission(webActor.role, "stock", webActor.issued_role);
+  const actor = await counterActor(db, webActor);
+  if (body) {
+    const action = body.action;
+    if (action === "send") return send(db, actor, body);
+    if (action === "receive") return receive(db, actor, body);
+    throw new ApiError(400, "Thao tác chuyển kho không hợp lệ.");
+  }
+  // Cửa hàng chưa từng dùng Web vẫn nhận được hàng: tạo sẵn quầy trình duyệt
+  // của các cửa hàng khác để chọn làm nơi nhận, không cần máy native.
+  const others = await db
+    .prepare("SELECT id FROM stores WHERE active=1 AND id<>?")
+    .bind(actor.store_id)
+    .all<{ id: string }>();
+  for (const s of others.results)
+    await counterActor(db, { ...webActor, store_id: s.id });
+  const [targets, outgoing, incoming] = await db.batch<Row>([
+    db
+      .prepare(
+        "SELECT s.id store_id,s.code store_code,s.name store_name,d.id device_id,d.code device_code,d.name device_name FROM stores s JOIN devices d ON d.store_id=s.id WHERE s.active=1 AND d.status='approved' AND d.kind='native' AND s.id<>? ORDER BY s.code,d.code",
+      )
+      .bind(actor.store_id),
+    db
+      .prepare(
+        `SELECT d.id,d.code,d.issued_at,d.metadata_json,
+        EXISTS(SELECT 1 FROM transfer_events e WHERE e.store_id=d.store_id AND e.document_id=d.id) dispatched,
+        x.receipt_code,x.counts_json received_counts,x.reason receipt_reason,x.receiver_name,x.created_at received_at,
+        (SELECT json_group_array(json_object('variant_id',l.variant_id,'name',l.name,'size',l.size,'color',l.color,'quantity',l.quantity)) FROM invoice_lines l WHERE l.store_id=d.store_id AND l.document_id=d.id) items_json
+        FROM documents d LEFT JOIN transfer_deliveries x ON x.store_id=d.store_id AND x.document_id=d.id
+        WHERE d.store_id=? AND d.type='CK' AND d.kind='transfer_out' ORDER BY d.issued_at DESC LIMIT 100`,
+      )
+      .bind(actor.store_id),
+    db
+      .prepare(
+        `SELECT o.id,o.source_code,o.source_store_code,o.source_device_code,o.dispatched_at,o.items_json,o.notes,
+        r.id receipt_id,r.counts_json received_counts,r.reason receipt_reason
+        FROM transfer_offers o LEFT JOIN transfer_receipts r ON r.store_id=o.store_id AND r.offer_id=o.id
+        WHERE o.store_id=? AND o.device_id=? ORDER BY o.dispatched_at DESC LIMIT 100`,
+      )
+      .bind(actor.store_id, actor.device_id),
+  ]);
+  return Response.json({
+    counter_device_id: actor.device_id,
+    targets: targets.results,
+    outgoing: outgoing.results,
+    incoming: incoming.results,
+  });
+}
+
+async function send(
+  db: D1Database,
+  actor: Actor,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const docId = id(body.id, "Mã phiếu"),
+    targetStore = id(body.target_store_id, "Cửa hàng nhận"),
+    targetDevice = id(body.target_device_id, "Máy nhận"),
+    notes = text(body.reason, "Lý do chuyển", 200);
+  if (
+    !Array.isArray(body.items) ||
+    body.items.length < 1 ||
+    body.items.length > 20
+  )
+    throw new ApiError(400, "Chuyển kho cần 1–20 sản phẩm.");
+  const quantities = new Map<string, number>();
+  for (const raw of body.items as Row[]) {
+    const variant = id(raw?.variant_id, "Sản phẩm"),
+      quantity = raw.quantity;
+    if (
+      typeof quantity !== "number" ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 100000
+    )
+      throw new ApiError(400, "Số lượng chuyển không hợp lệ.");
+    quantities.set(variant, (quantities.get(variant) ?? 0) + quantity);
+  }
+  let doc = await db
+    .prepare(
+      "SELECT id,code FROM documents WHERE store_id=? AND id=? AND type='CK' AND kind='transfer_out'",
+    )
+    .bind(actor.store_id, docId)
+    .first<{ id: string; code: string }>();
+  if (!doc) {
+    if (targetStore === actor.store_id)
+      throw new ApiError(400, "Cửa hàng nhận phải khác cửa hàng gửi.");
+    // Gửi thẳng tới quầy trình duyệt của cửa hàng khác: tạo quầy nếu chưa có.
+    if (targetDevice === `web-counter-${targetStore}`)
+      await counterActor(db, { ...actor, store_id: targetStore });
+    const target = await db
+      .prepare(
+        "SELECT d.code device_code,s.code store_code FROM devices d JOIN stores s ON s.id=d.store_id WHERE d.store_id=? AND d.id=? AND d.status='approved' AND d.kind='native' AND s.active=1",
+      )
+      .bind(targetStore, targetDevice)
+      .first<{ device_code: string; store_code: string }>();
+    if (!target)
+      throw new ApiError(409, "Máy nhận chưa được duyệt hoặc đã bị thu hồi.");
+    const nowIso = new Date().toISOString();
+    const variants = await db.batch<Row>(
+      [...quantities.keys()].map((variant) =>
+        db
+          .prepare(
+            `SELECT v.id,v.size,v.color,v.unit,v.cost,v.lww_key,v.active,p.name,p.school_year,p.active product_active,
+            COALESCE(a.quantity,0) device_quantity,(SELECT COUNT(*) FROM variant_price_history h WHERE h.variant_id=v.id AND h.version=v.lww_key) has_history
+            FROM product_variants v JOIN products p ON p.id=v.product_id
+            LEFT JOIN device_stock_allocations a ON a.store_id=? AND a.device_id=? AND a.variant_id=v.id WHERE v.id=?`,
+          )
+          .bind(actor.store_id, actor.device_id, variant),
+      ),
+    );
+    const lines: { v: Row; quantity: number }[] = [];
+    let index = 0;
+    for (const [variant, quantity] of quantities) {
+      const v = variants[index++].results?.[0];
+      if (!v || v.active !== 1 || v.product_active !== 1)
+        throw new ApiError(409, "Sản phẩm đã ngừng bán hoặc không tồn tại.");
+      if (!v.has_history)
+        throw new ApiError(
+          409,
+          "Giá vốn chưa được ghi nhận. Mở Sản phẩm, lưu lại giá rồi chuyển.",
+          "PRICE_VERSION",
+        );
+      const reserved = await reservedQuantity(db, actor, variant, nowIso);
+      const available = (v.device_quantity as number) - reserved;
+      if (available < quantity)
+        throw new ApiError(
+          409,
+          `${v.name} ${v.size}/${v.color}: quầy chỉ còn ${available} có thể chuyển${reserved ? ` (đang giữ cho khách ${reserved})` : ""}.`,
+          "STOCK_CONFLICT",
+        );
+      lines.push({ v, quantity });
+    }
+    const code = await nextCode(db, actor, "CK", new Date(nowIso));
+    const records: SyncRecord[] = [
+      {
+        table: "documents",
+        row: {
+          id: docId,
+          store_id: actor.store_id,
+          device_id: actor.device_id,
+          type: "CK",
+          kind: "transfer_out",
+          code,
+          issued_at: nowIso,
+          user_id: actor.user_id,
+          customer_id: null,
+          original_id: null,
+          subtotal: 0,
+          discount: 0,
+          total: 0,
+          school_year: String(lines[0].v.school_year),
+          metadata_json: JSON.stringify({
+            target_store_id: targetStore,
+            target_device_id: targetDevice,
+            target_store_code: target.store_code,
+            target_device_code: target.device_code,
+            notes,
+            source: "web",
+          }),
+        },
+      },
+    ];
+    for (const { v, quantity } of lines)
+      records.push({
+        table: "invoice_lines",
+        row: {
+          id: uuidv7(),
+          store_id: actor.store_id,
+          document_id: docId,
+          variant_id: v.id,
+          name: v.name,
+          size: v.size,
+          color: v.color,
+          unit: v.unit,
+          quantity,
+          unit_price: 0,
+          unit_cost: v.cost,
+          discount: 0,
+          price_version: v.lww_key,
+        },
+      });
+    for (const { v, quantity } of lines)
+      records.push({
+        table: "stock_movements",
+        row: {
+          id: uuidv7(),
+          store_id: actor.store_id,
+          device_id: actor.device_id,
+          variant_id: v.id,
+          quantity: -quantity,
+          kind: "transfer_out",
+          document_id: docId,
+          reason: `Xuất chuyển ${code}`,
+          user_id: actor.user_id,
+          created_at: nowIso,
+        },
+      });
+    await submit(db, actor, docId, records);
+    doc = { id: docId, code };
+  }
+  // Gửi đi: tách mutation riêng; gọi lại không tạo sự kiện thứ hai.
+  const sent = await db
+    .prepare(
+      "SELECT id FROM transfer_events WHERE store_id=? AND document_id=?",
+    )
+    .bind(actor.store_id, docId)
+    .first();
+  if (!sent) {
+    const eventId = uuidv7();
+    await submit(db, actor, eventId, [
+      {
+        table: "transfer_events",
+        row: {
+          id: eventId,
+          store_id: actor.store_id,
+          device_id: actor.device_id,
+          document_id: docId,
+          user_id: actor.user_id,
+          reason: notes,
+          created_at: new Date().toISOString(),
+        },
+      },
+    ]);
+  }
+  return Response.json(
+    { id: doc.id, code: doc.code, dispatched: true },
+    { status: sent ? 200 : 201 },
+  );
+}
+
+async function receive(
+  db: D1Database,
+  actor: Actor,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const docId = id(body.id, "Mã phiếu nhận"),
+    offerId = id(body.offer_id, "Phiếu chuyển"),
+    reason = text(body.reason, "Lý do nhận/chênh lệch", 200);
+  const prior = await db
+    .prepare(
+      "SELECT id,code FROM documents WHERE store_id=? AND id=? AND type='CK' AND kind='transfer_in'",
+    )
+    .bind(actor.store_id, docId)
+    .first<{ id: string; code: string }>();
+  if (prior) return Response.json({ ...prior, repeated: true });
+  const offer = await db
+    .prepare(
+      "SELECT * FROM transfer_offers WHERE store_id=? AND device_id=? AND id=?",
+    )
+    .bind(actor.store_id, actor.device_id, offerId)
+    .first<Row>();
+  if (!offer)
+    throw new ApiError(
+      404,
+      "Phiếu chuyển không gửi tới quầy trình duyệt hoặc chưa đồng bộ.",
+    );
+  const received = await db
+    .prepare("SELECT id FROM transfer_receipts WHERE store_id=? AND offer_id=?")
+    .bind(actor.store_id, offerId)
+    .first();
+  if (received) throw new ApiError(409, "Phiếu chuyển này đã được nhận.");
+  const sent = JSON.parse(String(offer.items_json)) as Row[];
+  const counts = body.counts;
+  if (!counts || typeof counts !== "object" || Array.isArray(counts))
+    throw new ApiError(400, "Cần nhập số thực nhận từng món, kể cả 0.");
+  const map = counts as Record<string, unknown>;
+  if (Object.keys(map).length !== sent.length)
+    throw new ApiError(400, "Cần nhập số thực nhận từng món, kể cả 0.");
+  for (const item of sent) {
+    const n = map[String(item.variant_id)];
+    if (!Number.isSafeInteger(n) || (n as number) < 0 || (n as number) > 100000)
+      throw new ApiError(400, "Số thực nhận không hợp lệ.");
+    if ((n as number) > Number(item.quantity))
+      throw new ApiError(
+        409,
+        `${item.name} ${item.size}/${item.color}: nhận nhiều hơn số đã gửi (${item.quantity}).`,
+        "TRANSFER_EXCESS",
+      );
+  }
+  const nowIso = new Date().toISOString();
+  if (String(offer.dispatched_at) > nowIso)
+    throw new ApiError(409, "Ngày nhận trước ngày chuyển. Kiểm tra giờ máy.");
+  const code = await nextCode(db, actor, "CK", new Date(nowIso));
+  const records: SyncRecord[] = [
+    {
+      table: "documents",
+      row: {
+        id: docId,
+        store_id: actor.store_id,
+        device_id: actor.device_id,
+        type: "CK",
+        kind: "transfer_in",
+        code,
+        issued_at: nowIso,
+        user_id: actor.user_id,
+        customer_id: null,
+        original_id: null,
+        subtotal: 0,
+        discount: 0,
+        total: 0,
+        school_year: offer.school_year,
+        metadata_json: JSON.stringify({
+          offer_id: offerId,
+          source_code: offer.source_code,
+          source_store_id: offer.source_store_id,
+          source: "web",
+        }),
+      },
+    },
+  ];
+  for (const item of sent) {
+    const quantity = map[String(item.variant_id)] as number;
+    if (quantity > 0)
+      records.push({
+        table: "invoice_lines",
+        row: {
+          id: uuidv7(),
+          store_id: actor.store_id,
+          document_id: docId,
+          variant_id: item.variant_id,
+          name: item.name,
+          size: item.size,
+          color: item.color,
+          unit: item.unit,
+          quantity,
+          unit_price: 0,
+          unit_cost: item.unit_cost,
+          discount: 0,
+          price_version: item.price_version,
+        },
+      });
+  }
+  records.push({
+    table: "transfer_receipts",
+    row: {
+      id: docId,
+      store_id: actor.store_id,
+      device_id: actor.device_id,
+      offer_id: offerId,
+      user_id: actor.user_id,
+      counts_json: JSON.stringify(
+        sent.map((i) => ({
+          variant_id: i.variant_id,
+          quantity: map[String(i.variant_id)],
+        })),
+      ),
+      reason,
+      created_at: nowIso,
+    },
+  });
+  for (const item of sent) {
+    const quantity = map[String(item.variant_id)] as number;
+    if (quantity > 0)
+      records.push({
+        table: "stock_movements",
+        row: {
+          id: uuidv7(),
+          store_id: actor.store_id,
+          device_id: actor.device_id,
+          variant_id: item.variant_id,
+          quantity,
+          kind: "transfer_in",
+          document_id: docId,
+          reason: `Nhận chuyển ${code}`,
+          user_id: actor.user_id,
+          created_at: nowIso,
+        },
+      });
+  }
+  await submit(db, actor, docId, records);
+  return Response.json({ id: docId, code }, { status: 201 });
+}

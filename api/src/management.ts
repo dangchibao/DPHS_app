@@ -119,6 +119,11 @@ export async function management(
       status = body.status;
     if (!["approved", "revoked"].includes(String(status)))
       throw new ApiError(400, "Trạng thái thiết bị không hợp lệ.");
+    if (id === `web-counter-${storeId}`)
+      throw new ApiError(
+        409,
+        "Quầy trình duyệt phục vụ bán hàng trên Web nên không thu hồi được. Hãy thu hồi trình duyệt cần chặn.",
+      );
     const device = await db
       .prepare(
         "SELECT status,installation_hash FROM devices WHERE store_id=? AND id=?",
@@ -148,7 +153,7 @@ export async function management(
         .bind(status, storeId, id),
       db
         .prepare(
-          "INSERT OR IGNORE INTO staff_change_devices SELECT ?,h.id,?,NULL,NULL FROM staff_change_requests h JOIN devices d ON d.store_id=? AND d.id=? WHERE ?='approved' AND d.kind='native' AND h.status='pending' AND EXISTS(SELECT 1 FROM json_each(h.scope_json) WHERE value=?)",
+          "INSERT OR IGNORE INTO staff_change_devices SELECT ?,h.id,?,NULL,NULL FROM staff_change_requests h JOIN devices d ON d.store_id=? AND d.id=? WHERE ?='approved' AND d.kind='native' AND d.id<>'web-counter-'||d.store_id AND h.status='pending' AND EXISTS(SELECT 1 FROM json_each(h.scope_json) WHERE value=?)",
         )
         .bind(storeId, id, storeId, id, status, storeId),
       db

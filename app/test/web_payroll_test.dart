@@ -113,10 +113,15 @@ void main() {
       expect(find.textContaining('đ đ'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.enterText(find.byType(TextField), 'bad');
+      await tester.pump();
+      expect(find.text('Tổng lương: 280.235 đ'), findsNothing);
       await tester.tap(find.text('Xem kỳ lương'));
       await tester.pump();
       expect(requests, 2);
-      expect(find.text('Kỳ lương dạng YYYY-MM.'), findsOneWidget);
+      expect(
+        find.text('Nhập kỳ lương dạng năm-tháng, ví dụ 2026-11.'),
+        findsOneWidget,
+      );
     },
   );
 }

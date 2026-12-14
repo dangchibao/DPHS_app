@@ -228,7 +228,7 @@ export async function validateTailorEvents(
     .bind(actor.store_id, row.document_id)
     .first<{ device_id: string; issued_at: string }>();
   const time = Date.parse(text(row.created_at, "Ngày cập nhật"));
-  if (!doc || doc.device_id !== actor.device_id)
+  if (!doc || (doc.device_id !== actor.device_id && !actor.online_proxy))
     throw new ApiError(
       409,
       "Cập nhật may offline trên máy lập phiếu.",

@@ -131,7 +131,7 @@ export async function payrollPreview(
       .bind(actor.store_id, employeeId, period.start, period.end),
     db
       .prepare(
-        "SELECT d.id,d.code,d.name,MAX(c.received_at) AS checkpoint FROM devices d LEFT JOIN sync_checkpoints c ON c.store_id=d.store_id AND c.device_id=d.id AND c.received_at>=? WHERE d.store_id=? AND d.status='approved' AND d.kind='native' AND d.created_at<? GROUP BY d.id,d.code,d.name ORDER BY d.code",
+        "SELECT d.id,d.code,d.name,MAX(c.received_at) AS checkpoint FROM devices d LEFT JOIN sync_checkpoints c ON c.store_id=d.store_id AND c.device_id=d.id AND c.received_at>=? WHERE d.store_id=? AND d.status='approved' AND d.kind='native' AND d.id<>'web-counter-'||d.store_id AND d.created_at<? GROUP BY d.id,d.code,d.name ORDER BY d.code",
       )
       .bind(period.to, actor.store_id, period.to),
     db

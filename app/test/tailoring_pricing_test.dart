@@ -58,6 +58,9 @@ void main() {
     expect(measurementText(12345, 'weight'), '12,345');
     expect(measurementText(1000, 'chest'), '100');
     expect(() => measurementInput('10.55', 'chest'), throwsArgumentError);
-    expect(() => measurementInput('1844674407370955162', 'chest'), throwsArgumentError);
+    expect(
+      () => measurementInput('1844674407370955162', 'chest'),
+      throwsArgumentError,
+    );
   });
 }

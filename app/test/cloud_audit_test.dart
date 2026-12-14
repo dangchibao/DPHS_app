@@ -33,10 +33,10 @@ void main() {
               for (var n = start; n < start + 50; n++)
                 {
                   'id': 'row-$n',
-                  'action': 'LOGIN',
+                  'action': 'SIZE_RULE_SAVE',
                   'entity_id': 'target-$n',
                   'store_id': 's1',
-                  'client_time': '2026-11-23T00:00:00Z',
+                  'client_time': '2026-11-23T17:15:00Z',
                   'user_id': 'u1',
                   'device_id': 'd1',
                   'reason': 'QA',
@@ -61,11 +61,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).first, const Offset(0, -12000));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Trang tiếp'));
+    await tester.scrollUntilVisible(
+      find.text('Trang tiếp'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Trang tiếp'));
     await tester.pumpAndSettle();
     expect(reads, 2);
-    expect(find.textContaining('target-50'), findsOneWidget);
+    expect(find.text('Cập nhật bảng size · target-50'), findsOneWidget);
+    expect(find.textContaining('24/11/2026 00:15'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
   for (final changeFilter in [false, true]) {
@@ -114,7 +119,11 @@ void main() {
             'new-target',
           );
         }
-        await tester.ensureVisible(find.text('Trang tiếp'));
+        await tester.scrollUntilVisible(
+          find.text('Trang tiếp'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.tap(find.text('Trang tiếp'));
         await tester.pumpAndSettle();
         expect(
@@ -208,9 +217,18 @@ void main() {
             .join(' | '),
       );
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.text('Trang tiếp'));
+      await tester.scrollUntilVisible(
+        find.text('Trang tiếp'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.text('Trang tiếp'));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.textContaining('Điều chỉnh tồn kho'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.textContaining('Điều chỉnh tồn kho'), findsOneWidget);
       await tester.ensureVisible(find.textContaining('Điều chỉnh tồn kho'));
       await tester.tap(find.textContaining('Điều chỉnh tồn kho'));
