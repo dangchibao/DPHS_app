@@ -1,3 +1,7 @@
+// Mở/nâng SQLite thật: máy CI Windows chậm có lúc vượt 30 giây mặc định.
+@Timeout(Duration(minutes: 2))
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
