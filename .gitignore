@@ -29,3 +29,6 @@ api/wrangler.production.local.jsonc
 api/wrangler.staging.local.jsonc
 api/wrangler.e2e.local.jsonc
 app/android/build/
+
+# Cấu hình riêng của công cụ AI trên máy
+.claude/
