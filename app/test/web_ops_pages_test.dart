@@ -76,7 +76,7 @@ void main() {
           .last,
     );
     await t.pumpAndSettle();
-    expect(find.textContaining('Quầy 3 → 2'), findsOneWidget);
+    expect(find.textContaining('Quầy từ 3 thành 2'), findsOneWidget);
     await t.enterText(find.widgetWithText(TextField, 'Số lượng'), '-2');
     await t.enterText(
       find.widgetWithText(TextField, 'Lý do / ghi chú'),

@@ -470,7 +470,8 @@ class AppTable extends StatelessWidget {
               // Bấm dòng để mở, không có chọn nhiều nên ẩn cột ô tích.
               showCheckboxColumn: false,
               dataRowMinHeight: 48,
-              dataRowMaxHeight: 64,
+              // Cao theo nội dung: phiếu nhiều mặt hàng không bị cắt dòng.
+              dataRowMaxHeight: double.infinity,
               columnSpacing: 28,
               columns: [
                 for (var c = 0; c < columns.length; c++)
@@ -487,7 +488,15 @@ class AppTable extends StatelessWidget {
                         : (_) => onRowTap!(r),
                     cells: [
                       for (var c = 0; c < rows[r].length; c++)
-                        DataCell(cell(c, rows[r][c])),
+                        DataCell(
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 300),
+                              child: cell(c, rows[r][c]),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
               ],

@@ -331,7 +331,7 @@ class _StockDialogState extends State<_StockDialog> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${l.row['name']} · ${l.row['size']}/${l.row['color']}\nQuầy ${l.current} → ${l.current + l.quantity}\nĐang giữ ${l.held} · Còn bán ${l.available}',
+                        '${l.row['name']} · ${l.row['size']}/${l.row['color']}\nQuầy từ ${l.current} thành ${l.current + l.quantity}\nĐang giữ ${l.held} · Còn bán ${l.available}',
                         style: l.available < 0
                             ? TextStyle(
                                 color: Theme.of(context).colorScheme.error,

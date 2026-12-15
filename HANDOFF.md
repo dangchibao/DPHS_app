@@ -6,7 +6,10 @@ Cập nhật: 15/12/2026 · Claude Code · AI nào mở dự án cũng đọc t�
 Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Bản 0.7.0+7, schema 30, nhánh `web-pwa-redesign-20261206` (PR #2).
 
 ## 2. Đang làm dở
-Không có việc dở. Đợt 15/12 (Codex làm, Claude chạy lại kiểm thử) đã xong ba phần:
+**Đang bấm thử bản mới trên QA** (`qa-web.ps1`, tài khoản thử trong `artifacts/qa-web`). Đã đạt: điều chỉnh kho (chặn quá tồn, trừ đúng), gửi phiếu chuyển 3 size từ QA 1 sang QA 2. Đang dừng ở: cửa hàng QA 2 **nhận thiếu** phiếu #001 ngày 15/12 (đăng nhập bấm "Đổi cửa hàng"). Còn lại: đơn may có cọc, hai tab cùng bán, cỡ điện thoại.
+Đã sửa khi bấm thử: bảng chung cắt mất dòng khi nhiều mặt hàng, cột Tình trạng của phiếu chuyển bị khuất, bỏ dấu "→" vì phông không có.
+
+Đợt 15/12 (Codex làm, Claude chạy lại kiểm thử) đã xong ba phần:
 - Mã chứng từ và hóa đơn dễ đọc: [báo cáo](docs/phases/web-document-codes-20261215.md)
 - Thu công nợ không ghi trùng, tải báo cáo: [báo cáo](docs/phases/web-collections-20261215.md)
 - Nhiều quầy bán cùng lúc, kho, chuyển kho, may riêng: [báo cáo](docs/phases/web-counter-ops-20261215.md)

@@ -131,7 +131,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
                           '${DocumentRef(o['source_code']).title} · từ ${o['source_store_code']} / ${o['source_device_code']}',
                         ),
                         subtitle: Text(
-                          '${_items(o['items_json']).map((i) => '${_itemText(i)} ×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
+                          '${_items(o['items_json']).map((i) => '${_itemText(i)}\u00a0×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
                         ),
                         trailing: FilledButton(
                           onPressed: busy ? null : () => receive(o),
@@ -152,13 +152,13 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
               : AppTable(
                   columns: const [
                     'Phiếu',
+                    'Tình trạng',
                     'Ngày',
                     'Nơi nhận',
                     'Hàng',
-                    'Tình trạng',
                   ],
                   rows: [for (final d in outgoing) _outRow(d)],
-                  badge: (c, v) => c == 4
+                  badge: (c, v) => c == 1
                       ? StatusPill(
                           v,
                           tone: v == 'Đã nhận đủ'
@@ -190,15 +190,20 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
         );
     return [
       DocumentRef(d['code']).title,
+      got != null
+          ? (short ? 'Nhận thiếu' : 'Đã nhận đủ')
+          : d['dispatched'] == 1
+          ? 'Chờ nhận'
+          : 'Chưa gửi',
       [
         dayText(d['issued_at']),
         if (DocumentRef(d['code']).recognized) DocumentRef(d['code']).location,
-      ].join(' · '),
-      '${meta['target_store_code']} / ${meta['target_device_code']}',
+      ].join('\n'),
+      '${meta['target_store_code']}\n${meta['target_device_code']}',
       [
         for (final i in sent)
           if (got == null)
-            '${_itemText(i)} ×${i['quantity']}'
+            '${_itemText(i)}\u00a0×${i['quantity']}'
           else
             '${_itemText(i)} · ${_receiptText(intOf(i['quantity']), got['${i['variant_id']}'] ?? 0)}',
         if (got != null)
@@ -207,11 +212,6 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
             d['receipt_reason'],
           ].whereType<String>().join(' · '),
       ].join('\n'),
-      got != null
-          ? (short ? 'Nhận thiếu' : 'Đã nhận đủ')
-          : d['dispatched'] == 1
-          ? 'Chờ nhận'
-          : 'Chưa gửi',
     ];
   }
 }

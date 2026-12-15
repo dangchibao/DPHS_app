@@ -377,7 +377,7 @@ class _TailorDetailState extends State<_TailorDetail> {
         if (current < 3)
           FilledButton(
             onPressed: busy ? null : () => advance(current + 1),
-            child: Text('→ ${_steps[current + 1]}'),
+            child: Text('Chuyển sang: ${_steps[current + 1]}'),
           ),
         TextButton(
           onPressed: () => Navigator.pop(context),
