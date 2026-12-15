@@ -28,6 +28,11 @@ int? _unit(String text, String field) {
   return (v * (field == 'weight' ? 1000 : 10)).round();
 }
 
+DateTime _todayVN() {
+  final d = DateTime.now().toUtc().add(const Duration(hours: 7));
+  return DateTime(d.year, d.month, d.day);
+}
+
 /// Đặt may riêng: nhận đơn kèm tiền cọc, theo dõi may, thu nợ còn lại, giao khách.
 class WebTailoringPage extends StatefulWidget {
   const WebTailoringPage({
@@ -50,6 +55,7 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
   String error = '';
   int? status;
   bool lateOnly = false;
+  int _loadVersion = 0;
 
   @override
   void initState() {
@@ -64,6 +70,7 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
   }
 
   Future<void> load() async {
+    final ticket = ++_loadVersion;
     setState(() {
       busy = true;
       error = '';
@@ -72,11 +79,15 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
       final data = await client.get('/web/tailoring', {
         'search': search.text.trim(),
       });
-      if (mounted) setState(() => rows = rowsOf(data));
+      if (mounted && ticket == _loadVersion) {
+        setState(() => rows = rowsOf(data));
+      }
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (mounted && ticket == _loadVersion) {
+        setState(() => error = friendlyError(e));
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && ticket == _loadVersion) setState(() => busy = false);
     }
   }
 
@@ -87,9 +98,10 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
       builder: (_) => _TailorDialog(client: client),
     );
     if (done != null && mounted) {
+      final change = intOf(done["change"]);
       toast(
         context,
-        'Đã nhận đơn ${done['code']}. Đã cọc ${vnd(intOf(done['paid']))}, còn ${vnd(intOf(done['debt']))}.',
+        'Đã nhận đơn may ${DocumentRef(done['code']).number}. Đã thu ${vnd(intOf(done['paid']))}. ${change > 0 ? "Trả lại ${vnd(change)}" : "Còn thu ${vnd(intOf(done['debt']))}"}.',
       );
       load();
     }
@@ -146,7 +158,7 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
                 width: 340,
                 child: SearchBox(
                   controller: search,
-                  hint: 'Mã đơn, tên hoặc số điện thoại khách',
+                  hint: 'Số đơn, tên hoặc điện thoại',
                   onChanged: (_) {},
                   onSubmitted: (_) => load(),
                 ),
@@ -194,10 +206,10 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
                   if (i > 0) const Divider(height: 1),
                   OperationRow(
                     title: Text(
-                      '${shown[i]['code']} · ${shown[i]['customer_name']}',
+                      '${DocumentRef(shown[i]['code']).title} · ${shown[i]['customer_name']}',
                     ),
                     subtitle: Text(
-                      'Hẹn ${formatDate(shown[i]['due_date'])} · tổng ${vnd(intOf(shown[i]['total']))}',
+                      '${DocumentRef(shown[i]['code']).recognized ? '${DocumentRef(shown[i]['code']).context}\n' : ''}Hẹn ${formatDate(shown[i]['due_date'])} · tổng ${vnd(intOf(shown[i]['total']))}',
                     ),
                     trailing: Wrap(
                       spacing: 8,
@@ -343,7 +355,7 @@ class _TailorDetailState extends State<_TailorDetail> {
     final m = Map<String, Object?>.from(tailoring['measurements'] as Map);
     final current = status, debt = intOf(order['debt']);
     return OpsDialog(
-      title: '${order['code']}',
+      title: DocumentRef(order['code']).title,
       width: 640,
       busy: busy,
       error: error,
@@ -375,6 +387,7 @@ class _TailorDetailState extends State<_TailorDetail> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          DocumentIdentity(DocumentRef(order['code'])),
           Wrap(
             spacing: 8,
             children: [
@@ -457,7 +470,7 @@ class _TailorDialogState extends State<_TailorDialog> {
   final requestId = const Uuid().v7();
   String method = 'cash', error = '';
   bool busy = true;
-  late DateTime due = DateTime.now().add(const Duration(days: 7));
+  late DateTime due = _todayVN().add(const Duration(days: 7));
 
   @override
   void initState() {
@@ -518,7 +531,11 @@ class _TailorDialogState extends State<_TailorDialog> {
     (n, l) => n + (intOf(l['price']) + fee) * (quantities['${l['id']}'] ?? 1),
   );
 
+  int get excess => parseVnd(deposit.text) - total;
+  bool get overpaidBank => method == 'bank' && excess > 0;
+
   Future<void> save() async {
+    if (busy || overpaidBank) return;
     final m = <String, int>{};
     for (final e in _measurements.entries) {
       final v = _unit(controllers[e.key]!.text, e.key);
@@ -591,7 +608,7 @@ class _TailorDialogState extends State<_TailorDialog> {
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: busy || rule == null ? null : save,
+          onPressed: busy || rule == null || overpaidBank ? null : save,
           child: const Text('Lưu đơn'),
         ),
       ],
@@ -733,15 +750,17 @@ class _TailorDialogState extends State<_TailorDialog> {
                         ),
                         trailing: const Icon(Icons.calendar_today_outlined),
                         onTap: () async {
+                          final today = _todayVN();
                           final picked = await showDatePicker(
                             context: context,
-                            initialDate: due,
-                            firstDate: DateTime.now(),
-                            lastDate: DateTime.now().add(
-                              const Duration(days: 365),
-                            ),
+                            initialDate: due.isBefore(today) ? today : due,
+                            currentDate: today,
+                            firstDate: today,
+                            lastDate: today.add(const Duration(days: 365)),
                           );
-                          if (picked != null) setState(() => due = picked);
+                          if (mounted && picked != null) {
+                            setState(() => due = picked);
+                          }
                         },
                       ),
                     ),
@@ -759,42 +778,61 @@ class _TailorDialogState extends State<_TailorDialog> {
                 const Divider(),
                 KeyValue('Tổng đơn may', vnd(total), bold: true),
                 const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: MoneyField(
-                        controller: deposit,
-                        label: 'Tiền cọc / đã thu',
-                        onChanged: (_) => setState(() {}),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: method,
-                        decoration: const InputDecoration(
-                          labelText: 'Hình thức',
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final width = box.maxWidth < 410
+                        ? box.maxWidth
+                        : (box.maxWidth - 12) / 2;
+                    return Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        SizedBox(
+                          width: width,
+                          child: MoneyField(
+                            controller: deposit,
+                            label: 'Tiền cọc / đã thu',
+                            onChanged: (_) => setState(() {}),
+                          ),
                         ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'cash',
-                            child: Text('Tiền mặt'),
+
+                        SizedBox(
+                          width: width,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: method,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Hình thức',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'cash',
+                                child: Text('Tiền mặt'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'bank',
+                                child: Text('Chuyển khoản'),
+                              ),
+                            ],
+                            onChanged: (v) =>
+                                setState(() => method = v ?? 'cash'),
                           ),
-                          DropdownMenuItem(
-                            value: 'bank',
-                            child: Text('Chuyển khoản'),
-                          ),
-                        ],
-                        onChanged: (v) => setState(() => method = v ?? 'cash'),
-                      ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                if (overpaidBank)
+                  Text(
+                    'Tiền chuyển khoản vượt tổng đơn may ${vnd(excess)}.',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                  ],
-                ),
-                KeyValue(
-                  'Còn phải thu khi nhận hàng',
-                  vnd((total - parseVnd(deposit.text)).clamp(0, maxVnd)),
-                ),
+                  )
+                else if (excess > 0)
+                  KeyValue('Tiền trả lại khách', vnd(excess), bold: true)
+                else
+                  KeyValue('Còn phải thu khi nhận hàng', vnd(-excess)),
               ],
             ),
     );

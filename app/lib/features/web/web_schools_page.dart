@@ -105,8 +105,14 @@ class _WebSchoolsPageState extends State<WebSchoolsPage> {
                       ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${r['code']}'),
-                        subtitle: Text(dayText(r['issued_at'])),
+                        title: Text(DocumentRef(r['code']).title),
+                        subtitle: Text(
+                          [
+                            dayText(r['issued_at']),
+                            if (DocumentRef(r['code']).recognized)
+                              DocumentRef(r['code']).location,
+                          ].join(' · '),
+                        ),
                         trailing: Text(
                           vnd(intOf(r['total'])),
                           style: const TextStyle(fontWeight: FontWeight.w700),

@@ -1017,6 +1017,32 @@ export async function push(
     }
     statements.push(...transfers.projections);
     if (actor.online_proxy) {
+      const first = mutation.records[0]?.row;
+      if (
+        first &&
+        mutation.records.every(
+          (r) => r.table === "stock_movements" && r.row.document_id == null,
+        )
+      ) {
+        statements.push(
+          await auditStatement(
+            db,
+            actor,
+            first.kind === "receipt" ? "STOCK_RECEIPT" : "STOCK_ADJUST",
+            id,
+            String(first.reason),
+            {
+              line_count: mutation.records.length,
+              quantity: mutation.records.reduce(
+                (total, r) => total + Number(r.row.quantity),
+                0,
+              ),
+            },
+            null,
+            "stock_batch",
+          ),
+        );
+      }
       for (const [table, [action, entity, reason]] of webCatalogActions) {
         const main = mutation.records.find((r) => r.table === table);
         if (!main) continue;
@@ -1159,7 +1185,9 @@ export async function push(
           actor,
           "PAYMENT_SYNC",
           String(payment.row.document_id),
-          "Tiếp nhận thu công nợ offline",
+          actor.online_proxy
+            ? "Thu công nợ tại quầy Web"
+            : "Tiếp nhận thu công nợ offline",
           { payment_id: paymentId, amount: payment.row.amount },
         ),
       );

@@ -506,20 +506,34 @@ it("Web nhận đặt may riêng với tiền cọc, thu nợ và đi qua các b
       height: 1500,
       weight: 40000,
     };
-    const order = await json(
-      await webTailoring(f.db, f.a, base, {
-        id: uid(30),
-        items: [{ variant_id: "v1", quantity: 2 }],
-        rule_id: "r1",
-        measurements,
-        options: ["vai"],
-        due_date: "2099-01-01",
-        notes: "May gấp",
-        customer_name: "Chị Hà",
-        phone: "0977",
-        received: 100000,
-      }),
-    );
+    const payload = {
+      id: uid(30),
+      items: [{ variant_id: "v1", quantity: 2 }],
+      rule_id: "r1",
+      measurements,
+      options: ["vai"],
+      due_date: "2099-01-01",
+      notes: "May gấp",
+      customer_name: "Chị Hà",
+      phone: "0977",
+      received: 100000,
+    };
+    const create = (body: Record<string, unknown>) =>
+      webTailoring(f.db, f.a, base, body);
+    await expect(
+      create({ ...payload, due_date: "2099-13-01" }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      create({ ...payload, received: 300000, method: "bank" }),
+    ).rejects.toMatchObject({ status: 400 });
+    const order = await json(await create(payload));
+    expect(await json(await create({ ...payload }))).toMatchObject({
+      repeated: true,
+      change: 0,
+    });
+    await expect(
+      create({ ...payload, received: 150000 }),
+    ).rejects.toMatchObject({ status: 409 });
     // Giá 100.000 + phụ thu 25.000, hai bộ.
     expect(order).toMatchObject({ total: 250000, paid: 100000, debt: 150000 });
     expect(order.code).toMatch(/^MR-CN01-WEB-/);
@@ -546,6 +560,7 @@ it("Web nhận đặt may riêng với tiền cọc, thu nợ và đi qua các b
     for (const next of [1, 2, 3])
       await webTailoring(f.db, f.a, base, {
         action: "advance",
+        id: uid(40 + next),
         document_id: uid(30),
         next_status: next,
         reason: `Bước ${next}`,
@@ -556,6 +571,35 @@ it("Web nhận đặt may riêng với tiền cọc, thu nợ và đi qua các b
       await webTailoring(f.db, f.a, new URL(`${base}?rules=1`)),
     );
     expect(rules.rows[0].name).toBe("Phụ thu chuẩn");
+    const event = {
+      action: "advance",
+      id: uid(43),
+      document_id: uid(30),
+      next_status: 3,
+      reason: "Bước 3",
+    };
+    expect(await json(await create(event))).toMatchObject({
+      repeated: true,
+      status: 3,
+    });
+    await expect(create({ ...event, reason: "Khác" })).rejects.toMatchObject({
+      status: 409,
+    });
+    const cash = { ...payload, id: uid(32), received: 300000 };
+    expect(await json(await create(cash))).toMatchObject({
+      paid: 250000,
+      change: 50000,
+      debt: 0,
+    });
+    expect(await json(await create(cash))).toMatchObject({
+      repeated: true,
+      change: 50000,
+    });
+    const cashDetail = await json(
+      await webTailoring(f.db, f.a, new URL(`${base}?id=${uid(32)}`)),
+    );
+    expect(cashDetail.payments).toHaveLength(1);
+    expect(cashDetail.payments[0].amount).toBe(250000);
   } finally {
     f.sqlite.close();
   }

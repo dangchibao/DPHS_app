@@ -36,7 +36,9 @@ class _WebStockPageState extends State<WebStockPage> {
     super.dispose();
   }
 
+  int _latest = 0;
   Future<void> load() async {
+    final ticket = ++_latest;
     setState(() {
       busy = true;
       error = '';
@@ -45,11 +47,15 @@ class _WebStockPageState extends State<WebStockPage> {
       final data = await client.get('/web/stock', {
         'search': search.text.trim(),
       });
-      if (mounted) setState(() => rows = sortByNameVi(rowsOf(data)));
+      if (mounted && ticket == _latest) {
+        setState(() => rows = sortByNameVi(rowsOf(data)));
+      }
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (mounted && ticket == _latest) {
+        setState(() => error = friendlyError(e));
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && ticket == _latest) setState(() => busy = false);
     }
   }
 
@@ -191,6 +197,9 @@ class _Line {
     : controller = TextEditingController(text: '$quantity');
   final Map<String, Object?> row;
   final TextEditingController controller;
+  int get current => intOf(row['device_quantity']);
+  int get held => intOf(row['reserved_quantity']);
+  int get available => current + quantity - held;
   int get quantity => int.tryParse(controller.text) ?? 0;
 }
 
@@ -225,12 +234,29 @@ class _StockDialogState extends State<_StockDialog> {
   }
 
   Future<void> save() async {
+    if (busy) return;
     if (lines.isEmpty) {
       setState(() => error = 'Chọn ít nhất một mặt hàng.');
       return;
     }
     if (reason.text.trim().isEmpty) {
       setState(() => error = 'Nhập lý do.');
+      return;
+    }
+    if (lines.any(
+      (l) =>
+          l.quantity.abs() > 1000000 ||
+          (widget.kind == 'receipt' && l.quantity < 0),
+    )) {
+      setState(
+        () => error = 'Kiểm tra số lượng. Mỗi dòng tối đa 1.000.000 sản phẩm.',
+      );
+      return;
+    }
+    if (lines.any((l) => l.quantity < 0 && l.available < 0)) {
+      setState(
+        () => error = 'Không thể giảm quá số hàng còn bán được tại quầy.',
+      );
       return;
     }
     if (lines.any((l) => l.quantity == 0)) {
@@ -277,69 +303,86 @@ class _StockDialogState extends State<_StockDialog> {
         ),
         FilledButton(onPressed: busy ? null : save, child: const Text('Lưu')),
       ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InlineMessage(
-            receipt
-                ? 'Hàng nhập được cộng vào tồn cửa hàng và vào quầy trình duyệt để bán ngay trên Web.'
-                : 'Nhập số dương để tăng, số âm để giảm (kiểm kê). Chỉ giảm được tối đa số đang có ở quầy.',
-          ),
-          ProductPicker(
-            client: widget.client,
-            path: '/web/stock',
-            maxHeight: 200,
-            hint: 'Tìm sản phẩm cần ${receipt ? 'nhập' : 'điều chỉnh'}',
-            onPick: (r) {
-              if (lines.any((l) => l.row['id'] == r['id'])) return;
-              setState(() => lines.add(_Line(r, receipt ? 1 : -1)));
-            },
-          ),
-          const SizedBox(height: 8),
-          for (final l in lines)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${l.row['name']} · ${l.row['size']}/${l.row['color']}\nQuầy đang có ${l.row['device_quantity']}',
-                    ),
-                  ),
-                  SizedBox(
-                    width: 110,
-                    child: TextField(
-                      controller: l.controller,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        signed: true,
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(
-                          RegExp(receipt ? r'[0-9]' : r'-?[0-9]*'),
-                        ),
-                      ],
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Số lượng',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Bỏ dòng',
-                    onPressed: () => setState(() => lines.remove(l)),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
+      child: IgnorePointer(
+        ignoring: busy,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InlineMessage(
+              receipt
+                  ? 'Hàng nhập được cộng vào tồn cửa hàng và vào quầy trình duyệt để bán ngay trên Web.'
+                  : 'Nhập số dương để tăng, số âm để giảm (kiểm kê). Hàng đang giữ không được tính vào số có thể giảm.',
             ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: reason,
-            maxLength: 200,
-            decoration: const InputDecoration(labelText: 'Lý do / ghi chú'),
-          ),
-        ],
+            ProductPicker(
+              client: widget.client,
+              path: '/web/stock',
+              maxHeight: 200,
+              hint: 'Tìm sản phẩm cần ${receipt ? 'nhập' : 'điều chỉnh'}',
+              onPick: (r) {
+                if (lines.any((l) => l.row['id'] == r['id'])) return;
+                setState(() => lines.add(_Line(r, receipt ? 1 : -1)));
+              },
+            ),
+            const SizedBox(height: 8),
+            for (final l in lines)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${l.row['name']} · ${l.row['size']}/${l.row['color']}\nQuầy ${l.current} → ${l.current + l.quantity}\nĐang giữ ${l.held} · Còn bán ${l.available}',
+                        style: l.available < 0
+                            ? TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              )
+                            : null,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 110,
+                      child: TextField(
+                        controller: l.controller,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          signed: true,
+                        ),
+                        inputFormatters: [
+                          TextInputFormatter.withFunction(
+                            (old, next) =>
+                                RegExp(receipt ? r'^[0-9]*$' : r'^-?[0-9]*$')
+                                    .hasMatch(next.text)
+                                ? next
+                                : old,
+                          ),
+                        ],
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Số lượng',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Bỏ dòng',
+                      onPressed: () {
+                        setState(() => lines.remove(l));
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          l.controller.dispose();
+                        });
+                      },
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: reason,
+              maxLength: 200,
+              decoration: const InputDecoration(labelText: 'Lý do / ghi chú'),
+            ),
+          ],
+        ),
       ),
     );
   }

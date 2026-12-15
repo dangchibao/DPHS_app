@@ -1,5 +1,5 @@
 import type { Actor } from "./auth";
-import { ApiError, checkPermission, text } from "./security";
+import { ApiError, checkPermission, sha256, text } from "./security";
 import type { SyncRecord } from "./sync";
 import {
   counterActor,
@@ -75,6 +75,14 @@ export async function webTransfers(
   });
 }
 
+function conflict() {
+  return new ApiError(
+    409,
+    "Mã phiếu đã dùng. Kiểm tra phiếu chuyển trước khi thử lại.",
+    "TRANSFER_REQUEST_CONFLICT",
+  );
+}
+
 async function send(
   db: D1Database,
   actor: Actor,
@@ -103,12 +111,27 @@ async function send(
       throw new ApiError(400, "Số lượng chuyển không hợp lệ.");
     quantities.set(variant, (quantities.get(variant) ?? 0) + quantity);
   }
+  const requestHash = await sha256(
+    JSON.stringify([
+      actor.user_id,
+      actor.device_id,
+      targetStore,
+      targetDevice,
+      notes,
+      [...quantities].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    ]),
+  );
   let doc = await db
     .prepare(
-      "SELECT id,code FROM documents WHERE store_id=? AND id=? AND type='CK' AND kind='transfer_out'",
+      "SELECT id,code,metadata_json FROM documents WHERE store_id=? AND id=? AND type='CK' AND kind='transfer_out'",
     )
     .bind(actor.store_id, docId)
-    .first<{ id: string; code: string }>();
+    .first<{ id: string; code: string; metadata_json?: string }>();
+  if (
+    doc &&
+    JSON.parse(doc.metadata_json || "{}")?.request_hash !== requestHash
+  )
+    throw conflict();
   if (!doc) {
     if (targetStore === actor.store_id)
       throw new ApiError(400, "Cửa hàng nhận phải khác cửa hàng gửi.");
@@ -184,6 +207,7 @@ async function send(
             target_device_code: target.device_code,
             notes,
             source: "web",
+            request_hash: requestHash,
           }),
         },
       },
@@ -223,7 +247,7 @@ async function send(
           created_at: nowIso,
         },
       });
-    await submit(db, actor, docId, records);
+    if (!(await submit(db, actor, docId, records))) throw conflict();
     doc = { id: docId, code };
   }
   // Gửi đi: tách mutation riêng; gọi lại không tạo sự kiện thứ hai.
@@ -264,13 +288,32 @@ async function receive(
   const docId = id(body.id, "Mã phiếu nhận"),
     offerId = id(body.offer_id, "Phiếu chuyển"),
     reason = text(body.reason, "Lý do nhận/chênh lệch", 200);
+  const counts = body.counts;
+  if (!counts || typeof counts !== "object" || Array.isArray(counts))
+    throw new ApiError(400, "Cần nhập số thực nhận từng món, kể cả 0.");
+  const map = counts as Record<string, unknown>;
+  const requestHash = await sha256(
+    JSON.stringify([
+      actor.user_id,
+      actor.device_id,
+      offerId,
+      reason,
+      Object.keys(map)
+        .sort()
+        .map((k) => [k, map[k]]),
+    ]),
+  );
   const prior = await db
     .prepare(
-      "SELECT id,code FROM documents WHERE store_id=? AND id=? AND type='CK' AND kind='transfer_in'",
+      "SELECT id,code,metadata_json FROM documents WHERE store_id=? AND id=? AND type='CK' AND kind='transfer_in'",
     )
     .bind(actor.store_id, docId)
-    .first<{ id: string; code: string }>();
-  if (prior) return Response.json({ ...prior, repeated: true });
+    .first<{ id: string; code: string; metadata_json?: string }>();
+  if (prior) {
+    if (JSON.parse(prior.metadata_json || "{}")?.request_hash !== requestHash)
+      throw conflict();
+    return Response.json({ id: prior.id, code: prior.code, repeated: true });
+  }
   const offer = await db
     .prepare(
       "SELECT * FROM transfer_offers WHERE store_id=? AND device_id=? AND id=?",
@@ -288,10 +331,6 @@ async function receive(
     .first();
   if (received) throw new ApiError(409, "Phiếu chuyển này đã được nhận.");
   const sent = JSON.parse(String(offer.items_json)) as Row[];
-  const counts = body.counts;
-  if (!counts || typeof counts !== "object" || Array.isArray(counts))
-    throw new ApiError(400, "Cần nhập số thực nhận từng món, kể cả 0.");
-  const map = counts as Record<string, unknown>;
   if (Object.keys(map).length !== sent.length)
     throw new ApiError(400, "Cần nhập số thực nhận từng món, kể cả 0.");
   for (const item of sent) {
@@ -306,6 +345,15 @@ async function receive(
       );
   }
   const nowIso = new Date().toISOString();
+  if (
+    sent.some((i) => Number(map[String(i.variant_id)]) < Number(i.quantity)) &&
+    /^(nhận\s+)?đủ[.!]?$/iu.test(reason.trim())
+  )
+    throw new ApiError(
+      400,
+      "Ghi rõ lý do nhận thiếu hàng.",
+      "TRANSFER_SHORT_REASON",
+    );
   if (String(offer.dispatched_at) > nowIso)
     throw new ApiError(409, "Ngày nhận trước ngày chuyển. Kiểm tra giờ máy.");
   const code = await nextCode(db, actor, "CK", new Date(nowIso));
@@ -332,6 +380,7 @@ async function receive(
           source_code: offer.source_code,
           source_store_id: offer.source_store_id,
           source: "web",
+          request_hash: requestHash,
         }),
       },
     },
@@ -395,6 +444,6 @@ async function receive(
         },
       });
   }
-  await submit(db, actor, docId, records);
+  if (!(await submit(db, actor, docId, records))) throw conflict();
   return Response.json({ id: docId, code }, { status: 201 });
 }

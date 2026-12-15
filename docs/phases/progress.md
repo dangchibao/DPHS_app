@@ -1,8 +1,14 @@
-# Tiến độ kiểm chứng — cập nhật 13/12/2026
+# Tiến độ kiểm chứng — cập nhật 15/12/2026
 
 Người dùng đã cho phép tiếp tục tự động giữa các phase. Đây là mốc tích hợp đang phát triển, chưa phải nghiệm thu toàn bộ yêu cầu và chưa dùng cho dữ liệu thật.
 
 ## Trạng thái hiện tại — 0.7.0+7/schema 30
+
+- 15/12 · [Bán đồng thời, kho, chuyển kho và may riêng Web](web-counter-ops-20261215.md). Đã đối chiếu 12 hóa đơn QA qua Worker cục bộ, gồm bốn phiên cùng mua một size. 215 kiểm thử API, 38 kiểm thử Flutter đạt. Chưa đo tải trên Cloudflare.
+
+15/12 · [Thu công nợ và tải báo cáo Web](web-collections-20261215.md). Đã mô phỏng 503 sau ghi trên bản sao D1, gửi lại cùng mã chỉ ghi một khoản thu. Sửa hạn nợ từ hóa đơn đã tất toán. Đối chiếu báo cáo Excel và PDF tải từ trình duyệt với D1. 14 ca Flutter và 15 ca API đạt. Chưa triển khai.
+
+15/12 · [Mã chứng từ và hóa đơn Web](web-document-codes-20261215.md). Hiển thị năm loại chứng từ bằng tiếng Việt và số ngắn, có ngày và quầy để đối chiếu. Chi tiết và PDF đổi trả tách hàng trả, hàng giao thay thế và tiền cấn nợ. 36 ca Flutter và 14 ca API đạt. Dart và TypeScript kiểm tra phần liên quan đạt. Chưa triển khai.
 
 13/12 · [Đăng nhập Web chỉ bằng tài khoản và mật khẩu](web-login-20261213.md). Bỏ mã cửa hàng/mã trình duyệt/mã mời; máy chủ tự nhận trình duyệt, hỏi chọn cửa hàng khi làm nhiều nơi. Chủ tạo được chủ khác và nhân viên, đặt lại mật khẩu khi nhân viên quên. API 207/207, analyze sạch, bấm thử trên trình duyệt QA. Chưa triển khai.
 

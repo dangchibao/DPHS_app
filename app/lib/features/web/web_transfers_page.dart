@@ -128,7 +128,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
                     for (final o in waiting)
                       OperationRow(
                         title: Text(
-                          '${o['source_code']} · từ ${o['source_store_code']} / ${o['source_device_code']}',
+                          '${DocumentRef(o['source_code']).title} · từ ${o['source_store_code']} / ${o['source_device_code']}',
                         ),
                         subtitle: Text(
                           '${_items(o['items_json']).map((i) => '${_itemText(i)} ×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
@@ -161,9 +161,9 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
                   badge: (c, v) => c == 4
                       ? StatusPill(
                           v,
-                          tone: v.startsWith('Đã nhận')
+                          tone: v == 'Đã nhận đủ'
                               ? Tone.success
-                              : v == 'Chờ nhận'
+                              : v == 'Chờ nhận' || v == 'Nhận thiếu'
                               ? Tone.warning
                               : Tone.neutral,
                         )
@@ -189,17 +189,38 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
           (i) => (got['${i['variant_id']}'] ?? 0) != intOf(i['quantity']),
         );
     return [
-      '${d['code']}',
-      dayText(d['issued_at']),
+      DocumentRef(d['code']).title,
+      [
+        dayText(d['issued_at']),
+        if (DocumentRef(d['code']).recognized) DocumentRef(d['code']).location,
+      ].join(' · '),
       '${meta['target_store_code']} / ${meta['target_device_code']}',
-      sent.map((i) => '${_itemText(i)} ×${i['quantity']}').join('; '),
+      [
+        for (final i in sent)
+          if (got == null)
+            '${_itemText(i)} ×${i['quantity']}'
+          else
+            '${_itemText(i)} · ${_receiptText(intOf(i['quantity']), got['${i['variant_id']}'] ?? 0)}',
+        if (got != null)
+          [
+            d['receiver_name'],
+            d['receipt_reason'],
+          ].whereType<String>().join(' · '),
+      ].join('\n'),
       got != null
-          ? (short ? 'Đã nhận, có chênh lệch' : 'Đã nhận đủ')
+          ? (short ? 'Nhận thiếu' : 'Đã nhận đủ')
           : d['dispatched'] == 1
           ? 'Chờ nhận'
           : 'Chưa gửi',
     ];
   }
+}
+
+String _receiptText(int sent, int received) {
+  if (received < 0 || received > sent) return 'Nhập từ 0 đến $sent';
+  return received == sent
+      ? 'Nhận đủ $sent'
+      : 'Nhận $received/$sent (thiếu ${sent - received})';
 }
 
 class _SendLine {
@@ -237,6 +258,7 @@ class _SendDialogState extends State<_SendDialog> {
   }
 
   Future<void> save() async {
+    if (busy) return;
     final target = widget.targets
         .where((t) => t['device_id'] == targetDevice)
         .firstOrNull;
@@ -397,7 +419,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
     for (final i in items)
       '${i['variant_id']}': TextEditingController(text: '${i['quantity']}'),
   };
-  final reason = TextEditingController(text: 'Nhận đủ');
+  final reason = TextEditingController();
   final requestId = const Uuid().v7();
   bool busy = false;
   String error = '';
@@ -417,6 +439,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
   bool get differs => items.any((i) => count(i) != intOf(i['quantity']));
 
   Future<void> save() async {
+    if (busy) return;
     for (final i in items) {
       final n = count(i);
       if (n < 0 || n > intOf(i['quantity'])) {
@@ -427,8 +450,15 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
         return;
       }
     }
-    if (reason.text.trim().isEmpty) {
-      setState(() => error = 'Nhập lý do nhận hoặc chênh lệch.');
+    final note = reason.text.trim();
+    if (differs &&
+        (note.isEmpty ||
+            RegExp(
+              r'^(nhận\s+)?đủ[.!]?$',
+              caseSensitive: false,
+              unicode: true,
+            ).hasMatch(note))) {
+      setState(() => error = 'Ghi rõ lý do nhận thiếu hàng.');
       return;
     }
     setState(() {
@@ -440,7 +470,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
         'action': 'receive',
         'id': requestId,
         'offer_id': widget.offer['id'],
-        'reason': reason.text.trim(),
+        'reason': note.isEmpty ? 'Nhận đủ' : note,
         'counts': {for (final i in items) '${i['variant_id']}': count(i)},
       });
       if (mounted) Navigator.pop(context, true);
@@ -456,7 +486,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
 
   @override
   Widget build(BuildContext context) => OpsDialog(
-    title: 'Nhận hàng ${widget.offer['source_code']}',
+    title: 'Nhận hàng · ${DocumentRef(widget.offer['source_code']).summary}',
     width: 560,
     busy: busy,
     error: error,
@@ -482,11 +512,14 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text('${_itemText(i)}\nĐã gửi ${i['quantity']}'),
+                  child: Text(
+                    '${_itemText(i)}\n${_receiptText(intOf(i['quantity']), count(i))}',
+                  ),
                 ),
                 SizedBox(
                   width: 110,
                   child: TextField(
+                    enabled: !busy,
                     controller: controllers['${i['variant_id']}'],
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -509,8 +542,12 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
         TextField(
           controller: reason,
           maxLength: 200,
-          decoration: const InputDecoration(
-            labelText: 'Lý do nhận / chênh lệch',
+          enabled: !busy,
+          decoration: InputDecoration(
+            hintText: differs ? 'Ví dụ: kiện hàng thiếu 1 áo' : 'Nhận đủ',
+            labelText: differs
+                ? 'Lý do nhận thiếu (bắt buộc)'
+                : 'Ghi chú nhận hàng',
           ),
         ),
       ],

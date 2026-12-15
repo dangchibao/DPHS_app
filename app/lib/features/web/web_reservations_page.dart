@@ -51,13 +51,18 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
   }
 
   Future<void> create() async {
-    final saved = await showDialog<bool>(
+    final saved = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _ReserveDialog(client: client),
     );
-    if (saved == true && mounted) {
-      toast(context, 'Đã giữ hàng cho khách.');
+    if (saved != null && mounted) {
+      toast(
+        context,
+        saved.isEmpty
+            ? 'Đã giữ hàng cho khách.'
+            : 'Đã tạo phiếu giữ hàng ${DocumentRef(saved).number}.',
+      );
       load();
     }
   }
@@ -69,7 +74,7 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) => OpsDialog(
-          title: 'Giải phóng ${row['code']}',
+          title: 'Giải phóng · ${DocumentRef(row['code']).summary}',
           width: 420,
           busy: saving,
           error: problem,
@@ -137,8 +142,10 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
         .where(
           (r) =>
               (!activeOnly || r['state'] == 'active') &&
-              foldVi('${r['code']} ${r['customer_name']}')
-                  .contains(foldVi(query)),
+              (DocumentRef.isNumberQuery(query)
+                  ? DocumentRef(r['code']).matchesNumber(query)
+                  : foldVi('${r['code']} ${r['customer_name']}')
+                        .contains(foldVi(query))),
         )
         .toList();
     return PageBody(
@@ -185,10 +192,10 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
                   if (i > 0) const Divider(height: 1),
                   OperationRow(
                     title: Text(
-                      '${shown[i]['code']} · ${shown[i]['customer_name']}',
+                      '${DocumentRef(shown[i]['code']).title} · ${shown[i]['customer_name']}',
                     ),
                     subtitle: Text(
-                      'Báo giá ${vnd(intOf(shown[i]['total']))} · hạn ${dayText(shown[i]['expires_at'])}'
+                      '${DocumentRef(shown[i]['code']).recognized ? '${DocumentRef(shown[i]['code']).context}\n' : ''}Báo giá ${vnd(intOf(shown[i]['total']))} · hạn ${dayText(shown[i]['expires_at'])}'
                       '${shown[i]['own'] == 1 ? '' : ' · lập trên máy khác'}',
                     ),
                     trailing: Wrap(
@@ -266,7 +273,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
       error = '';
     });
     try {
-      await widget.client.post('/web/reservations', {
+      final result = await widget.client.post('/web/reservations', {
         'id': requestId,
         'hours': hours,
         'notes': notes.text.trim(),
@@ -280,7 +287,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
             {'variant_id': '${l.row['id']}', 'quantity': l.quantity},
         ],
       });
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, result['code']?.toString() ?? '');
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -299,7 +306,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
     error: error,
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context),
         child: const Text('Hủy'),
       ),
       FilledButton(

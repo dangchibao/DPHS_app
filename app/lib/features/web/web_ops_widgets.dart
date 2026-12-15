@@ -8,6 +8,9 @@ import '../../core/money.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
+import 'document_ref.dart';
+
+export 'document_ref.dart';
 
 /// Cận trên số tiền (2^52). Không viết `1 << 52`: trên trình duyệt phép dịch bit
 /// chỉ có 32 bit nên kết quả là 0 và làm mọi khoản phải thu bằng 0.
@@ -666,4 +669,51 @@ void toast(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
+}
+
+/// Cho phép đối chiếu và sao chép nguyên mã mà không phải đọc nó ở danh sách.
+class DocumentIdentity extends StatelessWidget {
+  const DocumentIdentity(this.ref, {super.key, this.showTitle = false});
+  final DocumentRef ref;
+  final bool showTitle;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: showTitle
+        ? CrossAxisAlignment.center
+        : CrossAxisAlignment.start,
+    children: [
+      if (showTitle)
+        Text(
+          ref.title,
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 20),
+        ),
+      if (ref.recognized) ...[
+        Text(ref.context, style: const TextStyle(fontWeight: FontWeight.w600)),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                ref.code,
+                style: const TextStyle(fontSize: 13, color: AppColors.muted),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Sao chép mã đầy đủ',
+              icon: const Icon(Icons.copy_outlined, size: 18),
+              onPressed: () async {
+                try {
+                  await Clipboard.setData(ClipboardData(text: ref.code));
+                  if (context.mounted) toast(context, 'Đã sao chép mã đầy đủ.');
+                } catch (_) {
+                  if (context.mounted) {
+                    toast(context, 'Trình duyệt chưa cho phép sao chép.');
+                  }
+                }
+              },
+            ),
+          ],
+        ),
+      ],
+    ],
+  );
 }

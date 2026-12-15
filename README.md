@@ -2,6 +2,12 @@
 
 Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA hỗ trợ bán hàng, quản lý và báo cáo khi có mạng. Tiền nguyên VND, UI tiếng Việt.
 
+**15/12/2026 · [Bán đồng thời, kho, chuyển kho và may riêng trên Web](docs/phases/web-counter-ops-20261215.md)**. Đã kiểm tra bốn phiên cùng bán một size trên Worker cục bộ. Kho hiển thị tồn dự kiến sau điều chỉnh, phiếu chuyển ghi số thiếu theo size và đơn may hiển thị tiền trả lại. Dùng cùng phiên bản Worker và Web.
+
+**15/12/2026 · [Thu công nợ và kiểm tra báo cáo Web](docs/phases/web-collections-20261215.md)**. Nếu mất phản hồi sau khi thu tiền, giữ hộp thoại và chọn **Thử lại cùng khoản thu**. Trước khi tạo một khoản thu mới phải đối chiếu lịch sử nếu chưa biết kết quả. Bản Web này cần Worker cùng phiên bản.
+
+**15/12/2026 · [Tìm hóa đơn và đọc số phiếu trên Web](docs/phases/web-document-codes-20261215.md)**. Nhập `#007` để tìm theo số, `HD007` cho hóa đơn hoặc `DT007` cho phiếu đổi trả. Kiểm tra ngày và quầy trước khi chọn. Mã đầy đủ vẫn có trong chi tiết và PDF.
+
 **13/12/2026 · [Đăng nhập Web chỉ cần tài khoản + mật khẩu](docs/phases/web-login-20261213.md)** — không còn mã cửa hàng/mã trình duyệt.
 
 **13/12/2026 · [Đổi size, danh mục và nhật ký Web](docs/phases/web-ops-qa-20261213.md)** · [Hướng dẫn quầy Web](docs/phases/web-counter-20261213.md) · [Kế hoạch UI/UX](docs/phases/web-ux-plan-20261213.md) · [Các nghiệp vụ Web hiện có](docs/phases/web-operations-20261206.md)

@@ -14,6 +14,7 @@ export async function auditStatement(
   changes: Record<string, unknown> = {},
   documentCode: string | null = null,
   catalogEntity?:
+    | "stock_batch"
     | "school"
     | "class"
     | "student"

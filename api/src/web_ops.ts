@@ -149,16 +149,17 @@ export async function submit(
   actor: Actor,
   mutationId: string,
   records: SyncRecord[],
-): Promise<void> {
+): Promise<boolean> {
   // Gửi lại cùng mã sau khi mất mạng: không ghi lần hai, cũng không báo xung
   // đột vì nội dung (giờ, id dòng) được dựng lại khác lần đầu.
-  if (await processed(db, actor, mutationId)) return;
+  if (await processed(db, actor, mutationId)) return false;
   const response = await push(db, actor, {
     mutations: [{ id: mutationId, records }],
   });
   const result = (await response.json()) as { acknowledged: string[] };
   if (!result.acknowledged.includes(mutationId))
     throw new ApiError(409, "Máy chủ chưa xác nhận thay đổi. Thử lại.");
+  return true;
 }
 
 // ---------------------------------------------------------------- sản phẩm
@@ -480,7 +481,32 @@ export async function webRules(db: D1Database, webActor: Actor) {
   });
 }
 
+// Các trình duyệt cùng chi nhánh dùng chung số quầy. D1 hủy toàn bộ
+// batch khi đụng số chứng từ/chuỗi nhật ký. Đọc lại tồn, giá và số thứ tự
+// tối đa ba lần. Không thử lại lỗi mạng hoặc lỗi nghiệp vụ thông thường.
 export async function webCheckout(
+  db: D1Database,
+  webActor: Actor,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  // Bốn quầy có thể cùng đọc một số. Mỗi lần thử lại phải kiểm tra lại tồn.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      return await checkoutOnce(db, webActor, body);
+    } catch (error) {
+      const collision =
+        error instanceof ApiError
+          ? error.code === "IDEMPOTENCY_CONFLICT"
+          : /UNIQUE constraint failed: (documents\.store_id, documents\.code|documents\.id|audit_logs\.store_id, audit_logs\.device_id, audit_logs\.chain_index|processed_mutations\.store_id, processed_mutations\.id)/.test(
+              String(error),
+            );
+      if (!collision) throw error;
+    }
+  }
+  throw new ApiError(429, "Quầy đang ghi đơn khác. Thử lại cùng đơn.", "BUSY");
+}
+
+async function checkoutOnce(
   db: D1Database,
   webActor: Actor,
   body: Record<string, unknown>,
@@ -493,10 +519,12 @@ export async function webCheckout(
     body.expected_total == null ? null : money(body.expected_total);
   const existing = await db
     .prepare(
-      "SELECT id,code,total,metadata_json FROM documents WHERE store_id=? AND id=? AND device_id=? AND user_id=? AND type='HD' AND kind='sale'",
+      "SELECT id,code,total,metadata_json,device_id,user_id FROM documents WHERE store_id=? AND id=? AND type='HD' AND kind='sale'",
     )
-    .bind(actor.store_id, input.id, actor.device_id, actor.user_id)
+    .bind(actor.store_id, input.id)
     .first<{
+      device_id: string;
+      user_id: string;
       id: string;
       code: string;
       total: number;
@@ -506,7 +534,12 @@ export async function webCheckout(
   if (existing) {
     // Thu nợ về sau không thay đổi số đã nhận và tiền thừa tại lúc bán.
     const snapshot = JSON.parse(existing.metadata_json);
-    if (body.quote === true || snapshot.checkout_hash !== (await fingerprint()))
+    if (
+      existing.user_id !== actor.user_id ||
+      existing.device_id !== actor.device_id ||
+      body.quote === true ||
+      snapshot.checkout_hash !== (await fingerprint())
+    )
       throw new ApiError(
         409,
         "Mã hóa đơn đã dùng cho nội dung khác. Kiểm tra lại hóa đơn.",
@@ -891,7 +924,12 @@ export async function webCheckout(
       },
     });
   }
-  await submit(db, actor, input.id, records);
+  if (!(await submit(db, actor, input.id, records)))
+    throw new ApiError(
+      409,
+      "Cần đối chiếu lại hóa đơn.",
+      "IDEMPOTENCY_CONFLICT",
+    );
   return Response.json(
     {
       document_id: documentId,
@@ -1065,8 +1103,6 @@ export async function webStock(
   const actor = await counterActor(db, webActor);
   if (body) {
     checkPermission(actor.role, "stock", actor.issued_role);
-    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
-      return Response.json({ ok: true, repeated: true });
     const kind = body.kind;
     if (kind !== "receipt" && kind !== "adjustment")
       throw new ApiError(400, "Loại nhập/điều chỉnh kho không hợp lệ.");
@@ -1119,6 +1155,38 @@ export async function webStock(
         },
       });
     }
+    async function replay() {
+      const stored = await db
+        .prepare(
+          `SELECT m.variant_id,m.quantity,m.reason,m.kind,m.user_id,m.device_id
+        FROM change_feed f JOIN stock_movements m ON m.store_id=f.store_id AND m.id=f.entity_id
+        WHERE f.store_id=? AND f.mutation_id=? AND f.entity_type='stock_movements' AND m.document_id IS NULL`,
+        )
+        .bind(actor.store_id, mutationId)
+        .all();
+      const prior = new Map(stored.results.map((r) => [r.variant_id, r]));
+      if (
+        stored.results.length !== records.length ||
+        records.some(({ row }) => {
+          const m = prior.get(row.variant_id);
+          return (
+            !m ||
+            m.quantity !== row.quantity ||
+            m.reason !== reason ||
+            m.kind !== kind ||
+            m.user_id !== actor.user_id ||
+            m.device_id !== actor.device_id
+          );
+        })
+      )
+        throw new ApiError(
+          409,
+          "Mã giao dịch đã dùng cho nội dung khác. Kiểm tra lại tồn kho.",
+          "STOCK_REQUEST_CONFLICT",
+        );
+      return Response.json({ ok: true, repeated: true });
+    }
+    if (await processed(db, actor, mutationId)) return replay();
     const found = await db.batch(checks);
     found.forEach((r, i) => {
       const row = r.results?.[0] as { device_quantity: number } | undefined;
@@ -1131,7 +1199,7 @@ export async function webStock(
           "STOCK_CONFLICT",
         );
     });
-    await submit(db, actor, mutationId, records);
+    if (!(await submit(db, actor, mutationId, records))) return replay();
     return Response.json({ ok: true }, { status: 201 });
   }
   checkPermission(actor.role, "stock", actor.issued_role);
@@ -1175,14 +1243,56 @@ export async function webDebts(
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
   if (body) {
-    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
-      return Response.json({ ok: true, repeated: true });
-    const documentId = id(body.document_id, "Hóa đơn"),
+    const requestId = id(body.id, "Mã giao dịch"),
+      documentId = id(body.document_id, "Hóa đơn"),
       amount = money(body.amount),
       method = body.method ?? "cash";
     if (!amount) throw new ApiError(400, "Số tiền thu phải lớn hơn 0.");
     if (method !== "cash" && method !== "bank")
       throw new ApiError(400, "Hình thức thanh toán không hợp lệ.");
+    // Liên kết mã gửi lại với khoản thu thực tế, kể cả các lần thu trước
+    // khi Web hỗ trợ thử lại. Không nhận nhầm thanh toán lúc bán/đổi hàng.
+    async function receipt(repeated: boolean) {
+      const saved = await db
+        .prepare(
+          `SELECT p.document_id,p.user_id,p.device_id,p.amount,p.method,
+         (SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=m.store_id AND r.document_id=p.document_id) remaining
+         FROM processed_mutations m
+         LEFT JOIN change_feed f ON f.store_id=m.store_id AND f.mutation_id=m.id AND f.entity_type='payments'
+         LEFT JOIN payments p ON p.store_id=m.store_id AND p.id=f.entity_id
+           AND p.device_id=m.device_id AND p.direction='receive'
+           AND NOT EXISTS (SELECT 1 FROM change_feed d WHERE d.store_id=m.store_id AND d.mutation_id=m.id AND d.entity_type='documents')
+         WHERE m.store_id=? AND m.id=?`,
+        )
+        .bind(actor.store_id, requestId)
+        .first<Record<string, unknown>>();
+      if (!saved) return null;
+      if (
+        saved.user_id !== actor.user_id ||
+        saved.device_id !== actor.device_id ||
+        saved.document_id !== documentId ||
+        saved.amount !== amount ||
+        saved.method !== method ||
+        !Number.isSafeInteger(saved.remaining)
+      ) {
+        throw new ApiError(
+          409,
+          "Không khớp khoản thu đã ghi. Đối chiếu lịch sử trước khi thu tiếp.",
+          "COLLECTION_CONFLICT",
+        );
+      }
+      return Response.json({
+        ok: true,
+        id: requestId,
+        document_id: documentId,
+        amount,
+        method,
+        remaining: saved.remaining,
+        repeated,
+      });
+    }
+    const prior = await receipt(true);
+    if (prior) return prior;
     const debt = await db
       .prepare(
         "SELECT r.customer_id,SUM(r.amount) outstanding FROM receivable_ledger r WHERE r.store_id=? AND r.document_id=? GROUP BY r.customer_id",
@@ -1199,7 +1309,7 @@ export async function webDebts(
       );
     const nowIso = new Date().toISOString(),
       paymentId = uuidv7();
-    await submit(db, actor, id(body.id, "Mã giao dịch"), [
+    await submit(db, actor, requestId, [
       {
         table: "payments",
         row: {
@@ -1229,14 +1339,16 @@ export async function webDebts(
         },
       },
     ]);
-    return Response.json({ ok: true, remaining: debt.outstanding - amount });
+    const confirmed = await receipt(false);
+    if (!confirmed) throw new ApiError(503, "Chưa xác nhận được khoản thu.");
+    return confirmed;
   }
   const customerId = url.searchParams.get("customer_id");
   if (customerId) {
     const rows = await db
       .prepare(
         `SELECT d.id,d.code,d.issued_at,d.total,SUM(r.amount) outstanding,MIN(CASE WHEN r.amount>0 THEN r.due_date END) due_date
-        FROM receivable_ledger r JOIN documents d ON d.id=r.document_id
+        FROM receivable_ledger r JOIN documents d ON d.store_id=r.store_id AND d.id=r.document_id
         WHERE r.store_id=? AND r.customer_id=? GROUP BY d.id HAVING outstanding>0 ORDER BY d.issued_at`,
       )
       .bind(actor.store_id, customerId)
@@ -1245,9 +1357,9 @@ export async function webDebts(
   }
   const rows = await db
     .prepare(
-      `SELECT c.id,c.name,c.phone,SUM(r.amount) debt,MIN(CASE WHEN r.amount>0 THEN r.due_date END) due_date
-      FROM receivable_ledger r JOIN customers c ON c.id=r.customer_id
-      WHERE r.store_id=? GROUP BY c.id HAVING debt>0 ORDER BY debt DESC LIMIT 200`,
+      `SELECT c.id,c.name,c.phone,SUM(r.amount) debt,MIN(NULLIF(r.due_date,'')) due_date
+      FROM receivable_report_balances r JOIN customers c ON c.store_id=r.store_id AND c.id=r.customer_id
+      WHERE r.store_id=? AND r.amount>0 GROUP BY c.id ORDER BY debt DESC LIMIT 200`,
     )
     .bind(actor.store_id)
     .all();

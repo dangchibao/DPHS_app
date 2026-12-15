@@ -105,7 +105,7 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
               Expanded(
                 child: SearchBox(
                   controller: search,
-                  hint: 'Số hóa đơn, tên hoặc số điện thoại khách',
+                  hint: 'Số phiếu, tên hoặc điện thoại',
                   onChanged: (_) {},
                   onSubmitted: (_) => load(),
                 ),
@@ -136,10 +136,15 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
                       if (i > 0) const Divider(height: 1),
                       ListTile(
                         title: Text(
-                          '${rows[i]['code']} · ${vnd(intOf(rows[i]['total']))}',
+                          '${DocumentRef(rows[i]['code']).title} · ${vnd(intOf(rows[i]['total']))}',
                         ),
                         subtitle: Text(
-                          '${rows[i]['customer_name'] ?? ''} · ${dayText(rows[i]['issued_at'])}',
+                          [
+                            rows[i]['customer_name'] ?? 'Khách lẻ',
+                            dayText(rows[i]['issued_at']),
+                            if (DocumentRef(rows[i]['code']).recognized)
+                              DocumentRef(rows[i]['code']).location,
+                          ].join(' · '),
                         ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => open('${rows[i]['id']}'),
@@ -168,8 +173,8 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
                 rows: [
                   for (final h in history)
                     [
-                      '${h['code']}',
-                      '${h['original_code'] ?? ''}',
+                      DocumentRef(h['code']).summary,
+                      DocumentRef(h['original_code']).summary,
                       '${h['customer_name'] ?? ''}',
                       h['void_original'] == 1
                           ? 'Hủy hóa đơn'
@@ -475,14 +480,13 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
   @override
   Widget build(BuildContext context) {
     final q = quote;
+    final ref = DocumentRef(doc?['code']);
     final selected = [
       for (final l in lines)
         if ((quantities['${l['id']}'] ?? 0) > 0) l,
     ];
     return OpsDialog(
-      title: voidMode
-          ? 'Hủy hóa đơn ${doc?['code'] ?? ''}'
-          : 'Đổi/trả hóa đơn ${doc?['code'] ?? ''}',
+      title: voidMode ? 'Hủy hóa đơn ${ref.number}' : 'Đổi/trả · ${ref.title}',
       width: 720,
       busy: busy || loading,
       error: error,
@@ -514,6 +518,7 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (ref.recognized) DocumentIdentity(ref),
                     if (widget.canVoid && doc!['type'] == 'HD')
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,

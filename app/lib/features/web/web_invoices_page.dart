@@ -31,6 +31,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
   bool busy = false;
   String error = '';
   DateTime? day;
+  int ticket = 0;
 
   @override
   void initState() {
@@ -45,7 +46,9 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
   }
 
   Future<void> load() async {
+    final request = ++ticket;
     setState(() {
+      rows = [];
       busy = true;
       error = '';
     });
@@ -54,11 +57,13 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
         'search': search.text.trim(),
         if (day != null) 'day': day!.toIso8601String().substring(0, 10),
       });
-      if (mounted) setState(() => rows = rowsOf(data));
+      if (mounted && ticket == request) setState(() => rows = rowsOf(data));
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (mounted && ticket == request) {
+        setState(() => error = friendlyError(e));
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && ticket == request) setState(() => busy = false);
     }
   }
 
@@ -69,7 +74,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
       firstDate: DateTime(2024),
       lastDate: DateTime.now(),
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() => day = DateTime.utc(picked.year, picked.month, picked.day));
       load();
     }
@@ -93,13 +98,21 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
     if (r['cancelled'] == 1) {
       return const StatusPill('Đã hủy', tone: Tone.neutral);
     }
+    final debt = r['outstanding'] == null
+        ? intOf(r['total']) - intOf(r['paid'])
+        : intOf(r['outstanding']);
     if (r['type'] == 'DT') {
+      if (intOf(r['refund']) > 0) {
+        return const StatusPill('Đã hoàn tiền', tone: Tone.info);
+      }
+      if (debt > 0 && r['outstanding'] != null) {
+        return StatusPill('Nợ ${vnd(debt)}', tone: Tone.warning);
+      }
       return StatusPill(
-        r['kind'] == 'exchange' ? 'Đổi hàng' : 'Trả hàng',
-        tone: Tone.info,
+        intOf(r['total']) > 0 ? 'Đã thu thêm' : 'Không thu thêm',
+        tone: Tone.neutral,
       );
     }
-    final debt = intOf(r['total']) - intOf(r['paid']);
     return debt > 0
         ? StatusPill('Nợ ${vnd(debt)}', tone: Tone.warning)
         : const StatusPill('Đã thanh toán', tone: Tone.success);
@@ -110,7 +123,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
     children: [
       PageHeader(
         title: 'Hóa đơn',
-        subtitle: 'Tra cứu hóa đơn đã bán và phiếu đổi trả.',
+        subtitle: 'Gõ #007 để tìm theo số, HD007 cho hóa đơn hoặc DT007 cho phiếu đổi trả.',
         actions: [
           OutlinedButton.icon(
             onPressed: busy ? null : load,
@@ -129,7 +142,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
               width: 360,
               child: SearchBox(
                 controller: search,
-                hint: 'Số hóa đơn, tên hoặc số điện thoại khách',
+                hint: 'Số phiếu, tên hoặc điện thoại',
                 onChanged: (_) {},
                 onSubmitted: (_) => load(),
               ),
@@ -161,6 +174,10 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
       const SizedBox(height: Gap.md),
       BusyBar(busy),
       if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      if (rows.length == 100)
+        const InlineMessage(
+          'Đang hiện 100 kết quả gần nhất. Chọn ngày hoặc nhập mã đầy đủ để tìm chính xác.',
+        ),
       if (rows.isEmpty && !busy && error.isEmpty)
         const EmptyState(
           icon: Icons.receipt_long_outlined,
@@ -175,9 +192,21 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0) const Divider(height: 1),
                 OperationRow(
-                  title: Text('${rows[i]['code']}'),
+                  title: Text(
+                    '${DocumentRef(rows[i]['code']).title} · ${rows[i]['customer_name'] ?? 'Khách lẻ'}',
+                  ),
                   subtitle: Text(
-                    '${rows[i]['customer_name'] ?? 'Khách lẻ'} · ${dayText(rows[i]['issued_at'])}',
+                    [
+                      dayText(rows[i]['issued_at']),
+                      if (DocumentRef(rows[i]['code']).recognized)
+                        DocumentRef(rows[i]['code']).location,
+                      if (rows[i]['type'] == 'DT')
+                        rows[i]['void_original'] == 1
+                            ? 'Hủy hóa đơn'
+                            : rows[i]['kind'] == 'exchange'
+                            ? 'Đổi hàng'
+                            : 'Trả hàng',
+                    ].join(' · '),
                   ),
                   trailing: Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -261,8 +290,12 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
     final outstanding = intOf(d['outstanding']);
     final cancelled = events.any((e) => e['type'] == 'CANCELLED');
     final isSale = doc['type'] == 'HD';
+    final isReturn = doc['type'] == 'DT';
+    final ref = DocumentRef(doc['code']);
+    final meta = documentMetadata(doc);
+    final returned = rowsOf(d, 'returned_lines');
     return OpsDialog(
-      title: '${doc['code']}',
+      title: ref.title,
       width: 640,
       error: error,
       actions: [
@@ -285,7 +318,7 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
             },
             child: const Text('Thu nợ'),
           ),
-        if (widget.canReturn && !cancelled)
+        if (widget.canReturn && !cancelled && lines.isNotEmpty)
           OutlinedButton(
             onPressed: () async {
               final done = await showDialog<bool>(
@@ -327,6 +360,7 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          DocumentIdentity(ref),
           if (cancelled)
             const InlineMessage('Hóa đơn này đã bị hủy.', tone: Tone.warning),
           KeyValue('Thời gian', dayText(doc['issued_at'])),
@@ -335,10 +369,31 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
             KeyValue('Điện thoại', '${doc['customer_phone']}'),
           KeyValue('Nhân viên', '${doc['user_name'] ?? ''}'),
           const Divider(),
+          if (isReturn) ...[
+            if (meta['original_code'] != null)
+              KeyValue(
+                'Chứng từ gốc',
+                DocumentRef(meta['original_code']).summary,
+              ),
+            if (meta['reason'] != null) KeyValue('Lý do', '${meta['reason']}'),
+            const Text(
+              'Hàng khách trả',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            for (final l in returned)
+              KeyValue(
+                '${l['name']} · ${l['size']}/${l['color']} × ${l['quantity']}',
+                vnd(intOf(l['credit'])),
+              ),
+            if (returned.isEmpty) const Text('Chưa có chi tiết hàng trả.'),
+            if (lines.isNotEmpty)
+              const Text(
+                'Hàng giao thay thế',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+          ],
           for (final l in lines)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            OperationRow(
               title: Text('${l['name']} · ${l['size']}/${l['color']}'),
               subtitle: Text(
                 '${vnd(intOf(l['unit_price']))} × ${l['quantity']}'
@@ -352,7 +407,24 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
               ),
             ),
           const Divider(),
-          KeyValue('Tổng cộng', vnd(intOf(doc['total'])), bold: true),
+          if (isReturn) ...[
+            KeyValue('Giá trị hàng trả', vnd(intOf(meta['returned_value']))),
+            if (lines.isNotEmpty)
+              KeyValue(
+                'Giá trị hàng đổi',
+                vnd(intOf(meta['replacement_value'])),
+              ),
+            if (intOf(meta['debt_offset']) > 0)
+              KeyValue('Cấn nợ gốc', vnd(intOf(meta['debt_offset']))),
+          ] else if (intOf(doc['discount']) > 0) ...[
+            KeyValue('Tiền hàng', vnd(intOf(doc['subtotal']))),
+            KeyValue('Giảm giá', vnd(intOf(doc['discount']))),
+          ],
+          KeyValue(
+            isReturn ? settlementLabel(meta) : 'Tổng cộng',
+            vnd(intOf(doc['total'])),
+            bold: true,
+          ),
           for (final p in payments)
             KeyValue(
               '${p['direction'] == 'refund' ? 'Hoàn' : 'Thu'} ${p['method'] == 'bank' ? 'chuyển khoản' : 'tiền mặt'} · ${dayText(p['created_at'])}',

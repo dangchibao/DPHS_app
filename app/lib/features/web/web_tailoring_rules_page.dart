@@ -296,7 +296,7 @@ class _RuleEditorState extends State<_RuleEditor> {
           maxLength: 200,
           decoration: const InputDecoration(labelText: 'Tên bảng phụ thu'),
         ),
-        MoneyField(controller: baseFee, label: 'Phí may cơ bản mỗi đơn'),
+        MoneyField(controller: baseFee, label: 'Phí may cơ bản mỗi sản phẩm'),
         const SizedBox(height: 12),
         const Text(
           'Phụ thu khi số đo vượt mức',

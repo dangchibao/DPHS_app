@@ -40,6 +40,147 @@ const count = (f: F, sql: string) =>
   (f.sqlite.prepare(sql).get() as { n: number }).n;
 const json = async (r: Response) => (await r.json()) as Record<string, any>;
 
+it("Tìm số ngắn giữ cả hai quầy, lọc theo ngày Việt Nam và mã đầy đủ", async () => {
+  const f = setup();
+  try {
+    const insert = f.sqlite.prepare(
+      `INSERT INTO documents(id,store_id,device_id,type,kind,code,issued_at,user_id,subtotal,discount,total,school_year)
+       VALUES(?,'s1',?,'HD','sale',?,?,'u1',100000,0,100000,'2026-2027')`,
+    );
+    insert.run(
+      uid(1),
+      "d1",
+      "HD-CN01-A2-20261215-007",
+      "2026-12-14T17:00:00.000Z",
+    );
+    insert.run(
+      uid(2),
+      "web",
+      "HD-CN01-W1-20261215-007",
+      "2026-12-15T09:00:00.000Z",
+    );
+    insert.run(
+      uid(3),
+      "d1",
+      "HD-CN01-A2-20261214-007",
+      "2026-12-14T16:59:59.000Z",
+    );
+    insert.run(
+      uid(4),
+      "d1",
+      "HD-CN01-A2-20261215-1007",
+      "2026-12-15T09:30:00.000Z",
+    );
+    const find = async (search: string, day = "") => {
+      const url = new URL(base);
+      url.searchParams.set("search", search);
+      url.searchParams.set("day", day);
+      const result = await json(await webInvoices(f.db, f.a, url));
+      return result.rows.map((r: { id: string }) => r.id);
+    };
+    expect(await find("#007")).toEqual([uid(2), uid(1), uid(3)]);
+    expect(await find("hd7", "2026-12-15")).toEqual([uid(2), uid(1)]);
+    expect(await find("007", "2026-12-14")).toEqual([uid(3)]);
+    expect(await find("HD-CN01-A2-20261215-007")).toEqual([uid(1)]);
+    expect(await find("#1007")).toEqual([uid(4)]);
+    expect(await find("DT007")).toEqual([]);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+// Giữ cả hai yêu cầu ở lần ghi đầu tiên để chúng cùng đọc một số phiếu
+// và một số tồn. Các lần thử sau dùng lại D1 bình thường.
+function collide(db: D1Database, parties = 2) {
+  const write = db.batch.bind(db);
+  let waiting = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.batch = async (queries) => {
+    if (queries.length >= 6 && waiting < parties) {
+      if (++waiting === parties) release();
+      await gate;
+    }
+    return write(queries);
+  };
+  return () => expect(waiting).toBe(parties);
+}
+
+for (const scenario of [
+  "đủ hàng",
+  "còn một",
+  "gửi lặp",
+  "đổi nội dung",
+] as const) {
+  it(`Hai quầy Web cùng ghi: ${scenario}`, async () => {
+    const f = setup();
+    try {
+      const initial = scenario === "còn một" ? 1 : 2;
+      await stock(f, initial);
+      const checkGate = collide(f.db);
+      const same = scenario === "gửi lặp" || scenario === "đổi nội dung";
+      const second = same
+        ? f.a
+        : { ...f.a, device_id: "web2", session_id: "session2" };
+      const order = {
+        id: uid(51),
+        items: [{ variant_id: "v1", quantity: 1 }],
+        method: "cash",
+        received: 100000,
+      };
+      const result = await Promise.allSettled([
+        webCheckout(f.db, f.a, order).then(json),
+        webCheckout(f.db, second, {
+          ...order,
+          id: same ? order.id : uid(52),
+          received: scenario === "đổi nội dung" ? 110000 : 100000,
+        }).then(json),
+      ]);
+      checkGate();
+      const success = result.flatMap((r) =>
+        r.status === "fulfilled" ? [r.value] : [],
+      );
+      const failures = result.flatMap((r) =>
+        r.status === "rejected" ? [r.reason] : [],
+      );
+      const sales = scenario === "đủ hàng" ? 2 : 1;
+      if (scenario === "còn một" || scenario === "đổi nội dung") {
+        expect(failures).toMatchObject([
+          {
+            status: 409,
+            code:
+              scenario === "còn một" ? "STOCK_CONFLICT" : "CHECKOUT_CONFLICT",
+          },
+        ]);
+      } else expect(failures).toEqual([]);
+      expect(new Set(success.map((r) => r.code)).size).toBe(sales);
+      expect(count(f, "SELECT COUNT(*) n FROM documents WHERE type='HD'")).toBe(
+        sales,
+      );
+      expect(count(f, "SELECT COUNT(*) n FROM payments")).toBe(sales);
+      expect(
+        count(f, "SELECT COUNT(*) n FROM stock_movements WHERE kind='sale'"),
+      ).toBe(sales);
+      expect(
+        count(
+          f,
+          "SELECT quantity n FROM stock_balances WHERE store_id='s1' AND variant_id='v1'",
+        ),
+      ).toBe(initial - sales);
+      expect(
+        count(
+          f,
+          "SELECT COUNT(*) n FROM audit_logs WHERE action='INVOICE_SYNC'",
+        ),
+      ).toBe(sales);
+    } finally {
+      f.sqlite.close();
+    }
+  });
+}
+
 it("Kho tìm đúng mã vạch, giữ số 0 đầu và không khớp một phần mã vạch", async () => {
   const f = setup();
   try {
@@ -198,6 +339,31 @@ it("Web bán nợ: tạo khách, thu nợ từng phần, chặn thu vượt và 
       }),
     );
     expect(paid.remaining).toBe(50000);
+    const receipt = {
+      id: uid(14),
+      document_id: uid(12),
+      amount: 100000,
+      method: "cash",
+    };
+    const retry = await json(await webDebts(f.db, f.a, base, receipt));
+    expect(retry).toMatchObject({
+      ...receipt,
+      remaining: 50000,
+      repeated: true,
+    });
+    for (const change of [
+      { amount: 50000 },
+      { method: "bank" },
+      { document_id: uid(999) },
+      { id: original.id },
+    ]) {
+      await expect(
+        webDebts(f.db, f.a, base, { ...receipt, ...change }),
+      ).rejects.toMatchObject({ status: 409, code: "COLLECTION_CONFLICT" });
+    }
+    await expect(
+      webDebts(f.db, { ...f.a, user_id: "u2" }, base, receipt),
+    ).rejects.toMatchObject({ status: 409, code: "COLLECTION_CONFLICT" });
     // Phiếu thu nợ sau đó không được làm thay đổi biên nhận ban đầu.
     const replay = await json(await webCheckout(f.db, f.a, original));
     expect(replay).toMatchObject({ ...sale, repeated: true });
@@ -207,6 +373,30 @@ it("Web bán nợ: tạo khách, thu nợ từng phần, chặn thu vượt và 
     ).toBe(1);
     const left = await json(await webDebts(f.db, f.a, base));
     expect(left.rows[0].debt).toBe(50000);
+    await webDebts(f.db, f.a, base, { ...receipt, id: uid(15), amount: 50000 });
+    const settled = await json(await webDebts(f.db, f.a, base, receipt));
+    expect(settled.remaining).toBe(0);
+    // Hạn của hóa đơn đã tất toán không được làm khách bị báo quá hạn.
+    const newDoc = uid(16);
+    const customer = customers.rows[0].id;
+    f.sqlite
+      .prepare(
+        `INSERT INTO documents(id,store_id,device_id,type,kind,code,issued_at,user_id,customer_id,subtotal,discount,total,school_year)
+       VALUES(?,'s1','d1','HD','sale','HD-CN01-A2-20261215-008',?,'u1',?,50000,0,50000,'2026-2027')`,
+      )
+      .run(newDoc, stamp, customer);
+    f.sqlite
+      .prepare(
+        "INSERT INTO receivable_entries VALUES(?,'s1',?,?,NULL,50000,'2099-01-01',?)",
+      )
+      .run(uid(17), customer, newDoc, stamp);
+    expect((await json(await webDebts(f.db, f.a, base))).rows).toMatchObject([
+      { id: customer, debt: 50000, due_date: "2099-01-01" },
+    ]);
+    expect(count(f, "SELECT COUNT(*) n FROM payments")).toBe(3);
+    expect(
+      count(f, "SELECT COUNT(*) n FROM audit_logs WHERE action='PAYMENT_SYNC'"),
+    ).toBe(2);
   } finally {
     f.sqlite.close();
   }
@@ -272,6 +462,75 @@ it("Web lưu khách hàng và chặn sửa khách của cửa hàng khác", asyn
     await expect(
       webCustomers(f.db, f.a, base, { id: "other-store-customer", name: "X" }),
     ).rejects.toMatchObject({ status: 404 });
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Kho Web lưu nhật ký một lần và từ chối đổi số lượng khi gửi lại", async () => {
+  const f = setup();
+  try {
+    await stock(f, 5);
+    const body = {
+      id: uid(710),
+      kind: "adjustment",
+      reason: "Kiểm kê",
+      lines: [{ variant_id: "v1", quantity: -2 }],
+    };
+    await webStock(f.db, f.a, base, body);
+    expect(await json(await webStock(f.db, f.a, base, body))).toMatchObject({
+      repeated: true,
+    });
+    for (const changed of [
+      { reason: "khác" },
+      { lines: [{ variant_id: "v1", quantity: -1 }] },
+    ])
+      await expect(
+        webStock(f.db, f.a, base, { ...body, ...changed }),
+      ).rejects.toMatchObject({ code: "STOCK_REQUEST_CONFLICT" });
+    expect(
+      count(
+        f,
+        "SELECT SUM(quantity) n FROM stock_movements WHERE variant_id='v1'",
+      ),
+    ).toBe(3);
+    for (const action of ["STOCK_RECEIPT", "STOCK_ADJUST"])
+      expect(
+        count(f, `SELECT COUNT(*) n FROM audit_logs WHERE action='${action}'`),
+      ).toBe(1);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Bốn quầy cùng mua một size, số hóa đơn riêng và khớp sổ kho", async () => {
+  const f = setup();
+  try {
+    await stock(f, 4);
+    const check = collide(f.db, 4);
+    const results = await Promise.all(
+      [1, 2, 3, 4].map((n) =>
+        webCheckout(
+          f.db,
+          { ...f.a, device_id: "browser" + n, session_id: "sess" + n },
+          {
+            id: uid(81 + n),
+            items: [{ variant_id: "v1", quantity: 1 }],
+            method: "cash",
+            received: 100000,
+          },
+        ).then(json),
+      ),
+    );
+    check();
+    expect(new Set(results.map((r) => r.code)).size).toBe(4);
+    expect(
+      count(
+        f,
+        "SELECT SUM(quantity) n FROM stock_movements WHERE variant_id='v1'",
+      ),
+    ).toBe(0);
+    expect(count(f, "SELECT SUM(amount) n FROM payments")).toBe(400000);
   } finally {
     f.sqlite.close();
   }

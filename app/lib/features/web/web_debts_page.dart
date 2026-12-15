@@ -78,7 +78,9 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
         KpiGrid(
           children: [
             KpiCard(
-              label: lateOnly ? 'Dư nợ của khách quá hạn' : 'Tổng khách còn nợ',
+              label: lateOnly
+                  ? 'Dư nợ của khách quá hạn'
+                  : 'Dư nợ đang hiển thị',
               value: vnd(total),
               icon: Icons.account_balance_wallet_outlined,
               tone: Tone.warning,
@@ -102,6 +104,10 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
             onSelected: (v) => setState(() => lateOnly = v),
           ),
         ),
+        if (rows.length == 200)
+          const InlineMessage(
+            'Danh sách hiển thị tối đa 200 khách có dư nợ cao nhất.',
+          ),
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)
@@ -174,6 +180,7 @@ Future<void> showCollectDialog(
   String? onlyDocument,
 }) => showDialog<void>(
   context: context,
+  barrierDismissible: false,
   builder: (_) => _CollectDialog(
     client: client,
     customerId: customerId,
@@ -202,7 +209,8 @@ class _CollectDialogState extends State<_CollectDialog> {
   String method = 'cash', error = '';
   bool busy = true;
   final amount = TextEditingController();
-  String requestId = const Uuid().v7();
+  Map<String, Object?>? pending;
+  bool conflict = false;
   String done = '';
 
   @override
@@ -223,6 +231,7 @@ class _CollectDialogState extends State<_CollectDialog> {
       final data = await widget.client.get('/web/debts', {
         'customer_id': widget.customerId,
       });
+      if (!mounted) return;
       docs = [
         for (final d in rowsOf(data))
           if (widget.onlyDocument == null || d['id'] == widget.onlyDocument) d,
@@ -237,28 +246,61 @@ class _CollectDialogState extends State<_CollectDialog> {
   }
 
   Future<void> collect() async {
+    if (busy || done.isNotEmpty || conflict) return;
+    final current = docs.where((d) => d['id'] == selected).firstOrNull;
     final value = parseVnd(amount.text);
-    if (selected == null || value <= 0) {
-      setState(() => error = 'Chọn hóa đơn và nhập số tiền thu.');
+    if (current == null ||
+        value <= 0 ||
+        value > intOf(current['outstanding'])) {
+      setState(() => error = 'Nhập số tiền lớn hơn 0 và không vượt số còn nợ.');
       return;
     }
+    final body =
+        pending ??
+        Map<String, Object?>.unmodifiable({
+          'id': const Uuid().v7(),
+          'document_id': selected,
+          'amount': value,
+          'method': method,
+        });
     setState(() {
       busy = true;
       error = '';
+      pending = body;
     });
     try {
-      final result = await widget.client.post('/web/debts', {
-        'id': requestId,
-        'document_id': selected,
-        'amount': value,
-        'method': method,
-      });
-      requestId = const Uuid().v7();
+      final result = await widget.client.post('/web/debts', body);
+      if (!mounted) return;
+      final remaining = result['remaining'];
+      if (result['ok'] != true ||
+          remaining is! int ||
+          remaining < 0 ||
+          body.keys.any((key) => result[key] != body[key])) {
+        throw const FormatException();
+      }
       done =
-          'Đã thu ${vnd(value)}. Hóa đơn còn nợ ${vnd(intOf(result['remaining']))}.';
-      await load();
+          'Đã thu ${vnd(value)} qua ${method == 'cash' ? 'tiền mặt' : 'chuyển khoản'}. Còn nợ ${vnd(remaining)}.';
+      pending = null;
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (!mounted) return;
+      if (e is CloudError && e.code == 'COLLECTION_CONFLICT') {
+        conflict = true;
+        error = 'Thông tin khoản thu không khớp. Mở lịch sử thanh toán để kiểm tra trước khi thu tiếp.';
+      } else if (e is CloudError &&
+          e.status >= 400 &&
+          e.status < 500 &&
+          e.status != 408 &&
+          e.status != 429 &&
+          e.code != 'INVALID_RESPONSE') {
+        if (e.status == 409 || e.status == 401 || e.status == 403) {
+          conflict = true;
+        }
+        if (!conflict) pending = null;
+        error = friendlyError(e);
+      } else {
+        error =
+            'Chưa xác nhận được khoản thu ${vnd(value)}. Không thu lại tiền của khách. Thử lại tại đây hoặc đối chiếu lịch sử thanh toán trước khi đóng.';
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -267,79 +309,121 @@ class _CollectDialogState extends State<_CollectDialog> {
   @override
   Widget build(BuildContext context) {
     final current = docs.where((d) => d['id'] == selected).firstOrNull;
+    final locked = busy || pending != null || done.isNotEmpty;
+    final balance = intOf(current?['outstanding']);
+    final value = parseVnd(amount.text);
+    final over = value > balance;
     return OpsDialog(
       title: 'Thu nợ · ${widget.name}',
       busy: busy,
       error: error,
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: busy ? null : () => Navigator.pop(context),
           child: const Text('Đóng'),
         ),
-        FilledButton(
-          onPressed: busy || current == null ? null : collect,
-          child: const Text('Thu tiền'),
-        ),
+        if (done.isEmpty && !conflict && current != null)
+          FilledButton(
+            onPressed: busy || value <= 0 || over ? null : collect,
+            child: Text(
+              busy
+                  ? 'Đang xác nhận…'
+                  : pending != null
+                  ? 'Thử lại cùng khoản thu'
+                  : 'Thu tiền',
+            ),
+          ),
       ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (done.isNotEmpty) InlineMessage(done, tone: Tone.success),
-          if (docs.isEmpty && !busy)
-            const EmptyState(
-              icon: Icons.check_circle_outline,
-              title: 'Khách không còn nợ',
-            ),
-          for (final d in docs)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                selected == d['id']
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: AppColors.primary,
-              ),
-              onTap: () => setState(() {
-                selected = '${d['id']}';
-                amount.text = '${d['outstanding']}';
-              }),
-              title: Text(
-                '${d['code']} · còn nợ ${vnd(intOf(d['outstanding']))}',
-              ),
-              subtitle: Text(
-                'Tổng ${vnd(intOf(d['total']))} · ${dayText(d['issued_at'])}'
-                '${'${d['due_date'] ?? ''}'.isEmpty ? '' : ' · hạn ${formatDate(d['due_date'])}'}',
-              ),
-            ),
-          if (current != null) ...[
+          if (done.isNotEmpty && current != null) ...[
             const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: MoneyField(
-                    controller: amount,
-                    label: 'Số tiền thu',
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: method,
-                    decoration: const InputDecoration(labelText: 'Hình thức'),
-                    items: const [
-                      DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
-                      DropdownMenuItem(
-                        value: 'bank',
-                        child: Text('Chuyển khoản'),
-                      ),
-                    ],
-                    onChanged: (v) => setState(() => method = v ?? 'cash'),
-                  ),
-                ),
-              ],
+            Text(DocumentRef(current['code']).summary),
+          ],
+          if (docs.isEmpty && !busy && error.isEmpty)
+            EmptyState(
+              icon: Icons.check_circle_outline,
+              title: widget.onlyDocument == null
+                  ? 'Khách không còn nợ'
+                  : 'Chứng từ này không còn nợ',
             ),
+          if (done.isEmpty)
+            for (final d in docs)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  selected == d['id']
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  color: AppColors.primary,
+                ),
+                onTap: locked
+                    ? null
+                    : () => setState(() {
+                        selected = '${d['id']}';
+                        amount.text = '${d['outstanding']}';
+                      }),
+                title: Text(
+                  '${DocumentRef(d['code']).title} · còn nợ ${vnd(intOf(d['outstanding']))}',
+                ),
+                subtitle: Text(
+                  'Tổng ${vnd(intOf(d['total']))} · ${dayText(d['issued_at'])}'
+                  '${DocumentRef(d['code']).recognized ? ' · ${DocumentRef(d['code']).location}' : ''}'
+                  '${'${d['due_date'] ?? ''}'.isEmpty ? '' : ' · hạn ${formatDate(d['due_date'])}'}',
+                ),
+              ),
+          if (current != null && done.isEmpty) ...[
+            const SizedBox(height: 8),
+            LayoutBuilder(
+              builder: (context, box) {
+                final input = MoneyField(
+                  controller: amount,
+                  enabled: !locked,
+                  label: 'Số tiền thu',
+                  onChanged: (_) => setState(() {
+                    error = '';
+                  }),
+                );
+                final payment = DropdownButtonFormField<String>(
+                  initialValue: method,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Hình thức'),
+                  items: const [
+                    DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
+                    DropdownMenuItem(
+                      value: 'bank',
+                      child: Text('Chuyển khoản'),
+                    ),
+                  ],
+                  onChanged: locked
+                      ? null
+                      : (v) => setState(() => method = v ?? 'cash'),
+                );
+                if (box.maxWidth < 420) {
+                  return Column(
+                    children: [input, const SizedBox(height: 12), payment],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: input),
+                    const SizedBox(width: 12),
+                    Expanded(child: payment),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            if (over)
+              InlineMessage(
+                'Số tiền vượt mức còn nợ ${vnd(balance)}.',
+                tone: Tone.warning,
+              )
+            else if (pending == null)
+              KeyValue('Còn nợ sau thu', vnd(balance - value), bold: true),
           ],
         ],
       ),

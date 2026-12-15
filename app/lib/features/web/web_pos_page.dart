@@ -501,14 +501,7 @@ class _WebPosPageState extends State<WebPosPage> {
                 size: 48,
               ),
               const SizedBox(height: 8),
-              Text(
-                '${result['code']}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 17,
-                ),
-              ),
+              DocumentIdentity(DocumentRef(result['code']), showTitle: true),
               const Divider(height: 24),
               KeyValue('Tổng tiền', vnd(intOf(result['total']))),
               KeyValue(
@@ -685,7 +678,7 @@ class _WebPosPageState extends State<WebPosPage> {
     padding: const EdgeInsets.all(14),
     title: widget.reservationId == null
         ? 'Giỏ hàng ($units)'
-        : 'Giao phiếu ${reservationCode ?? ''}',
+        : 'Giao phiếu ${DocumentRef(reservationCode).number}',
     trailing: widget.reservationId != null
         ? TextButton(
             onPressed: locked ? null : widget.onDelivered,

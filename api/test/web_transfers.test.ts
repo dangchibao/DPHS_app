@@ -106,6 +106,10 @@ it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhậ
     expect(quantity(f, "s1")).toBe(6);
     // Gửi lại (mất mạng) không trừ kho hai lần.
     await send(uid(3), 4);
+    await expect(send(uid(3), 3)).rejects.toMatchObject({
+      status: 409,
+      code: "TRANSFER_REQUEST_CONFLICT",
+    });
     expect(quantity(f, "s1")).toBe(6);
     expect(
       (
@@ -117,12 +121,12 @@ it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhậ
     const inbox = await json(await webTransfers(f.db, f.b, base));
     expect(inbox.incoming).toHaveLength(1);
     const offer = inbox.incoming[0];
-    const receive = (id: string, counts: object) =>
+    const receive = (id: string, counts: object, reason = "Thiếu 1 áo") =>
       webTransfers(f.db, f.b, base, {
         action: "receive",
         id,
         offer_id: offer.id,
-        reason: "Đủ",
+        reason,
         counts,
       }).then(json);
     await expect(receive(uid(4), {})).rejects.toMatchObject({ status: 400 });
@@ -130,12 +134,20 @@ it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhậ
       status: 409,
       code: "TRANSFER_EXCESS",
     });
+    await expect(receive(uid(4), { v1: 3 }, "Nhận đủ")).rejects.toMatchObject({
+      status: 400,
+      code: "TRANSFER_SHORT_REASON",
+    });
     // Nhận thiếu 1 (3/4): kho quầy nhận chỉ tăng 3, ghi lý do chênh lệch.
     const got = await receive(uid(4), { v1: 3 });
     expect(got.code).toMatch(/^CK-CN02-WEBCN02-/);
     expect(quantity(f, "s2")).toBe(3);
     // Gửi lại cùng mã không nhận thêm; mã khác cho phiếu đã nhận bị chặn.
     expect(await receive(uid(4), { v1: 3 })).toMatchObject({ repeated: true });
+    await expect(receive(uid(4), { v1: 4 }, "Đủ")).rejects.toMatchObject({
+      status: 409,
+      code: "TRANSFER_REQUEST_CONFLICT",
+    });
     await expect(receive(uid(5), { v1: 3 })).rejects.toMatchObject({
       status: 409,
     });
@@ -143,6 +155,7 @@ it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhậ
     const after = await json(await webTransfers(f.db, f.a, base));
     expect(after.outgoing[0]).toMatchObject({
       dispatched: 1,
+      receipt_reason: "Thiếu 1 áo",
       receiver_name: expect.any(String),
     });
     expect(JSON.parse(after.outgoing[0].received_counts)).toEqual([

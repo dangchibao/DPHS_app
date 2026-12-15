@@ -1,5 +1,5 @@
 import type { Actor } from "./auth";
-import { ApiError, checkPermission, money, text } from "./security";
+import { ApiError, checkPermission, money, sha256, text } from "./security";
 import type { SyncRecord } from "./sync";
 import { parseTailorConfig, tailorFee, measurementFields } from "./tailoring";
 import {
@@ -357,10 +357,30 @@ export async function webTailoring(
       throw new ApiError(400, "Trạng thái tiếp theo không hợp lệ.");
     const eventId = safeId(body.id ?? uuidv7(), "Mã cập nhật");
     const prior = await db
-      .prepare("SELECT id FROM document_events WHERE store_id=? AND id=?")
+      .prepare(
+        "SELECT document_id,type,reason,user_id FROM document_events WHERE store_id=? AND id=?",
+      )
       .bind(actor.store_id, eventId)
-      .first();
-    if (prior) return Response.json({ id: eventId, repeated: true });
+      .first<{
+        document_id: string;
+        type: string;
+        reason: string;
+        user_id: string;
+      }>();
+    if (prior) {
+      if (
+        prior.document_id !== documentId ||
+        prior.type !== STEPS[next - 1] ||
+        prior.reason !== reason ||
+        prior.user_id !== actor.user_id
+      )
+        throw new ApiError(
+          409,
+          "Mã cập nhật đã dùng cho thao tác khác.",
+          "TAILORING_CONFLICT",
+        );
+      return Response.json({ id: eventId, status: next, repeated: true });
+    }
     const order = await db
       .prepare(
         "SELECT issued_at FROM documents WHERE store_id=? AND id=? AND type='MR' AND kind='tailoring'",
@@ -379,21 +399,28 @@ export async function webTailoring(
       status = Math.max(status, STEPS.indexOf(event.type) + 1);
     if (status !== next - 1)
       throw new ApiError(409, "Không được bỏ qua, lùi hoặc lặp trạng thái.");
-    await submit(db, actor, eventId, [
-      {
-        table: "document_events",
-        row: {
-          id: eventId,
-          store_id: actor.store_id,
-          document_id: documentId,
-          type: STEPS[next - 1],
-          related_id: null,
-          reason,
-          user_id: actor.user_id,
-          created_at: nowIso,
+    if (
+      !(await submit(db, actor, eventId, [
+        {
+          table: "document_events",
+          row: {
+            id: eventId,
+            store_id: actor.store_id,
+            document_id: documentId,
+            type: STEPS[next - 1],
+            related_id: null,
+            reason,
+            user_id: actor.user_id,
+            created_at: nowIso,
+          },
         },
-      },
-    ]);
+      ]))
+    )
+      throw new ApiError(
+        409,
+        "Kiểm tra lại trạng thái đơn may.",
+        "TAILORING_CONFLICT",
+      );
     return Response.json({ id: eventId, status: next });
   }
   if (body) return createTailoring(db, webActor, actor, body, nowIso);
@@ -482,6 +509,17 @@ async function createTailoring(
 ) {
   checkPermission(webActor.role, "sell", webActor.issued_role);
   const documentId = safeId(body.id, "Mã đơn may");
+  const requestHash = await sha256(
+    JSON.stringify([webActor.user_id, webActor.device_id, body], (_, v) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((k) => [k, v[k]]),
+          )
+        : v,
+    ),
+  );
   const prior = await db
     .prepare(
       "SELECT id,code,total,metadata_json FROM documents WHERE store_id=? AND id=? AND type='MR'",
@@ -495,11 +533,18 @@ async function createTailoring(
     }>();
   if (prior) {
     const m = JSON.parse(prior.metadata_json);
+    if (m.request_hash !== requestHash)
+      throw new ApiError(
+        409,
+        "Mã đơn đã được sử dụng. Kiểm tra đơn may trước khi tạo lại.",
+        "TAILORING_CONFLICT",
+      );
     return Response.json({
       document_id: prior.id,
       code: prior.code,
       total: prior.total,
       paid: m.paid,
+      change: m.change,
       debt: prior.total - m.paid,
       repeated: true,
     });
@@ -510,10 +555,13 @@ async function createTailoring(
   const received = money(body.received ?? 0),
     notes = typeof body.notes === "string" ? body.notes.trim() : "",
     dueDate = String(body.due_date ?? "");
-  const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const today = new Date(Date.parse(nowIso) + 7 * 3600000)
+    .toISOString()
+    .slice(0, 10);
   if (
     notes.length > 4000 ||
     !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) ||
+    Number.isNaN(Date.parse(dueDate)) ||
     new Date(`${dueDate}T00:00:00.000Z`).toISOString().slice(0, 10) !==
       dueDate ||
     dueDate < today
@@ -546,6 +594,12 @@ async function createTailoring(
   });
   const sum = money(Number(total)),
     paid = Math.min(received, sum);
+  if (method === "bank" && received > sum)
+    throw new ApiError(
+      400,
+      "Tiền chuyển khoản vượt tổng đơn may.",
+      "TAILORING_OVERPAYMENT",
+    );
   if (body.expected_total != null && Number(body.expected_total) !== sum)
     throw new ApiError(409, "Giá/phụ thu đã thay đổi. Kiểm tra lại tổng tiền.");
   const records: SyncRecord[] = [];
@@ -576,6 +630,7 @@ async function createTailoring(
       total: sum,
       school_year: variants[0].school_year,
       metadata_json: JSON.stringify({
+        request_hash: requestHash,
         customer_name: customer!.name,
         phone: customer!.phone,
         tailoring: {
@@ -649,7 +704,12 @@ async function createTailoring(
         created_at: nowIso,
       },
     });
-  await submit(db, actor, documentId, records);
+  if (!(await submit(db, actor, documentId, records)))
+    throw new ApiError(
+      409,
+      "Kiểm tra đơn may đã lưu trước khi thử lại.",
+      "TAILORING_CONFLICT",
+    );
   return Response.json(
     {
       document_id: documentId,

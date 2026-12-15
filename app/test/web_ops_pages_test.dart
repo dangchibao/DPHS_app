@@ -4,9 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
 import 'package:ngoc_thanh_pos/features/web/web_debts_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_invoices_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_ops_widgets.dart';
 import 'package:ngoc_thanh_pos/features/web/web_pos_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_returns_page.dart';
+
+import 'package:ngoc_thanh_pos/features/web/web_stock_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_transfers_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_tailoring_page.dart';
 
 class _FakeApi extends CloudApi {
   _FakeApi(this.handler) : super('https://fixture.test');
@@ -36,6 +41,246 @@ Future<void> _wide(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Điều chỉnh kho trừ phần giữ và xem trước số còn bán', (t) async {
+    await _wide(t);
+    final api = _FakeApi(
+      (path, body) => {
+        'rows': [
+          {
+            'id': 'v1',
+            'sku': 'AS',
+            'size': 'M',
+            'color': 'Trắng',
+            'name': 'Sơ mi',
+            'device_quantity': 3,
+            'reserved_quantity': 2,
+            'store_quantity': 7,
+          },
+        ],
+      },
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebStockPage(api: api, canWrite: true)),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Điều chỉnh kho'));
+    await t.pumpAndSettle();
+    await t.tap(
+      find
+          .descendant(
+            of: find.byType(ListTile),
+            matching: find.text('Sơ mi · M/Trắng'),
+          )
+          .last,
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('Quầy 3 → 2'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Số lượng'), '-2');
+    await t.enterText(
+      find.widgetWithText(TextField, 'Lý do / ghi chú'),
+      'Kiểm kê',
+    );
+    await t.tap(find.text('Lưu'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Không thể giảm quá'), findsOneWidget);
+    expect(api.calls.where((c) => c.$2 != null), isEmpty);
+    await t.enterText(find.widgetWithText(TextField, 'Số lượng'), '-1');
+    await t.tap(find.text('Lưu'));
+    await t.pumpAndSettle();
+    expect(api.calls.where((c) => c.$2 != null).single.$2?['lines'], [
+      {'variant_id': 'v1', 'quantity': -1},
+    ]);
+  });
+  testWidgets('Phiếu gửi hiển thị số thiếu theo size và lý do', (t) async {
+    await _wide(t);
+    final api = _FakeApi(
+      (path, body) => {
+        'outgoing': [
+          {
+            'code': 'CK-CN01-WEB-20261215-001',
+            'metadata_json':
+                '{"target_store_code":"CN02","target_device_code":"B"}',
+            'items_json': '[{"name":"Áo","size":"M","color":"Trắng","variant_id":"v1","quantity":3}]',
+            'received_counts': '[{"variant_id":"v1","quantity":2}]',
+            'receiver_name': 'Lan',
+            'receipt_reason': 'Rách bao',
+          },
+        ],
+      },
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebTransfersPage(api: api)),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('M/Trắng · Nhận 2/3 (thiếu 1)'), findsOneWidget);
+    expect(find.textContaining('Lan · Rách bao'), findsOneWidget);
+  });
+  testWidgets('May riêng báo tiền trả lại và khóa chuyển khoản dư', (t) async {
+    await _wide(t);
+    final api = _FakeApi(
+      (path, body) => {
+        'rows': path.contains('rules')
+            ? [
+                {
+                  'id': 'rule',
+                  'name': 'May',
+                  'config': {'base_fee': 0, 'rates': {}, 'options': {}},
+                },
+              ]
+            : [],
+      },
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WebTailoringPage(api: api, canSell: true, canCollect: true),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Nhận đơn may'));
+    await t.pumpAndSettle();
+    final paid = find.widgetWithText(TextField, 'Tiền cọc / đã thu');
+    await t.ensureVisible(paid);
+    await t.enterText(paid, '50000');
+    await t.pumpAndSettle();
+    expect(find.text('Tiền trả lại khách'), findsOneWidget);
+    await t.ensureVisible(find.text('Tiền mặt'));
+    await t.tap(find.text('Tiền mặt'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Chuyển khoản').last);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Tiền chuyển khoản vượt'), findsOneWidget);
+    expect(
+      t
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Lưu đơn'))
+          .onPressed,
+      isNull,
+    );
+  });
+
+  test('Số ngắn giữ loại, ngày, quầy và không làm mất mã cũ', () {
+    for (final e in {
+      'HD': 'Hóa đơn',
+      'DT': 'Phiếu đổi trả',
+      'MR': 'Đơn may',
+      'DH': 'Phiếu giữ hàng',
+      'CK': 'Chuyển kho',
+    }.entries) {
+      final ref = DocumentRef('${e.key}-CN01-A2-20261215-007');
+      expect(ref.title, '${e.value} #007');
+      expect(ref.context, '15/12/2026 · CN01 · Quầy A2');
+      expect(ref.matchesNumber('#7'), isTrue);
+      expect(ref.matchesNumber('${e.key}007'), isTrue);
+      expect(ref.matchesNumber('${e.key}008'), isFalse);
+    }
+    expect(DocumentRef.isNumberQuery('007'), isTrue);
+    expect(DocumentRef.isNumberQuery('#1007'), isTrue);
+    expect(DocumentRef.isNumberQuery('0987654321'), isFalse);
+    expect(
+      DocumentRef('DH-CN01-A2-20261215-007').matchesNumber('HD007'),
+      isFalse,
+    );
+    expect(DocumentRef('HD-CN02-WEB-20261215-1001').title, 'Hóa đơn #1001');
+    for (final code in [
+      'HD-01',
+      'HD-CN01-WEB-20260230-001',
+      'KH-CN01-A2-20261215-007',
+    ]) {
+      expect(DocumentRef(code).summary, code);
+    }
+  });
+  for (final width in [320.0, 390.0, 1280.0]) {
+    testWidgets('Hóa đơn và đổi trả trùng số trên màn $width px', (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width, 900);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const sale = {
+        'id': 'a',
+        'code': 'HD-CN01-A2-20261215-007',
+        'type': 'HD',
+        'issued_at': '2026-12-15T03:00:00Z',
+        'total': 125000,
+        'paid': 25000,
+        'outstanding': 0,
+      };
+      const exchange = {
+        'id': 'b',
+        'code': 'DT-CN01-WEB-20261215-007',
+        'type': 'DT',
+        'kind': 'exchange',
+        'issued_at': '2026-12-15T05:00:00Z',
+        'total': 0,
+        'metadata_json': '{"original_code":"HD-CN01-A2-20261215-007","returned_value":125000,"replacement_value":125000,"cash_due":0}',
+      };
+      final api = _FakeApi((path, body) {
+        final params = Uri.parse(path).queryParameters;
+        if (params.containsKey('id')) {
+          expect(params['id'], 'b');
+          return {
+            'document': exchange,
+            'returned_lines': [
+              {
+                'name': 'Áo cũ',
+                'size': 'M',
+                'color': 'Trắng',
+                'quantity': 1,
+                'credit': 125000,
+              },
+            ],
+            'lines': [
+              {
+                'name': 'Áo mới',
+                'size': 'L',
+                'color': 'Trắng',
+                'unit_price': 125000,
+                'quantity': 1,
+              },
+            ],
+          };
+        }
+        return {
+          'rows': [sale, exchange],
+        };
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WebInvoicesPage(
+              api: api,
+              canCollect: false,
+              canReturn: true,
+              canVoid: true,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), '#007');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+      expect(Uri.parse(api.calls.last.$1).queryParameters['search'], '#007');
+      expect(find.textContaining('Hóa đơn #007'), findsOneWidget);
+      expect(find.textContaining('Quầy A2'), findsOneWidget);
+      expect(find.textContaining('Quầy Web'), findsOneWidget);
+      expect(find.textContaining('Nợ 100.000'), findsNothing);
+      final row = find.textContaining('Phiếu đổi trả #007');
+      await t.ensureVisible(row);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      expect(find.text('DT-CN01-WEB-20261215-007'), findsOneWidget);
+      expect(find.byTooltip('Sao chép mã đầy đủ'), findsOneWidget);
+      expect(find.textContaining('Áo cũ'), findsOneWidget);
+      expect(find.textContaining('Áo mới'), findsOneWidget);
+      expect(find.text('Chênh lệch'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
   testWidgets(
     'Bán hàng Web: thêm hàng, giảm giá, bán nợ cần khách rồi thanh toán',
     (tester) async {
@@ -116,6 +361,7 @@ void main() {
       expect(sent['manual_discount'], 10000);
       expect(sent['received'], 200000);
       expect(sent['method'], 'cash');
+      expect(find.text('Hóa đơn #001'), findsOneWidget);
       expect(find.text('HD-CN01-WEB-20261206-001'), findsOneWidget);
       expect(find.textContaining('10.000'), findsWidgets);
       await tester.tap(find.text('Bán đơn mới'));
@@ -124,6 +370,95 @@ void main() {
         find.text('Bấm một sản phẩm trong danh sách để thêm vào giỏ.'),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'Thu nợ 320 px giữ nguyên khoản thu khi mất phản hồi và không đoán số dư',
+    (t) async {
+      t.view.physicalSize = const Size(320, 760);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final lost = Completer<Map<String, Object?>>();
+      final posts = <Map<String, Object?>>[];
+      final api = _FakeApi((path, body) {
+        if (body == null) {
+          return {
+            'rows': [
+              for (final i in [1, 2])
+                {
+                  'id': 'd$i',
+                  'code': 'HD-CN01-WEB-20261215-00$i',
+                  'issued_at': '2026-12-15T08:30:00Z',
+                  'total': 200000,
+                  'outstanding': 200000,
+                },
+            ],
+          };
+        }
+        posts.add(body);
+        if (posts.length == 1) return lost.future;
+        if (posts.length == 2) return {'ok': true, 'repeated': true};
+        return {...body, 'ok': true, 'repeated': true, 'remaining': 150000};
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showCollectDialog(
+                  context,
+                  OpsClient(api),
+                  'c1',
+                  'Khách QA',
+                ),
+                child: const Text('Mở'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('Mở'));
+      await t.pumpAndSettle();
+      final input = find.widgetWithText(TextField, 'Số tiền thu');
+      await t.enterText(input, '200001');
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Thu tiền'))
+            .onPressed,
+        isNull,
+      );
+      expect(find.textContaining('vượt mức'), findsOneWidget);
+      await t.enterText(input, '50000');
+      await t.pumpAndSettle();
+      expect(find.text('150.000 đ'), findsOneWidget);
+      final pay = find.text('Thu tiền');
+      await t.tap(pay);
+      await t.tap(pay);
+      await t.pump();
+      expect(posts, hasLength(1));
+      expect(t.widget<TextField>(input).enabled, isFalse);
+      lost.completeError(TimeoutException('QA'));
+      await t.pumpAndSettle();
+      final retry = find.text('Thử lại cùng khoản thu');
+      expect(retry, findsOneWidget);
+      expect(find.textContaining('Không thu lại'), findsOneWidget);
+      expect(t.widget<TextField>(input).enabled, isFalse);
+      await t.tap(retry);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Đã thu 50.000'), findsNothing);
+      await t.tap(retry);
+      await t.pumpAndSettle();
+      expect(posts, hasLength(3));
+      expect(posts.last, equals(posts.first));
+      expect(posts.last['amount'], 50000);
+      expect(posts.last['document_id'], 'd1');
+      expect(find.textContaining('Còn nợ 150.000'), findsOneWidget);
+      expect(find.text('Thu tiền'), findsNothing);
+      expect(retry, findsNothing);
+      expect(t.takeException(), isNull);
     },
   );
 
@@ -150,7 +485,7 @@ void main() {
         if (body != null) {
           expect(body['document_id'], 'd1');
           expect(body['amount'], 50000);
-          return {'ok': true, 'remaining': 150000};
+          return {...body, 'ok': true, 'remaining': 150000};
         }
         return {
           'rows': [
