@@ -36,6 +36,15 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(SyncStatusBar), findsOneWidget);
+    // Thanh nằm ngoài Scaffold: thiếu Material thì chữ bị cỡ 48, gạch vàng.
+    final label = tester.widget<RichText>(
+      find.descendant(
+        of: find.byType(SyncStatusBar),
+        matching: find.textContaining('thay đổi chờ gửi', findRichText: true),
+      ),
+    );
+    expect(label.text.style!.fontSize, lessThan(20));
+    expect(label.text.style!.decoration, isNot(TextDecoration.underline));
     final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
     nav.push(
       MaterialPageRoute<void>(

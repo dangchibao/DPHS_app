@@ -7,7 +7,7 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 
 ## 2. Đang làm dở
 **Đang bấm thử bản mới trên QA** (chạy `qa-web.ps1 -Rebuild` vì mã mới hơn bản dựng, tài khoản thử trong `artifacts/qa-web`). Đã đạt: điều chỉnh kho (chặn quá tồn, trừ đúng), gửi phiếu chuyển 3 size từ QA 1 sang QA 2. Đang dừng ở: cửa hàng QA 2 **nhận thiếu** phiếu #001 ngày 15/12 (đăng nhập bấm "Đổi cửa hàng"). Còn lại: đơn may có cọc, hai tab cùng bán, cỡ điện thoại.
-Đã sửa khi bấm thử: bảng chung cắt mất dòng khi nhiều mặt hàng, cột Tình trạng của phiếu chuyển bị khuất, bỏ dấu "→" vì phông không có.
+Đã sửa khi bấm thử: bảng chung cắt mất dòng khi nhiều mặt hàng, cột Tình trạng của phiếu chuyển bị khuất, bỏ dấu "→" vì phông không có. Ngày 20/12 (Windows): thanh đồng bộ thiếu `Material` nên chữ quá to, đã sửa trên nhánh `fix/sync-status-bar-text`.
 
 Đợt 15/12 (Codex làm, Claude chạy lại kiểm thử) đã xong ba phần:
 - Mã chứng từ và hóa đơn dễ đọc: [báo cáo](docs/phases/web-document-codes-20261215.md)

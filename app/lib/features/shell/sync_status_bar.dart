@@ -8,7 +8,8 @@ class SyncStatusBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sync = engine;
-    Widget content() => ColoredBox(
+    // Thanh nằm ngoài Scaffold nên cần Material để có kiểu chữ mặc định.
+    Widget content() => Material(
       color: const Color(0xffeaf1fb),
       child: SafeArea(
         top: false,
