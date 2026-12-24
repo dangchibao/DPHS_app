@@ -220,7 +220,7 @@ class _StockDialogState extends State<_StockDialog> {
   final reason = TextEditingController();
   final requestId = const Uuid().v7();
   final submission = PendingSubmission(WebOperation.stock);
-  bool busy = false;
+  bool busy = false, scanning = false;
   String error = '';
 
   @override
@@ -239,7 +239,7 @@ class _StockDialogState extends State<_StockDialog> {
   }
 
   Future<void> save() async {
-    if (busy) return;
+    if (busy || scanning) return;
     if (lines.isEmpty) {
       setState(() => error = 'Chọn ít nhất một mặt hàng.');
       return;
@@ -309,7 +309,7 @@ class _StockDialogState extends State<_StockDialog> {
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: busy ? null : save,
+          onPressed: busy || scanning ? null : save,
           child: Text(receipt ? 'Xác nhận nhập hàng' : 'Xác nhận điều chỉnh'),
         ),
       ],
@@ -326,7 +326,7 @@ class _StockDialogState extends State<_StockDialog> {
             ProductPicker(
               client: widget.client,
               path: '/web/stock',
-              groupSizes: true,
+              onScanning: (v) => setState(() => scanning = v),
               inCart: {for (final l in lines) "${l.row['id']}": 1},
               maxHeight: 200,
               hint: 'Tìm sản phẩm cần ${receipt ? 'nhập' : 'điều chỉnh'}',

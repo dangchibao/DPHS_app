@@ -498,6 +498,29 @@ void main() {
       },
     );
   }
+  for (final action in ['Hoàn tác thay đổi hàng', 'Bỏ khỏi giỏ', 'Bớt 1']) {
+    testWidgets('$action làm trống giỏ thì xóa tiền khách đưa', (t) async {
+      final api = CounterApi();
+      await mount(t, WebPosPage(api: api));
+      final field = find.widgetWithText(TextField, 'Khách đưa');
+      await scan(t, 'A');
+      await t.pumpAndSettle();
+      await t.enterText(field, '200000');
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(field).controller!.text, '200.000');
+      await t.tap(find.byTooltip(action));
+      await t.pumpAndSettle();
+      expect(find.text('Giỏ hàng (0)'), findsOneWidget);
+      expect(t.widget<TextField>(field).controller!.text, isEmpty);
+      expect(t.widget<TextField>(field).enabled, isFalse);
+      await scan(t, 'B');
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(field).controller!.text, '100.000');
+      expect(t.widget<TextField>(field).enabled, isTrue);
+      expect(api.orders, isEmpty);
+    });
+  }
+
   testWidgets('Bấm hai lần chỉ thu một lần, giỏ mới không mang tiền thừa', (
     t,
   ) async {

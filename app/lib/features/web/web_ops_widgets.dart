@@ -172,6 +172,10 @@ class MoneyField extends StatelessWidget {
   );
 }
 
+/// Một dòng cho mỗi size khi lập phiếu, bấm nhiều lần để thêm khi bán/giữ.
+/// Chuyển kho chỉ chọn một lần và phải còn hàng chưa giữ.
+enum SizePickMode { single, count, transfer }
+
 /// Chọn sản phẩm theo tên/mã/mã vạch từ kho của quầy trình duyệt.
 class ProductPicker extends StatefulWidget {
   const ProductPicker({
@@ -183,8 +187,7 @@ class ProductPicker extends StatefulWidget {
     this.onScanning,
     this.focusNode,
     this.inCart = const {},
-    this.groupSizes = false,
-    this.selling = false,
+    this.mode = SizePickMode.single,
     this.path = '/web/sell/products',
   });
   final OpsClient client;
@@ -194,7 +197,7 @@ class ProductPicker extends StatefulWidget {
   final ValueChanged<bool>? onScanning;
   final FocusNode? focusNode;
   final Map<String, int> inCart;
-  final bool groupSizes, selling;
+  final SizePickMode mode;
   @override
   State<ProductPicker> createState() => _ProductPickerState();
 }
@@ -296,12 +299,15 @@ class _ProductPickerState extends State<ProductPicker> {
 
   Widget sizeButton(Map<String, Object?> row, {required bool showPrice}) {
     final chosen = widget.inCart[row['id']] ?? 0;
+    final counted = widget.mode == SizePickMode.count;
     final left =
         intOf(row['device_quantity']) -
         intOf(row['reserved_quantity']) -
-        (widget.selling ? chosen : 0);
-    final blocked = widget.selling ? left <= 0 : chosen > 0;
-    final status = !widget.selling && chosen > 0
+        (counted ? chosen : 0);
+    final blocked =
+        (!counted && chosen > 0) ||
+        (widget.mode != SizePickMode.single && left <= 0);
+    final status = !counted && chosen > 0
         ? 'Đã chọn'
         : left > 0
         ? 'Còn $left'
@@ -373,7 +379,14 @@ class _ProductPickerState extends State<ProductPicker> {
         if (!mounted) return;
         final found = sortByNameVi(rowsOf(data));
         if (found.length == 1) {
-          widget.onPick(found.single);
+          final row = found.single;
+          final free =
+              intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
+          if (widget.mode != SizePickMode.single && free <= 0) {
+            error = "$code · Size ${row['size']} đã hết hàng tại quầy.";
+          } else {
+            widget.onPick(row);
+          }
         } else {
           error = found.isEmpty
               ? 'Không tìm thấy mã $code.'
@@ -443,51 +456,7 @@ class _ProductPickerState extends State<ProductPicker> {
                   style: TextStyle(color: AppColors.muted),
                 ),
               )
-            : widget.groupSizes
-            ? sizeGroups()
-            : ListView.separated(
-                shrinkWrap: true,
-                itemCount: rows.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (context, i) {
-                  final r = rows[i];
-                  final free =
-                      intOf(r['device_quantity']) -
-                      intOf(r['reserved_quantity']) -
-                      (widget.inCart[r['id']] ?? 0);
-                  return ListTile(
-                    dense: widget.focusNode == null,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: widget.focusNode == null ? 16 : 5,
-                      vertical: 4,
-                    ),
-                    title: Text(
-                      '${r['name']} · ${r['size']}/${r['color']}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      r['price'] == null
-                          ? '${r['sku']}'
-                          : '${r['sku']} · ${vnd(intOf(r['price']))}',
-                    ),
-                    trailing: StatusPill(
-                      free > 0
-                          ? 'Còn $free'
-                          : widget.inCart.containsKey(r['id'])
-                          ? 'Đã chọn hết'
-                          : 'Hết hàng',
-                      tone: free > 5
-                          ? Tone.success
-                          : free > 0
-                          ? Tone.warning
-                          : Tone.danger,
-                    ),
-                    onTap: busy || pending > 0 ? null : () => widget.onPick(r),
-                  );
-                },
-              ),
+            : sizeGroups(),
       ),
     ],
   );

@@ -242,7 +242,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   ];
   late final ruleId = '${widget.row?['id'] ?? const Uuid().v7()}';
   final requestId = const Uuid().v7();
-  bool busy = false;
+  bool busy = false, scanning = false;
   String error = '';
 
   @override
@@ -268,7 +268,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   }
 
   Future<void> save() async {
-    if (busy) return;
+    if (busy || scanning) return;
     var discount = 0;
     String? problem;
     if (name.text.trim().isEmpty) {
@@ -362,7 +362,7 @@ class _RuleEditorState extends State<_RuleEditor> {
         child: const Text('Hủy'),
       ),
       FilledButton(
-        onPressed: busy ? null : save,
+        onPressed: busy || scanning ? null : save,
         child: Text(kind == 'price_list' ? 'Lưu bảng giá' : 'Lưu khuyến mãi'),
       ),
     ],
@@ -385,7 +385,7 @@ class _RuleEditorState extends State<_RuleEditor> {
               ButtonSegment(value: 'promotion', label: Text('Khuyến mãi')),
             ],
             selected: {kind},
-            onSelectionChanged: busy
+            onSelectionChanged: busy || scanning
                 ? null
                 : (s) => setState(() => kind = s.first),
           )
@@ -500,7 +500,12 @@ class _RuleEditorState extends State<_RuleEditor> {
                     tooltip: 'Bỏ mặt hàng',
                     onPressed: busy
                         ? null
-                        : () => setState(() => lines.remove(l)),
+                        : () {
+                            setState(() => lines.remove(l));
+                            WidgetsBinding.instance.addPostFrameCallback(
+                              (_) => l.controller.dispose(),
+                            );
+                          },
                     icon: const Icon(Icons.close),
                   ),
                 ],
@@ -509,6 +514,8 @@ class _RuleEditorState extends State<_RuleEditor> {
           const SizedBox(height: 8),
           ProductPicker(
             client: widget.client,
+            onScanning: (v) => setState(() => scanning = v),
+            inCart: {for (final l in lines) l.variantId: 1},
             hint: 'Tìm mặt hàng để thêm vào bảng giá',
             maxHeight: 220,
             onPick: (p) {

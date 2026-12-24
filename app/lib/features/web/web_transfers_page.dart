@@ -245,6 +245,7 @@ class _SendDialogState extends State<_SendDialog> {
   final reason = TextEditingController();
   final requestId = const Uuid().v7();
   final submission = PendingSubmission(WebOperation.send);
+  bool scanning = false;
   String? targetDevice;
   bool busy = false;
   String error = '';
@@ -259,7 +260,7 @@ class _SendDialogState extends State<_SendDialog> {
   }
 
   Future<void> save() async {
-    if (busy) return;
+    if (busy || scanning) return;
     final target = widget.targets
         .where((t) => t['device_id'] == targetDevice)
         .firstOrNull;
@@ -326,7 +327,7 @@ class _SendDialogState extends State<_SendDialog> {
         child: const Text('Hủy'),
       ),
       FilledButton(
-        onPressed: busy ? null : save,
+        onPressed: busy || scanning ? null : save,
         child: const Text('Xác nhận chuyển kho'),
       ),
     ],
@@ -356,13 +357,21 @@ class _SendDialogState extends State<_SendDialog> {
         const SizedBox(height: 8),
         ProductPicker(
           client: widget.client,
-          path: '/web/sell/products',
+          mode: SizePickMode.transfer,
+          inCart: {for (final l in lines) "${l.row['id']}": 1},
+          onScanning: (v) => setState(() => scanning = v),
           maxHeight: 200,
           hint: 'Tìm sản phẩm cần chuyển',
           onPick: (r) {
             if (lines.any((l) => l.row['id'] == r['id'])) return;
-            if (lines.length >= 20) return;
-            setState(() => lines.add(_SendLine(r)));
+            if (lines.length >= 20) {
+              setState(() => error = 'Mỗi phiếu chuyển tối đa 20 mặt hàng.');
+              return;
+            }
+            setState(() {
+              error = '';
+              lines.add(_SendLine(r));
+            });
           },
         ),
         const SizedBox(height: 8),
@@ -391,7 +400,12 @@ class _SendDialogState extends State<_SendDialog> {
                   tooltip: 'Bỏ dòng',
                   onPressed: busy
                       ? null
-                      : () => setState(() => lines.remove(l)),
+                      : () {
+                          setState(() => lines.remove(l));
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => l.controller.dispose(),
+                          );
+                        },
                   icon: const Icon(Icons.close),
                 ),
               ],

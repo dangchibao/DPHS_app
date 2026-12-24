@@ -6,6 +6,7 @@ Cập nhật: 24/12/2026 · Codex · AI nào mở dự án cũng đọc tệp n�
 Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Bản 0.7.0+7, schema 30, nhánh `codex/web-counter-ux-20261224` từ main c24b18c.
 
 ## 2. Đang làm dở
+Đã thống nhất bảng chọn size ở 8 nghiệp vụ Web, giới hạn số còn giữ và chuyển. Khi giỏ trống, Web xóa tiền khách đưa. Đã thử lại trên trình duyệt và cập nhật bản QA cục bộ.
 Đã thêm hướng dẫn nhanh cho 27 mục, chuẩn hóa nút và nhập tiền Web. Đóng hộp thoại cũ khi hết phiên.
 Đã hoàn thành bảo vệ giao dịch Web khi mất phản hồi (LEVEL 3). Xem [kết quả](docs/phases/web-pwa-continued-20261224.md). Phiếu giữ đối chiếu người gửi, máy và nội dung. Thử lại cùng mã cho kho, giữ, may, thu nợ, đổi trả và quầy. Chỉ giữ bản gửi trong RAM.
 Đã hoàn thành đợt cải thiện thao tác Web PWA (LEVEL 3). Xem [kết quả và cách thử](docs/phases/web-counter-ux-20261224.md).
@@ -16,7 +17,6 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 - Ba tệp sinh tự động trong app/windows/flutter có trạng thái M từ đầu phiên do xuống dòng, không có diff nội dung và không thuộc đợt này.
 
 ## 3. Làm tiếp ngay
-0. Đồng bộ chọn size trên các màn còn dùng danh sách biến thể, kiểm tra giới hạn khi giữ và chuyển kho. Dựng lại Web và kiểm tra giao diện QA.
 1. Kiểm tra trên thiết bị thật và máy quét, máy in khi có thiết bị QA. Chưa nghiệm thu Safari và cài PWA trên điện thoại thật.
 2. Kiểm tra bàn phím số, nhập số đo thập phân và phụ thu nhiều yêu cầu khi dùng điện thoại thật. Các ca widget đã đạt, xem báo cáo.
 3. Kiểm tra bản sao lưu ngoài máy. Cần cho phép riêng trước khi triển khai. Khi triển khai phải cập nhật API cùng giao diện.
@@ -33,9 +33,9 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 |---|---|
 | Workers | TypeScript đạt, 217/217 kiểm thử, build dry-run đạt |
 | Định dạng API | Prettier đạt với --end-of-line auto trên Windows. Lệnh mặc định báo 113 tệp CRLF |
-| Flutter | analyze sạch, 92/92 kiểm thử Web. Chưa chạy toàn bộ native |
-| Web release | Đang dựng lại và kiểm gói ZIP sau thay đổi giao diện |
-| QA trình duyệt | Hai tab bán cùng size, cất và mở giỏ, 390 px, nhận thiếu 3/4, tất toán đơn may có cọc |
+| Flutter | analyze sạch, 97/97 kiểm thử Web. Chưa chạy toàn bộ native |
+| Web release | Đã dựng, xác minh 77 tệp trong ZIP, JS của QA khớp bản dựng. http://localhost:8097/ trả HTTP 200 |
+| QA trình duyệt | Hai tab bán cùng size, đổi giỏ, nhận thiếu 3/4, tất toán đơn may có cọc. Đã thử lại hoàn tác ở 390 px và phiếu nháp giữ 2 M, 1 L |
 | Kho trên bản Web mới | Đã ghi phiếu QA 2 giảm S từ 8 xuống 7 và tăng L từ 8 lên 9. Widget đã kiểm nhập nhiều size và chặn giảm quá tồn |
 
 ## 6. Mốc code

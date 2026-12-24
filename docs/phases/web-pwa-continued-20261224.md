@@ -26,8 +26,23 @@ Chọn **Hướng dẫn** ở góc trên bên phải. Trên điện thoại, ch�
 - Các nút xác nhận ghi rõ nghiệp vụ, chẳng hạn **Xác nhận chuyển kho**, **Xác nhận số thực nhận** và **Lưu bảng phụ thu**.
 - Khi hết phiên, màn hình đăng nhập không còn hộp thoại hay thông báo nổi của quầy cũ. Nếu phiên kết thúc lúc đang gửi hóa đơn, thông báo nhắc đối chiếu trước khi thu tiền.
 
+## Chọn size và kiểm tra tồn
+
+- Bán hàng, giữ hàng, đổi hàng, kho, chuyển kho, may riêng, in tem và bảng giá dùng chung bảng chọn size theo sản phẩm và màu. Nếu giá khác nhau, mỗi size hiện giá riêng.
+- Tại quầy và khi giữ hàng, bấm thêm từng chiếc đến khi hết số còn bán. Ví dụ quầy có 3 áo M và đã giữ 1 chiếc thì phiếu mới chọn được tối đa 2 chiếc. Khi chuyển kho, chọn mỗi size một lần rồi nhập số lượng có thể chuyển. Vẫn chọn được size đã hết khi nhập hàng, đặt may, in tem hoặc lập bảng giá.
+- Khi máy đang tra mã vừa quét, nút xác nhận ở quầy, kho, chuyển đi, giữ hàng, may riêng và bảng giá chờ đến khi có kết quả.
+- Hoàn tác, bớt một chiếc hoặc bỏ dòng khiến giỏ trống sẽ xóa tiền khách đưa. Ô tiền và nút **Vừa đủ** hoạt động lại khi có hàng. Món đầu của lượt tiếp theo tự điền số phải thu theo giỏ mới.
+
 ## Kiểm thử
 
 - API đạt 217/217 qua 55 tệp, gồm việc gửi lặp phiếu giữ khi hết hàng khả dụng, thay đổi người, máy, số lượng hoặc thời hạn, và phiếu cũ thiếu thông tin đối chiếu. TypeScript, Wrangler dry-run và Prettier với --end-of-line auto đều đạt.
 - Flutter analyze sạch. 63/63 bài kiểm thử thuộc năm tệp liên quan đến quầy, nghiệp vụ, thông báo, tài khoản và phiên đã đạt. Đã mô phỏng mất phản hồi, đối chiếu hóa đơn khi có phiếu chờ, từ chối đóng nhầm, thử lại đúng phiếu và giữ cảnh báo cho đến khi mọi giỏ đã xong. Phát hiện và sửa thông báo che nút thử lại khi từ trang Giữ hàng trở về quầy.
-- Toàn bộ 92/92 kiểm thử Web và phân tích Flutter đạt sau thay đổi giao diện. Kiểm thử mở trợ giúp ở 320 px, giới hạn thao tác theo vai trò, định dạng tiền và giá trị gửi đi. Đã tái hiện lỗi hộp thoại còn sau khi hết phiên và kiểm tra lại sau sửa.
+- Đã kiểm tra mở trợ giúp ở 320 px, giới hạn thao tác theo vai trò, định dạng tiền và giá trị gửi đi. Đã tái hiện lỗi hộp thoại còn sau khi hết phiên và kiểm tra lại sau sửa.
+- Ở 390 px, kiểm thử dùng API giả lập xác nhận size S đã giữ hết bị khóa, giữ được 2 áo M và 1 áo L, chuyển được 1 áo M và 1 áo L trên cùng phiếu chuyển. Nút tăng số lượng dừng ở mức còn bán.
+
+## Nghiệm thu bản đóng gói trên máy
+
+- Sau lần sửa cuối, Flutter analyze sạch và 97/97 kiểm thử Web đạt, gồm ba cách làm trống giỏ. Đã dựng Web release và đối chiếu SHA-256 cho 77 tệp theo danh mục trong gói `ngoc-thanh-web-0.7.0-preview.zip`. Mã `main.dart.js` đang phục vụ trên máy trùng bản dựng. Trang [thử cục bộ](http://localhost:8097/) trả HTTP 200.
+- Đã mở hướng dẫn ở chiều rộng 1280 và 390 px. Kiểm tra trên trình duyệt ở 390 px phát hiện tiền khách đưa vẫn còn khi hoàn tác món cuối. Sau sửa, chọn áo M giá 125.000 đ, chọn mệnh giá 200.000 đ, quầy báo trả 75.000 đ. Hoàn tác làm trống ô tiền và khóa thanh toán. Thêm áo thể dục size 10 giá 85.000 đ, quầy tự điền 85.000 đ và trả lại 0 đ. Không phát hành hóa đơn trong lần thử này.
+- Trên trình duyệt ở 1280 px, phiếu giữ nháp 2 áo M và 1 áo L làm số còn chọn được giảm từ 8 xuống 6 và 9 xuống 8. Trình duyệt phản hồi chậm lúc bấm Hủy lần đầu. Sau khi đóng phiếu đã kiểm tra danh sách vẫn trống.
+- Chưa xác minh hộp cảnh báo gốc của trình duyệt khi tải lại với giỏ đang mở. Cần thử trên điện thoại thật, Safari, máy quét mã và máy in. Chưa xác minh bản sao lưu ngoài máy. Chỉ dùng dữ liệu giả trên máy phát triển. Khi triển khai cần cập nhật cả API và Web trong cùng đợt.

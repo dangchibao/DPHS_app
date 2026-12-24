@@ -235,6 +235,8 @@ class _ReserveLine {
   _ReserveLine(this.row);
   final Map<String, Object?> row;
   int quantity = 1;
+  int get free =>
+      intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
 }
 
 class _ReserveDialog extends StatefulWidget {
@@ -250,6 +252,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
   final notes = TextEditingController();
   final requestId = const Uuid().v7();
   final submission = PendingSubmission(WebOperation.hold);
+  bool scanning = false;
   double hours = 24;
   bool busy = false;
   String error = '';
@@ -260,8 +263,29 @@ class _ReserveDialogState extends State<_ReserveDialog> {
     super.dispose();
   }
 
+  void addSize(Map<String, Object?> row) {
+    if (busy || submission.pending) return;
+    final existing = lines.where((l) => l.row['id'] == row['id']).firstOrNull;
+    final free =
+        intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
+    setState(() {
+      if ((existing?.quantity ?? 0) >= free ||
+          (existing != null && existing.quantity >= existing.free)) {
+        error = "Size ${row['size']} không còn đủ hàng để giữ thêm.";
+      } else if (existing != null) {
+        error = '';
+        existing.quantity++;
+      } else if (lines.length >= 20) {
+        error = 'Mỗi phiếu giữ tối đa 20 mặt hàng.';
+      } else {
+        error = '';
+        lines.add(_ReserveLine(row));
+      }
+    });
+  }
+
   Future<void> save() async {
-    if (busy) return;
+    if (busy || scanning) return;
     if (lines.isEmpty) {
       setState(() => error = 'Chọn hàng cần giữ.');
       return;
@@ -314,7 +338,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
         child: const Text('Hủy'),
       ),
       FilledButton(
-        onPressed: busy ? null : save,
+        onPressed: busy || scanning ? null : save,
         child: const Text('Giữ hàng'),
       ),
     ],
@@ -331,41 +355,44 @@ class _ReserveDialogState extends State<_ReserveDialog> {
         ProductPicker(
           client: widget.client,
           maxHeight: 180,
-          onPick: (r) {
-            final i = lines.indexWhere((l) => l.row['id'] == r['id']);
-            setState(() {
-              if (i >= 0) {
-                lines[i].quantity++;
-              } else {
-                lines.add(_ReserveLine(r));
-              }
-            });
-          },
+          mode: SizePickMode.count,
+          inCart: {for (final l in lines) "${l.row['id']}": l.quantity},
+          onScanning: (v) => setState(() => scanning = v),
+          onPick: addSize,
         ),
         for (final l in lines)
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
+          OperationRow(
             title: Text(
-              '${l.row['name']} · ${l.row['size']}/${l.row['color']}',
+              "${l.row['name']} · ${l.row['size']}/${l.row['color']}",
             ),
-            subtitle: Text(vnd(intOf(l.row['price']))),
+            subtitle: Text(
+              "${vnd(intOf(l.row['price']))} · Có thể giữ ${l.free}",
+            ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
+                  tooltip: 'Giảm số lượng',
                   onPressed: l.quantity > 1
-                      ? () => setState(() => l.quantity--)
+                      ? () => setState(() {
+                          l.quantity--;
+                          error = '';
+                        })
                       : null,
                   icon: const Icon(Icons.remove_circle_outline),
                 ),
                 Text('${l.quantity}'),
                 IconButton(
-                  onPressed: () => setState(() => l.quantity++),
+                  tooltip: 'Tăng số lượng',
+                  onPressed: l.quantity >= l.free ? null : () => addSize(l.row),
                   icon: const Icon(Icons.add_circle_outline),
                 ),
                 IconButton(
-                  onPressed: () => setState(() => lines.remove(l)),
+                  tooltip: 'Bỏ dòng',
+                  onPressed: () => setState(() {
+                    lines.remove(l);
+                    error = '';
+                  }),
                   icon: const Icon(Icons.close),
                 ),
               ],

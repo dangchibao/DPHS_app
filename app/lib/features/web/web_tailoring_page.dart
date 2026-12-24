@@ -469,6 +469,7 @@ class _TailorDialogState extends State<_TailorDialog> {
   final deposit = TextEditingController();
   final requestId = const Uuid().v7();
   final submission = PendingSubmission(WebOperation.tailor);
+  bool scanning = false;
   String method = 'cash', error = '';
   bool busy = true;
   late DateTime due = _todayVN().add(const Duration(days: 7));
@@ -536,7 +537,7 @@ class _TailorDialogState extends State<_TailorDialog> {
   bool get overpaidBank => method == 'bank' && excess > 0;
 
   Future<void> save() async {
-    if (busy || overpaidBank) return;
+    if (busy || scanning || overpaidBank) return;
     final m = <String, int>{};
     for (final e in _measurements.entries) {
       final v = _unit(controllers[e.key]!.text, e.key);
@@ -611,7 +612,9 @@ class _TailorDialogState extends State<_TailorDialog> {
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: busy || rule == null || overpaidBank ? null : save,
+          onPressed: busy || scanning || rule == null || overpaidBank
+              ? null
+              : save,
           child: const Text('Xác nhận đơn may'),
         ),
       ],
@@ -634,6 +637,8 @@ class _TailorDialogState extends State<_TailorDialog> {
                 ProductPicker(
                   client: widget.client,
                   maxHeight: 160,
+                  inCart: {for (final l in lines) "${l['id']}": 1},
+                  onScanning: (v) => setState(() => scanning = v),
                   onPick: (r) => setState(() {
                     if (lines.every((l) => l['id'] != r['id'])) {
                       lines.add(r);
@@ -642,10 +647,8 @@ class _TailorDialogState extends State<_TailorDialog> {
                   }),
                 ),
                 for (final l in lines)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('${l['name']} · ${l['color']}'),
+                  OperationRow(
+                    title: Text('${l['name']} · ${l['size']}/${l['color']}'),
                     subtitle: Text(
                       '${vnd(intOf(l['price']))} + phụ thu ${vnd(fee)}',
                     ),
@@ -670,7 +673,10 @@ class _TailorDialogState extends State<_TailorDialog> {
                           icon: const Icon(Icons.add_circle_outline),
                         ),
                         IconButton(
-                          onPressed: () => setState(() => lines.remove(l)),
+                          onPressed: () => setState(() {
+                            lines.remove(l);
+                            quantities.remove('${l['id']}');
+                          }),
                           icon: const Icon(Icons.close),
                         ),
                       ],

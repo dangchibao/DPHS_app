@@ -8,6 +8,7 @@ import 'package:ngoc_thanh_pos/features/web/web_invoices_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_ops_widgets.dart';
 import 'package:ngoc_thanh_pos/features/web/web_pos_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_returns_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_reservations_page.dart';
 
 import 'package:ngoc_thanh_pos/features/web/web_stock_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_transfers_page.dart';
@@ -43,6 +44,129 @@ Future<void> _wide(WidgetTester tester) async {
 }
 
 void main() {
+  for (final transfer in [false, true]) {
+    testWidgets(
+      'Chọn bảng size ${transfer ? "chuyển kho" : "giữ hàng"} ở 390 px tôn trọng số đang giữ',
+      (t) async {
+        await _wide(t);
+        t.view.physicalSize = const Size(390, 844);
+        final api = _FakeApi((path, body) {
+          if (path.startsWith('/web/sell/products')) {
+            return {
+              'rows': [
+                for (final size in ['S', 'M', 'L'])
+                  {
+                    'product_id': 'shirt',
+                    'id': size,
+                    'size': size,
+                    'color': 'Trắng',
+                    'sku': 'SH-$size',
+                    'name': 'Áo sơ mi trắng học sinh nam',
+                    'price': 125000,
+                    'device_quantity': 3,
+                    'reserved_quantity': size == 'S' ? 3 : 1,
+                  },
+              ],
+            };
+          }
+          if (path == '/web/transfers' && body == null) {
+            return {
+              'targets': [
+                {
+                  'store_id': 'qa2',
+                  'device_id': 'qa2-counter',
+                  'store_name': 'Cửa hàng QA',
+                  'store_code': '02',
+                  'device_name': 'Web',
+                  'device_code': 'W2',
+                },
+              ],
+            };
+          }
+          if (body != null) {
+            if (transfer) {
+              return {'id': body['id'], 'code': 'CK-QA', 'dispatched': true};
+            }
+            return {
+              'document_id': body['id'],
+              'code': 'DH-QA',
+              'expires_at': '2027-01-01T00:00:00Z',
+            };
+          }
+          return {'rows': []};
+        });
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: transfer
+                  ? WebTransfersPage(api: api)
+                  : WebReservationsPage(
+                      api: api,
+                      canSell: true,
+                      onDeliver: (_) {},
+                    ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        Future<void> press(Finder f) async {
+          await t.ensureVisible(f);
+          await t.pumpAndSettle();
+          await t.tap(f);
+          await t.pumpAndSettle();
+        }
+
+        await press(find.text(transfer ? 'Chuyển hàng đi' : 'Giữ hàng mới'));
+        if (transfer) {
+          await press(find.text('Nơi nhận').first);
+          await press(find.textContaining('Cửa hàng QA').last);
+        } else {
+          final name = find.widgetWithText(
+            TextField,
+            'Tên khách hàng (bắt buộc)',
+          );
+          await t.enterText(name, 'Khách thử');
+          await t.pump(const Duration(milliseconds: 500));
+          await t.pumpAndSettle();
+        }
+        Finder size(String n) => find.byKey(ValueKey('size-$n'));
+        expect(t.widget<OutlinedButton>(size('S')).onPressed, isNull);
+        await press(size('M'));
+        if (!transfer) await press(size('M'));
+        expect(t.widget<OutlinedButton>(size('M')).onPressed, isNull);
+        if (!transfer) {
+          expect(
+            t
+                .widget<IconButton>(
+                  find.widgetWithIcon(IconButton, Icons.add_circle_outline),
+                )
+                .onPressed,
+            isNull,
+          );
+        }
+        await press(size('L'));
+        if (transfer) {
+          final note = find.widgetWithText(TextField, 'Lý do chuyển');
+          await t.ensureVisible(note);
+          await t.enterText(note, 'QA hai size');
+        }
+        await press(
+          find.widgetWithText(
+            FilledButton,
+            transfer ? 'Xác nhận chuyển kho' : 'Giữ hàng',
+          ),
+        );
+        final post = api.calls.where((c) => c.$2 != null).single;
+        expect(post.$2!['items'], [
+          {'variant_id': 'M', 'quantity': transfer ? 1 : 2},
+          {'variant_id': 'L', 'quantity': 1},
+        ]);
+        expect(find.byType(OpsDialog), findsNothing);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'Tiền VND phân nhóm khi gõ, dán và sửa giữa chuỗi, số món vẫn là số nguyên',
     (t) async {
@@ -476,7 +600,8 @@ void main() {
       }
 
       await tap(find.text('Nhận đơn may'));
-      await tap(find.textContaining('Mẫu áo · M/Trắng'));
+      await tap(find.byKey(const ValueKey('size-v')));
+      expect(find.textContaining('Mẫu áo · M/Trắng'), findsOneWidget);
       final chest = find.widgetWithText(TextField, 'Ngực (cm)');
       await t.ensureVisible(chest);
       await t.enterText(chest, '82,1');

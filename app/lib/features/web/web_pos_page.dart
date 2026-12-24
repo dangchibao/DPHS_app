@@ -411,6 +411,7 @@ class _WebPosPageState extends State<WebPosPage> {
     error = '';
     pruneCombos();
     scheduleQuote();
+    if (cart.isEmpty) receivedTouched = false;
     syncReceived();
   }
 
@@ -1199,6 +1200,7 @@ class _WebPosPageState extends State<WebPosPage> {
             Expanded(
               child: MoneyField(
                 controller: received,
+                enabled: cart.isNotEmpty,
                 label: method == 'cash' ? 'Khách đưa' : 'Đã nhận',
                 onChanged: (_) => setState(() {
                   receivedTouched = true;
@@ -1208,7 +1210,7 @@ class _WebPosPageState extends State<WebPosPage> {
             ),
             const SizedBox(width: 8),
             OutlinedButton(
-              onPressed: pricing
+              onPressed: pricing || cart.isEmpty
                   ? null
                   : () => setState(() {
                       receivedTouched = false;
@@ -1386,8 +1388,7 @@ class _WebPosPageState extends State<WebPosPage> {
           ),
           child: ProductPicker(
             key: pickerKey,
-            groupSizes: true,
-            selling: true,
+            mode: SizePickMode.count,
             client: client,
             focusNode: scanFocus,
             inCart: {for (final line in cart) line.variantId: line.quantity},

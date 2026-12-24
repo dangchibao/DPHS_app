@@ -66,7 +66,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Tiểu học QA').last);
     await t.pumpAndSettle();
-    await t.tap(find.textContaining('Áo sơ mi trắng').first);
+    await t.tap(find.byKey(const ValueKey('size-shirt-m')));
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Giá riêng'), '115000');
     expect(
