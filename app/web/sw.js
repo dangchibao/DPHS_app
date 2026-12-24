@@ -1,7 +1,8 @@
 // Service worker tối giản cho Web PWA Ngọc Thanh.
 // Chỉ lưu trang báo mất mạng; không cache ứng dụng, dữ liệu hay API,
 // nên bản mới luôn được tải từ máy chủ và không có dữ liệu cũ.
-const CACHE = 'ngoc-thanh-offline-v1';
+const PREFIX = 'ngoc-thanh-offline-';
+const CACHE = PREFIX + 'v2';
 const OFFLINE_URL = 'offline.html';
 
 self.addEventListener('install', (event) => {
@@ -15,7 +16,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

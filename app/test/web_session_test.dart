@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ngoc_thanh_pos/core/app_version.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
 import 'package:ngoc_thanh_pos/core/auth/permissions.dart';
 import 'package:ngoc_thanh_pos/features/web/web_session.dart';
@@ -187,6 +188,7 @@ void main() {
       expect(find.text('Cài đặt kết nối'), findsNothing);
       await tester.tap(find.text('Hỗ trợ nâng cao'));
       await tester.pumpAndSettle();
+      expect(find.text('Phiên bản Web $appVersion'), findsOneWidget);
       await tester.ensureVisible(find.text('Cài đặt kết nối'));
       await tester.tap(find.text('Cài đặt kết nối'));
       await tester.pumpAndSettle();

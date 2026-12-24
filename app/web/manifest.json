@@ -8,7 +8,7 @@
     "display": "standalone",
     "background_color": "#f4f7fb",
     "theme_color": "#1763c0",
-    "description": "Quản lý và báo cáo đồng phục Ngọc Thanh khi có mạng.",
+    "description": "Bán hàng, quản lý kho, đơn may và công nợ của Đồng phục Ngọc Thanh.",
     "orientation": "any",
     "prefer_related_applications": false,
     "icons": [

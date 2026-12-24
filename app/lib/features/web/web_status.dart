@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_version.dart';
 import '../../core/web/browser.dart' as browser;
 
 /// Đọc phiên bản đang phát hành (version.json, không dùng cache).
@@ -18,9 +19,19 @@ Future<String?> loadDeployedVersion() async {
       .get(uri, headers: {'Cache-Control': 'no-cache'})
       .timeout(const Duration(seconds: 10));
   if (response.statusCode != 200) return null;
-  final data = jsonDecode(response.body);
-  if (data is! Map) return null;
-  return '${data['version']}+${data['build_number']}';
+  return deployedWebVersion(jsonDecode(response.body));
+}
+
+@visibleForTesting
+String? deployedWebVersion(Object? data) {
+  if (data is! Map || data['app_name'] != 'ngoc_thanh_pos') return null;
+  final version = data['version'];
+  final build = data['build_number'];
+  if (version is! String || !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
+    return null;
+  }
+  if (!RegExp(r'^\d+$').hasMatch('$build')) return null;
+  return '$version+$build';
 }
 
 /// Mỗi giỏ và hộp thoại tự đăng ký riêng, kể cả giỏ đang ẩn trong phiên.
@@ -92,7 +103,6 @@ class WebStatusFrame extends StatefulWidget {
 class _WebStatusFrameState extends State<WebStatusFrame>
     with WidgetsBindingObserver {
   late bool online = widget.initialOnline ?? browser.browserOnline();
-  String? runningVersion;
   bool updateAvailable = false;
   void Function()? stopListening;
   Timer? timer;
@@ -160,11 +170,8 @@ class _WebStatusFrameState extends State<WebStatusFrame>
     try {
       final version = await load();
       if (!mounted || version == null) return;
-      if (runningVersion == null) {
-        runningVersion = version;
-      } else if (version != runningVersion) {
-        setState(() => updateAvailable = true);
-      }
+      // Tệp JavaScript có thể cũ ngay lần mở đầu hoặc sau khi có mạng lại.
+      if (version != appVersion) setState(() => updateAvailable = true);
     } catch (_) {
       // Mất mạng hoặc máy chủ bận: thử lại ở lần kiểm sau.
     }

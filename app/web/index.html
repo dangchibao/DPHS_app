@@ -1,37 +1,14 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Quản lý và báo cáo đồng phục Ngọc Thanh khi có mạng.">
+  <meta name="description" content="Bán hàng, quản lý kho, đơn may và công nợ của Đồng phục Ngọc Thanh.">
   <meta name="theme-color" content="#1763c0">
 
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -44,16 +21,46 @@
 
   <title>Đồng phục Ngọc Thanh</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    #startup {
+      position: fixed; inset: 0; z-index: 100; display: grid; place-content: center;
+      background: #f3f6fa; color: #0f172a; padding: 24px;
+      font: 16px/1.5 "Segoe UI", system-ui, sans-serif; text-align: center;
+    }
+    #startup img { margin: 0 auto 16px; }
+    #startup strong { font-size: clamp(20px, 5vw, 28px); }
+    #startup p { margin: 8px auto 0; max-width: 360px; color: #475569; }
+    #startup button {
+      margin: 20px auto 0; padding: 12px 24px; border: 0; border-radius: 12px;
+      color: white; background: #1763c0; font: inherit; cursor: pointer;
+    }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <div id="startup" role="status">
+    <img width="72" height="72" src="icons/Icon-192.png" alt="">
+    <strong>Đồng phục Ngọc Thanh</strong>
+    <p id="startup-message">Đang mở cửa hàng…</p>
+    <button hidden type="button" id="startup-retry">Thử lại</button>
+    <noscript>Hãy bật JavaScript trong trình duyệt rồi mở lại trang.</noscript>
+  </div>
+  <script>
+    (() => {
+      const loading = document.getElementById('startup');
+      const retry = document.getElementById('startup-retry');
+      const showRetry = () => {
+        document.getElementById('startup-message').textContent =
+          'Trang chưa tải xong. Bạn có thể đợi thêm hoặc kiểm tra kết nối và thử lại.';
+        retry.hidden = false;
+      };
+      retry.addEventListener('click', () => location.reload());
+      const timer = setTimeout(showRetry, 15000);
+      window.addEventListener('flutter-first-frame', () => {
+        clearTimeout(timer);
+        loading.remove();
+      }, { once: true });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
   <script>
     // Chỉ để hiện trang "mất kết nối" khi mở PWA lúc không có mạng; không cache ứng dụng.

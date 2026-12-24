@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:ngoc_thanh_pos/core/app_version.dart';
 import 'package:ngoc_thanh_pos/core/friendly_error.dart';
 import 'package:ngoc_thanh_pos/features/web/web_status.dart';
 
@@ -40,8 +41,49 @@ void main() {
     expect(find.textContaining('Mất kết nối mạng'), findsNothing);
   });
 
+  test(
+    'Bỏ qua thông tin phát hành thiếu, sai định dạng hoặc của ứng dụng khác',
+    () {
+      const valid = {
+        'app_name': 'ngoc_thanh_pos',
+        'version': '0.7.1',
+        'build_number': '8',
+      };
+      expect(deployedWebVersion(valid), '0.7.1+8');
+      expect(deployedWebVersion({...valid, 'build_number': 8}), '0.7.1+8');
+      expect(deployedWebVersion({...valid, 'build_number': null}), isNull);
+      expect(deployedWebVersion({...valid, 'app_name': 'khac'}), isNull);
+      expect(deployedWebVersion({...valid, 'version': 'lỗi'}), isNull);
+      expect(deployedWebVersion({}), isNull);
+    },
+  );
+
+  testWidgets(
+    'Bản đang chạy cũ được nhận ra ngay lần kiểm tra thành công đầu tiên',
+    (t) async {
+      var checks = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: WebStatusFrame(
+            initialOnline: true,
+            connectivity: (_) => () {},
+            versionLoader: () async => ++checks == 1 ? null : '9.9.9+999',
+            checkEvery: const Duration(seconds: 5),
+            child: const SizedBox(),
+          ),
+        ),
+      );
+      await t.pump();
+      expect(find.text('Tải lại'), findsNothing);
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.text('Tải lại'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('Phát hiện phiên bản mới và tải lại', (tester) async {
-    var version = '0.7.0+7';
+    var version = appVersion;
     var reloaded = false;
     await tester.pumpWidget(
       MaterialApp(
@@ -59,7 +101,7 @@ void main() {
     expect(find.textContaining('phiên bản mới'), findsNothing);
     await tester.pump(const Duration(minutes: 1));
     expect(find.textContaining('phiên bản mới'), findsNothing);
-    version = '0.7.1+8';
+    version = '9.9.9+999';
     await tester.pump(const Duration(minutes: 1));
     await tester.pump();
     expect(find.textContaining('phiên bản mới'), findsOneWidget);
@@ -70,7 +112,7 @@ void main() {
   testWidgets(
     'Cập nhật chờ tất cả giỏ và phiếu hoàn tất, gỡ cảnh báo khi đóng phiên',
     (t) async {
-      var version = 'v1', attached = 0, reloaded = 0;
+      var version = appVersion, attached = 0, reloaded = 0;
       final state = ValueNotifier<int>(3);
       addTearDown(state.dispose);
       await t.pumpWidget(

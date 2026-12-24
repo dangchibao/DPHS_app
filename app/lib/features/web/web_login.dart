@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_version.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 
@@ -209,7 +210,12 @@ class _WebLoginViewState extends State<WebLoginView> {
             icon: Icon(support ? Icons.expand_less : Icons.expand_more),
             label: const Text('Hỗ trợ nâng cao'),
           ),
-          if (support)
+          if (support) ...[
+            const Text(
+              'Phiên bản Web $appVersion',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+              textAlign: TextAlign.center,
+            ),
             Align(
               alignment: Alignment.center,
               child: TextButton.icon(
@@ -218,6 +224,7 @@ class _WebLoginViewState extends State<WebLoginView> {
                 label: const Text('Cài đặt kết nối'),
               ),
             ),
+          ],
         ],
       ),
     );

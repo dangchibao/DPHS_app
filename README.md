@@ -2,6 +2,10 @@
 
 Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA hỗ trợ bán hàng, quản lý và báo cáo khi có mạng. Tiền nguyên VND, UI tiếng Việt.
 
+## Web 0.7.1+8 trên nhánh main
+
+Mở [Mo-Web-DPHS.cmd](Mo-Web-DPHS.cmd) bằng cách nhấp đúp trong thư mục dự án trên Windows. Web và API chạy trên máy này với hai cửa hàng mẫu. Khi máy chủ đã chạy, vào [Đồng phục Ngọc Thanh](http://localhost:8080/). Xem tài khoản thử trong tệp riêng `artifacts/qa-web/TAI-KHOAN-QA.txt`. Chọn **Hỗ trợ nâng cao** ở màn đăng nhập để xem phiên bản. Không dùng dữ liệu thật. Xem [cách mở lại và các bước thử](docs/phases/web-main-20261224.md).
+
 **24/12/2026 · [Thao tác quầy Web](docs/phases/web-counter-ux-20261224.md) · [Hướng dẫn nhanh và giao dịch chờ xác nhận](docs/phases/web-pwa-continued-20261224.md)**. Chọn **Hướng dẫn** hoặc dấu **?** ở cạnh tài khoản để xem cách dùng trang hiện tại. Nếu vừa gửi phiếu mà chưa có kết quả, giữ tab và thử lại cùng phiếu. Khi thấy **Đã lưu trên trình duyệt này**, bạn có thể đóng trình duyệt. Mở lại đúng địa chỉ trong cùng hồ sơ và đăng nhập đúng tài khoản, cửa hàng để [tiếp tục giỏ](docs/phases/web-cart-restore-20261224.md). Đăng xuất chủ động sẽ xóa các giỏ của quầy hiện tại.
 
 **15/12/2026 · [Bán đồng thời, kho, chuyển kho và may riêng trên Web](docs/phases/web-counter-ops-20261215.md)**. Đã kiểm tra bốn phiên cùng bán một size trên Worker cục bộ. Kho hiển thị tồn dự kiến sau điều chỉnh, phiếu chuyển ghi số thiếu theo size và đơn may hiển thị tiền trả lại. Dùng cùng phiên bản Worker và Web.
@@ -14,7 +18,7 @@ Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hà
 
 **13/12/2026 · [Đổi size, danh mục và nhật ký Web](docs/phases/web-ops-qa-20261213.md)** · [Hướng dẫn quầy Web](docs/phases/web-counter-20261213.md) · [Kế hoạch UI/UX](docs/phases/web-ux-plan-20261213.md) · [Các nghiệp vụ Web hiện có](docs/phases/web-operations-20261206.md)
 
-Quầy Web mới giữ giỏ khi chuyển trang trong phiên, nhận lần lượt các lượt quét và kiểm tra lại giá trước khi thu tiền. Nếu mất phản hồi sau khi gửi, giữ nguyên tab và chọn **Thử lại cùng đơn**. Bản đang kiểm thử cục bộ cần dùng cùng phiên bản Worker. Chưa triển khai lên Cloudflare.
+Quầy Web tự lưu giỏ trên trình duyệt, nhận lần lượt các lượt quét và kiểm tra lại giá trước khi thu tiền. Nếu mất phản hồi sau khi gửi, giữ nguyên tab và chọn **Thử lại cùng đơn**. Bản đang kiểm thử cục bộ cần dùng cùng phiên bản Worker. Chưa triển khai lên Cloudflare.
 
 Khi đổi size cùng mẫu, kiểm tra **Cách tính giá đổi** để giữ giá khách đã mua. Trước khi xác nhận, kiểm tra tiền thu thêm, tiền hoàn và công nợ. Nếu chưa nhận được phản hồi, chọn **Thử lại cùng phiếu** ngay trong tab đang mở.
 
