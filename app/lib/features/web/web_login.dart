@@ -36,7 +36,7 @@ class WebLoginView extends StatefulWidget {
 }
 
 class _WebLoginViewState extends State<WebLoginView> {
-  bool reveal = false;
+  bool reveal = false, support = false;
 
   Widget brand({required bool compact}) => Column(
     crossAxisAlignment: compact
@@ -198,18 +198,26 @@ class _WebLoginViewState extends State<WebLoginView> {
           BusyBar(widget.busy),
           const SizedBox(height: 8),
           const Text(
-            'Quên mật khẩu hoặc chưa có tài khoản: nhờ chủ cửa hàng hỗ trợ.',
+            'Nếu quên mật khẩu hoặc chưa có tài khoản, hãy nhờ chủ cửa hàng hỗ trợ.',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.muted, fontSize: 13),
           ),
-          Align(
-            alignment: Alignment.center,
-            child: TextButton.icon(
-              onPressed: widget.busy ? null : widget.onSettings,
-              icon: const Icon(Icons.settings_outlined, size: 18),
-              label: const Text('Cài đặt kết nối'),
-            ),
+          TextButton.icon(
+            onPressed: widget.busy
+                ? null
+                : () => setState(() => support = !support),
+            icon: Icon(support ? Icons.expand_less : Icons.expand_more),
+            label: const Text('Hỗ trợ nâng cao'),
           ),
+          if (support)
+            Align(
+              alignment: Alignment.center,
+              child: TextButton.icon(
+                onPressed: widget.busy ? null : widget.onSettings,
+                icon: const Icon(Icons.settings_outlined, size: 18),
+                label: const Text('Cài đặt kết nối'),
+              ),
+            ),
         ],
       ),
     );

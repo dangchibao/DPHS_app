@@ -118,6 +118,37 @@ export function limitedSearch(url: URL): string {
   return search;
 }
 
+// SQLite GLOB nhận nhóm ký tự Unicode. Dùng tham số bind và coi ký tự
+// đặc biệt người dùng gõ là văn bản để tìm không dấu trước khi giới hạn số dòng.
+const viLetters: Record<string, string> = {
+  a: "aàáảãạăằắẳẵặâầấẩẫậ",
+  e: "eèéẻẽẹêềếểễệ",
+  i: "iìíỉĩị",
+  o: "oòóỏõọôồốổỗộơờớởỡợ",
+  u: "uùúủũụưừứửữự",
+  y: "yỳýỷỹỵ",
+  d: "dđ",
+};
+function namePattern(term: string) {
+  const letters = term
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replaceAll("đ", "d");
+  return (
+    "*" +
+    Array.from(letters, (ch) => {
+      const set = viLetters[ch] ?? ch;
+      return set === "]"
+        ? "[]]"
+        : set === "^"
+          ? "^"
+          : "[" + set + (/[a-z]/.test(set) ? set.toUpperCase() : "") + "]";
+    }).join("") +
+    "*"
+  );
+}
+
 // Số ngắn chỉ để tra cứu. Giữ mọi kết quả trùng số ở các quầy và ngày khác nhau.
 export function documentSearch(url: URL) {
   const term = limitedSearch(url);
@@ -949,6 +980,48 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
   checkPermission(webActor.role, "sell", webActor.issued_role);
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
+  const customer = url.searchParams.get("customer_id");
+  const reorder = url.searchParams.get("reorder_id");
+  if (reorder) {
+    if (!customer) throw new ApiError(400, "Chọn khách hàng trước.");
+    // Chỉ sao chép số lượng. Giá và số còn bán lấy ở quầy hiện tại.
+    const lines = await db
+      .prepare(
+        `
+      SELECT v.id,v.sku,v.size,v.color,v.price,v.active,p.name,p.active product_active,
+        SUM(l.quantity) quantity,COALESCE(a.quantity,0) device_quantity,
+        (SELECT COALESCE(SUM(r.quantity),0) FROM reservation_lines r
+          WHERE r.store_id=?1 AND r.device_id=?2 AND r.variant_id=v.id AND r.expires_at>?3
+          AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=r.store_id AND e.document_id=r.document_id)) reserved_quantity
+      FROM documents d JOIN invoice_lines l ON l.store_id=d.store_id AND l.document_id=d.id
+      JOIN product_variants v ON v.id=l.variant_id JOIN products p ON p.id=v.product_id
+      LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?2 AND a.variant_id=v.id
+      WHERE d.store_id=?1 AND d.customer_id=?4 AND d.id=?5 AND d.type='HD'
+        AND NOT EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED')
+      GROUP BY v.id ORDER BY MIN(l.rowid) LIMIT 51`,
+      )
+      .bind(
+        actor.store_id,
+        actor.device_id,
+        new Date().toISOString(),
+        customer,
+        reorder,
+      )
+      .all<{ active: number; product_active: number; quantity: number }>();
+    if (!lines.results.length)
+      throw new ApiError(404, "Không tìm thấy hóa đơn còn hiệu lực của khách.");
+    if (
+      lines.results.length > 50 ||
+      lines.results.some(
+        (l) => l.quantity > 100000 || !l.active || !l.product_active,
+      )
+    )
+      throw new ApiError(
+        409,
+        "Đơn có hàng ngừng bán hoặc vượt giới hạn giỏ. Vui lòng chọn lại từng size.",
+      );
+    return Response.json({ rows: lines.results });
+  }
   const documentId = url.searchParams.get("id");
   if (documentId) {
     const doc = await db
@@ -1019,8 +1092,8 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       CASE WHEN d.type='DT' THEN json_extract(d.metadata_json,'$.void_original') END void_original,
       EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled
       FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
-      WHERE d.store_id=?1 AND d.type IN ('HD','DT')
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')))
+      WHERE d.store_id=?1 AND d.type IN ('HD','DT') AND (?7='' OR d.customer_id=?7)
+      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name GLOB ?6 OR c.phone LIKE ?3 ESCAPE '\\')))
       ${from ? "AND d.issued_at>=?4 AND d.issued_at<?5" : "AND ?4=?4 AND ?5=?5"}
       ORDER BY d.issued_at DESC LIMIT 100`,
     )
@@ -1030,6 +1103,8 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       search.pattern,
       from?.toISOString() ?? "",
       from ? new Date(from.getTime() + 86400000).toISOString() : "",
+      namePattern(search.text ?? ""),
+      customer ?? "",
     )
     .all();
   return Response.json({ rows: rows.results });
@@ -1206,7 +1281,7 @@ export async function webStock(
   const search = limitedSearch(url);
   const rows = await db
     .prepare(
-      `SELECT v.id,v.sku,v.barcode,v.price,v.size,v.color,v.unit,p.name,COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
+      `SELECT v.id,v.sku,v.barcode,v.price,v.size,v.color,v.unit,p.id product_id,p.name,COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
       COALESCE(s.low_stock_threshold,5) low_stock_threshold,
       (SELECT COALESCE(SUM(r.quantity),0) FROM reservation_lines r
         WHERE r.store_id=?1 AND r.device_id=?3 AND r.variant_id=v.id AND r.created_at<=?4 AND r.expires_at>?4
@@ -1355,13 +1430,27 @@ export async function webDebts(
       .all();
     return Response.json({ rows: rows.results });
   }
+  const search = limitedSearch(url);
+  const late = url.searchParams.get("late") === "1";
+  const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
   const rows = await db
     .prepare(
       `SELECT c.id,c.name,c.phone,SUM(r.amount) debt,MIN(NULLIF(r.due_date,'')) due_date
       FROM receivable_report_balances r JOIN customers c ON c.store_id=r.store_id AND c.id=r.customer_id
-      WHERE r.store_id=? AND r.amount>0 GROUP BY c.id ORDER BY debt DESC LIMIT 200`,
+      WHERE r.store_id=?1 AND r.amount>0 AND (?2='' OR c.name GLOB ?3 OR c.phone LIKE ?4 ESCAPE '\\')
+      GROUP BY c.id HAVING (?5='' OR MIN(NULLIF(r.due_date,'')) < ?5)
+      ORDER BY debt DESC,c.id LIMIT 201`,
     )
-    .bind(actor.store_id)
+    .bind(
+      actor.store_id,
+      search,
+      namePattern(search),
+      like(search),
+      late ? today : "",
+    )
     .all();
-  return Response.json({ rows: rows.results });
+  return Response.json({
+    rows: rows.results.slice(0, 200),
+    has_more: rows.results.length > 200,
+  });
 }

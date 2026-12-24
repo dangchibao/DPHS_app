@@ -90,7 +90,7 @@ void main() {
     await submit(tester);
     expect(api.calls, 1);
     expect(api.device, isNull, reason: 'Máy chủ tự nhận trình duyệt');
-    expect(find.text('Tổng quan'), findsWidgets);
+    expect(find.text('Bán hàng'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

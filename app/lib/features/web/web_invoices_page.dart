@@ -123,7 +123,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
     children: [
       PageHeader(
         title: 'Hóa đơn',
-        subtitle: 'Gõ #007 để tìm theo số, HD007 cho hóa đơn hoặc DT007 cho phiếu đổi trả.',
+        subtitle: 'Nhập số phiếu, tên khách không dấu hoặc số điện thoại. Chọn ngày nếu trùng số.',
         actions: [
           OutlinedButton.icon(
             onPressed: busy ? null : load,

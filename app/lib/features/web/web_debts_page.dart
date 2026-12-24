@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
@@ -21,7 +23,28 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
   List<Map<String, Object?>> rows = [];
   bool busy = false;
   String error = '', filter = '';
-  bool lateOnly = false;
+  bool lateOnly = false, hasMore = false;
+  Timer? debounce;
+  int ticket = 0;
+
+  @override
+  void dispose() {
+    debounce?.cancel();
+    super.dispose();
+  }
+
+  void search(String value) {
+    filter = value.trim();
+    ticket++;
+    debounce?.cancel();
+    setState(() {
+      rows = [];
+      busy = true;
+      hasMore = false;
+      error = '';
+    });
+    debounce = Timer(const Duration(milliseconds: 300), load);
+  }
 
   @override
   void initState() {
@@ -30,17 +53,27 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
   }
 
   Future<void> load() async {
+    debounce?.cancel();
+    final mine = ++ticket;
     setState(() {
       busy = true;
       error = '';
     });
     try {
-      final data = await client.get('/web/debts');
-      if (mounted) setState(() => rows = rowsOf(data));
+      final data = await client.get('/web/debts', {
+        if (filter.isNotEmpty) 'search': filter,
+        if (lateOnly) 'late': '1',
+      });
+      if (mounted && mine == ticket) {
+        setState(() {
+          rows = rowsOf(data);
+          hasMore = data['has_more'] == true;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (mounted && mine == ticket) setState(() => error = friendlyError(e));
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && mine == ticket) setState(() => busy = false);
     }
   }
 
@@ -51,16 +84,7 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
         .add(const Duration(hours: 7))
         .toIso8601String()
         .substring(0, 10);
-    bool late(Map<String, Object?> r) =>
-        '${r['due_date'] ?? ''}'.isNotEmpty &&
-        '${r['due_date']}'.compareTo(today) < 0;
-    final shown = rows
-        .where(
-          (r) =>
-              (!lateOnly || late(r)) &&
-              foldVi('${r['name']} ${r['phone']}').contains(foldVi(filter)),
-        )
-        .toList();
+    final shown = rows;
     final total = shown.fold<int>(0, (n, r) => n + intOf(r['debt']));
     return PageBody(
       children: [
@@ -92,7 +116,8 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
         SectionCard(
           child: SearchBox(
             hint: 'Tìm theo tên hoặc số điện thoại',
-            onChanged: (v) => setState(() => filter = v.trim()),
+            onChanged: search,
+            onSubmitted: (_) => load(),
           ),
         ),
         const SizedBox(height: Gap.md),
@@ -101,19 +126,24 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
           child: FilterChip(
             label: const Text('Khách có nợ quá hạn'),
             selected: lateOnly,
-            onSelected: (v) => setState(() => lateOnly = v),
+            onSelected: (v) {
+              lateOnly = v;
+              rows = [];
+              hasMore = false;
+              load();
+            },
           ),
         ),
-        if (rows.length == 200)
+        if (hasMore)
           const InlineMessage(
-            'Danh sách hiển thị tối đa 200 khách có dư nợ cao nhất.',
+            'Đang hiện 200 khách có dư nợ cao nhất trong kết quả. Nhập thêm tên hoặc số điện thoại để tìm chính xác.',
           ),
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)
           EmptyState(
             icon: Icons.check_circle_outline,
-            title: rows.isEmpty
+            title: filter.isEmpty && !lateOnly
                 ? 'Không có khách nào còn nợ'
                 : 'Không có khách phù hợp',
           )
@@ -237,7 +267,9 @@ class _CollectDialogState extends State<_CollectDialog> {
           if (widget.onlyDocument == null || d['id'] == widget.onlyDocument) d,
       ];
       selected = docs.firstOrNull?['id'] as String?;
-      amount.text = docs.isEmpty ? '' : '${docs.first['outstanding']}';
+      amount.text = docs.isEmpty
+          ? ''
+          : groupedVnd(intOf(docs.first['outstanding']));
     } catch (e) {
       error = friendlyError(e);
     } finally {
@@ -363,7 +395,7 @@ class _CollectDialogState extends State<_CollectDialog> {
                     ? null
                     : () => setState(() {
                         selected = '${d['id']}';
-                        amount.text = '${d['outstanding']}';
+                        amount.text = groupedVnd(intOf(d['outstanding']));
                       }),
                 title: Text(
                   '${DocumentRef(d['code']).title} · còn nợ ${vnd(intOf(d['outstanding']))}',
@@ -379,6 +411,7 @@ class _CollectDialogState extends State<_CollectDialog> {
             LayoutBuilder(
               builder: (context, box) {
                 final input = MoneyField(
+                  groupDigits: true,
                   controller: amount,
                   enabled: !locked,
                   label: 'Số tiền thu',

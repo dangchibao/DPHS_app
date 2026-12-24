@@ -79,14 +79,16 @@ void main() {
     tester,
   ) async {
     final api = await _login(tester, 'accountant');
+    await tester.tap(find.text('HÀNG HÓA'));
+    await tester.pumpAndSettle();
     for (final visible in [
       'Tổng quan',
-      'Kinh doanh'.toUpperCase(),
+      'BÁN HÀNG',
       'Báo cáo',
       'Kho hàng',
       'Công nợ',
       'May riêng',
-      'Nhân sự'.toUpperCase(),
+      'HÀNG HÓA',
       'Lương',
     ]) {
       expect(find.text(visible), findsWidgets, reason: visible);
@@ -121,7 +123,9 @@ void main() {
     // Tên đăng nhập được nhớ, mật khẩu thì không.
     expect(
       tester
-          .widget<TextField>(find.widgetWithText(TextField, 'Email hoặc tên đăng nhập'))
+          .widget<TextField>(
+            find.widgetWithText(TextField, 'Email hoặc tên đăng nhập'),
+          )
           .controller!
           .text,
       'nguoi.thu',
@@ -130,13 +134,18 @@ void main() {
 
   testWidgets('Chủ thấy đủ nhóm hệ thống, ẩn nhắc nhở được', (tester) async {
     await _login(tester, 'owner');
+    expect(find.text('Nhân viên'), findsNothing);
+    for (final group in ['HÀNG HÓA', 'QUẢN LÝ', 'CÀI ĐẶT']) {
+      await tester.tap(find.text(group));
+      await tester.pumpAndSettle();
+    }
     for (final visible in [
       'Sản phẩm',
       'Nhân viên',
       'Cửa hàng và máy',
       'Nhật ký hoạt động',
       'Giới hạn sử dụng',
-      'Hệ thống'.toUpperCase(),
+      'Cài đặt'.toUpperCase(),
     ]) {
       expect(find.text(visible), findsWidgets, reason: visible);
     }

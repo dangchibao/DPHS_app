@@ -32,6 +32,8 @@ RowData item(String code) => {
 class CounterApi extends CloudApi {
   CounterApi() : super('https://fixture.test');
   final searches = <String>[];
+  List<RowData>? variants;
+  bool allowReorder = false;
   final orders = <RowData>[];
   final price = Completer<RowData>();
   final slowScan = Completer<void>();
@@ -83,7 +85,39 @@ class CounterApi extends CloudApi {
         if (slow) await slowScan.future;
       }
       return {
-        'rows': [item(code.isEmpty ? 'A' : code)],
+        'rows': variants ?? [item(code.isEmpty ? 'A' : code)],
+      };
+    }
+    if (uri.path == '/web/customers') {
+      return {
+        'rows': [
+          {'id': 'customer', 'name': 'Khách QA', 'phone': '0888'},
+        ],
+      };
+    }
+    if (uri.path == '/web/invoices' &&
+        uri.queryParameters['customer_id'] == 'customer') {
+      if (uri.queryParameters['reorder_id'] == 'invoice') {
+        return {
+          'rows': [
+            {
+              ...item('A'),
+              'quantity': 1,
+              'device_quantity': allowReorder ? 1 : 0,
+            },
+          ],
+        };
+      }
+      return {
+        'rows': [
+          {
+            'id': 'invoice',
+            'code': 'HD-QA',
+            'type': 'HD',
+            'total': 90000,
+            'issued_at': '2026-12-01T00:00:00Z',
+          },
+        ],
       };
     }
     if (uri.path == '/web/rules' && promo) {
@@ -179,10 +213,14 @@ void main() {
             .map((d) => d.label),
         [...spec.value, 'Menu'],
       );
+      expect(
+        t.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        0,
+      );
       if (spec.key == 'cashier') {
         await t.tap(find.byType(NavigationDestination).first);
         await t.pumpAndSettle();
-        await t.tap(find.textContaining('Áo A').first);
+        await t.tap(find.byKey(const ValueKey('size-A')));
         await t.pumpAndSettle();
         t.view.physicalSize = const Size(1280, 800);
         await t.pumpAndSettle();
@@ -263,13 +301,157 @@ void main() {
       expect(find.text('MR-C'), findsOneWidget);
     },
   );
+  testWidgets(
+    'Gom đúng mã và màu, khóa size đã hết hoặc đang giữ, tiền nhanh về đúng số nguyên',
+    (t) async {
+      final api = CounterApi()
+        ..variants = [
+          {
+            ...item('A'),
+            'product_id': 'p',
+            'device_quantity': 2,
+            'reserved_quantity': 1,
+          },
+          {
+            ...item('A'),
+            'product_id': 'p',
+            'id': 'B',
+            'size': 'L',
+            'device_quantity': 1,
+            'reserved_quantity': 1,
+            'price': 120000,
+          },
+          {...item('A'), 'product_id': 'p', 'id': 'C', 'color': 'Đỏ'},
+          {...item('A'), 'product_id': 'other', 'id': 'D'},
+        ];
+      await mount(t, WebPosPage(api: api));
+      expect(find.text('Áo A · Trắng'), findsNWidgets(2));
+      expect(find.text('Áo A · Đỏ'), findsOneWidget);
+      Finder size(String id) => find.byKey(ValueKey('size-$id'));
+      expect(t.widget<OutlinedButton>(size('B')).onPressed, isNull);
+      await t.tap(size('A'));
+      await t.pumpAndSettle();
+      expect(t.widget<OutlinedButton>(size('A')).onPressed, isNull);
+      expect(
+        t
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.add_circle_outline),
+            )
+            .onPressed,
+        isNull,
+      );
+      await t.tap(find.text('200.000'));
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<TextField>(find.widgetWithText(TextField, 'Khách đưa'))
+            .controller!
+            .text,
+        '200.000',
+      );
+      await t.tap(find.textContaining('Thanh toán 100.000'));
+      await t.pumpAndSettle();
+      expect(api.orders.single['received'], 200000);
+      expect(api.orders.single['items'], [
+        {'variant_id': 'A', 'quantity': 1},
+      ]);
+    },
+  );
+
+  testWidgets('Cất giỏ, đổi khách và tính lại giá trước khi thu tiền', (
+    t,
+  ) async {
+    final api = CounterApi();
+    await mount(t, WebPosPage(api: api));
+    await scan(t, 'A');
+    await t.pumpAndSettle();
+    await t.tap(find.text('200.000'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cất giỏ'));
+    await t.pumpAndSettle();
+    expect(find.text('Giỏ hàng (0)'), findsOneWidget);
+    await scan(t, 'B');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Giỏ tạm (1)'));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Giỏ 1 · Khách lẻ'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 600));
+    expect(api.quotes, 1);
+    expect(api.orders, isEmpty);
+    api.price.complete({
+      'quote': {'subtotal': 100000, 'total': 100000},
+    });
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Thanh toán 100.000'));
+    await t.pumpAndSettle();
+    expect(api.orders.single['items'], [
+      {'variant_id': 'A', 'quantity': 1},
+    ]);
+    expect(api.orders.single['received'], 200000);
+    await t.tap(find.text('Bán đơn mới'));
+    await t.pumpAndSettle();
+    expect(find.text('Giỏ tạm (1)'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Mua lại kiểm tồn, báo giá mới và hoàn tác trước khi thanh toán',
+    (t) async {
+      final api = CounterApi();
+      await mount(t, WebPosPage(api: api));
+      await t.tap(find.text('Thêm khách hàng'));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.widgetWithText(TextField, 'Tên khách hàng (tùy chọn)'),
+        'Khách QA',
+      );
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Chọn'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Lịch sử mua'));
+      await t.pumpAndSettle();
+      expect(find.text('HD-QA'), findsOneWidget);
+      await t.tap(find.text('Mua lại'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('không đủ hàng'), findsOneWidget);
+      api.allowReorder = true;
+      api.price.complete({
+        'quote': {'subtotal': 100000, 'total': 100000},
+      });
+      await t.tap(find.text('Mua lại'));
+      await t.pumpAndSettle();
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Thanh toán 100.000'), findsOneWidget);
+      await t.tap(find.byTooltip('Hoàn tác thay đổi hàng'));
+      await t.pumpAndSettle();
+      expect(find.text('Giỏ hàng (0)'), findsOneWidget);
+      expect(api.orders, isEmpty);
+    },
+  );
+
+  testWidgets('Mở gợi ý size tại quầy trên màn hình nhỏ không làm mất giỏ', (
+    t,
+  ) async {
+    await mount(t, WebPosPage(api: CounterApi()), width: 320, height: 700);
+    await t.tap(find.byKey(const ValueKey('size-A')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Gợi ý size'));
+    await t.pumpAndSettle();
+    expect(find.text('Chưa có bảng size'), findsOneWidget);
+    await t.tap(find.byType(CloseButton));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Xem giỏ · 1 món'), findsOneWidget);
+  });
+
   setUpAll(() async {
     if (shots.enabled) await shots.loadFonts();
   });
   testWidgets('Mất phản hồi chỉ thử lại cùng mã và cùng nội dung', (t) async {
     final api = CounterApi()..retry = true;
     await mount(t, WebPosPage(api: api));
-    await t.tap(find.textContaining('Áo A').first);
+    await t.tap(find.byKey(const ValueKey('size-A')));
     await t.pumpAndSettle();
     await t.tap(find.textContaining('Thanh toán 100.000'));
     await t.pumpAndSettle();
@@ -334,7 +516,8 @@ void main() {
     await t.pumpAndSettle();
     await scan(t, 'B');
     await t.pumpAndSettle();
-    expect(find.text('Trả lại khách'), findsNothing);
+    expect(find.text('Trả lại khách'), findsOneWidget);
+    expect(find.text('50.000 đ'), findsNothing);
     await t.tap(pay);
     await t.pumpAndSettle();
     expect(api.orders, hasLength(2));
@@ -346,7 +529,7 @@ void main() {
   ) async {
     final api = CounterApi()..changed = true;
     await mount(t, WebPosPage(api: api));
-    await t.tap(find.textContaining('Áo A').first);
+    await t.tap(find.byKey(const ValueKey('size-A')));
     await t.pumpAndSettle();
     await t.tap(find.textContaining('Thanh toán 100.000'));
     await t.pumpAndSettle();
@@ -363,7 +546,7 @@ void main() {
   testWidgets('Không ghi nợ khi thu ngân quay lại bước xác nhận', (t) async {
     final api = CounterApi();
     await mount(t, WebPosPage(api: api));
-    await t.tap(find.textContaining('Áo A').first);
+    await t.tap(find.byKey(const ValueKey('size-A')));
     await t.pumpAndSettle();
     await t.tap(find.text('Thêm khách hàng'));
     await t.pumpAndSettle();
@@ -449,7 +632,7 @@ void main() {
         width: width.toDouble(),
         height: 760,
       );
-      await t.tap(find.textContaining('Áo A').first);
+      await t.tap(find.byKey(const ValueKey('size-A')));
       await t.pumpAndSettle();
       if (shots.enabled && width == 390) {
         await shots.shot(t, 'ux13_products_390');
@@ -526,7 +709,7 @@ void main() {
   ) async {
     final api = CounterApi()..promo = true;
     await mount(t, WebPosPage(api: api));
-    await t.tap(find.textContaining('Áo A').first);
+    await t.tap(find.byKey(const ValueKey('size-A')));
     await t.pumpAndSettle();
     {
       await t.tap(find.text('Ưu đãi'));
@@ -574,7 +757,7 @@ void main() {
     }
 
     await open('Bán hàng');
-    await t.tap(find.textContaining('Áo A').first);
+    await t.tap(find.byKey(const ValueKey('size-A')));
     await t.pumpAndSettle();
     await open('Hóa đơn');
     await open('Bán hàng');

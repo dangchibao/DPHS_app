@@ -13,6 +13,7 @@ import '../settings/bank_account_page.dart' show BankTransferDetails;
 import 'web_combos_page.dart';
 import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
+import 'web_sizes_page.dart';
 
 class _CartLine {
   _CartLine(this.row, this.quantity);
@@ -23,6 +24,26 @@ class _CartLine {
   int get free =>
       intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
 }
+
+// Giỏ tạm chỉ thuộc phiên bán hiện tại. Không lưu thông tin khách trên máy,
+// không đặt giữ tồn và không cất đơn chưa rõ kết quả thanh toán.
+typedef _Draft = ({
+  String id,
+  String label,
+  List<_CartLine> lines,
+  List<ComboChoice> combos,
+  CustomerChoice customer,
+  String mode,
+  Map<String, Object?>? student,
+  String? school,
+  String? priceList,
+  String? promotion,
+  String voucher,
+  String discount,
+  String method,
+  String received,
+  bool touched,
+});
 
 /// Bán hàng tại quầy trên Web: chọn hàng, khách, giảm giá, thu tiền, in hóa đơn.
 /// Nếu có [reservationId] thì đây là giao hàng đã giữ cho khách.
@@ -45,6 +66,27 @@ class WebPosPage extends StatefulWidget {
 class _WebPosPageState extends State<WebPosPage> {
   late final client = OpsClient(widget.api);
   final cart = <_CartLine>[];
+  final drafts = <_Draft>[];
+  List<_CartLine>? previousLines;
+  List<ComboChoice> previousCombos = [];
+
+  void rememberItems() {
+    previousLines = [for (final l in cart) _CartLine(l.row, l.quantity)];
+    previousCombos = List.of(comboGroups);
+  }
+
+  void undoItems() => setState(() {
+    cart
+      ..clear()
+      ..addAll(previousLines!);
+    comboGroups
+      ..clear()
+      ..addAll(previousCombos);
+    previousLines = null;
+    previousCombos = [];
+    cartChanged();
+  });
+  int draftNumber = 0;
   final customer = CustomerChoice();
   final discount = TextEditingController();
   final received = TextEditingController();
@@ -57,6 +99,7 @@ class _WebPosPageState extends State<WebPosPage> {
   bool showCart = false,
       scanning = false,
       showCustomer = false,
+      showSchools = false,
       showRules = false;
   Map<String, Object?>? retryBody;
   String? reservationCode;
@@ -193,6 +236,7 @@ class _WebPosPageState extends State<WebPosPage> {
     if (choice == null || !mounted) return;
     setState(() {
       error = '';
+      rememberItems();
       for (var i = 0; i < choice.picks.length; i++) {
         final row = choice.picks[i];
         final at = cart.indexWhere((l) => l.variantId == '${row['id']}');
@@ -208,6 +252,7 @@ class _WebPosPageState extends State<WebPosPage> {
   }
 
   void removeCombo(ComboChoice group) => setState(() {
+    rememberItems();
     comboGroups.remove(group);
     for (var i = 0; i < group.picks.length; i++) {
       final at = cart.indexWhere(
@@ -356,7 +401,7 @@ class _WebPosPageState extends State<WebPosPage> {
   int get change => receivedValue > total ? receivedValue - total : 0;
 
   void syncReceived() {
-    if (!receivedTouched) received.text = total == 0 ? '' : '$total';
+    if (!receivedTouched) received.text = total == 0 ? '' : groupedVnd(total);
   }
 
   /// Giỏ hoặc ưu đãi đổi: tính lại tổng ở máy chủ (khuyến mãi/bảng giá).
@@ -370,8 +415,18 @@ class _WebPosPageState extends State<WebPosPage> {
   void add(Map<String, Object?> row) {
     if (locked) return;
     final i = cart.indexWhere((l) => l.variantId == '${row['id']}');
+    final available =
+        intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
+    if (available <= (i >= 0 ? cart[i].quantity : 0)) {
+      setState(
+        () => error =
+            "${row['name']} · size ${row['size']} không còn đủ hàng tại quầy.",
+      );
+      return;
+    }
     setState(() {
       error = '';
+      rememberItems();
       if (i >= 0) {
         cart[i].quantity++;
       } else {
@@ -382,6 +437,7 @@ class _WebPosPageState extends State<WebPosPage> {
   }
 
   void setQuantity(_CartLine line, int value) => setState(() {
+    rememberItems();
     if (value <= 0) {
       cart.remove(line);
     } else {
@@ -394,12 +450,14 @@ class _WebPosPageState extends State<WebPosPage> {
     if (busy || scanning) return;
     if (retryBody != null) return submit(retryBody!);
     if (receivedValue > maxVnd ||
-        (received.text.isNotEmpty && int.tryParse(received.text) == null)) {
+        (received.text.isNotEmpty &&
+            int.tryParse(received.text.replaceAll('.', '')) == null)) {
       setState(() => error = 'Số tiền nhận không hợp lệ.');
       return;
     }
     if (discount.text.isNotEmpty &&
-        (int.tryParse(discount.text) == null || discountValue > maxVnd)) {
+        (int.tryParse(discount.text.replaceAll('.', '')) == null ||
+            discountValue > maxVnd)) {
       setState(() => error = 'Giảm giá không hợp lệ.');
       return;
     }
@@ -575,6 +633,8 @@ class _WebPosPageState extends State<WebPosPage> {
   }
 
   void resetSale() {
+    previousLines = null;
+    previousCombos = [];
     cart.clear();
     comboGroups.clear();
     discount.clear();
@@ -589,7 +649,7 @@ class _WebPosPageState extends State<WebPosPage> {
     scheduleQuote();
     error = '';
     retryBody = null;
-    receivedTouched = showCart = showCustomer = showRules = false;
+    receivedTouched = showCart = showCustomer = showRules = showSchools = false;
     method = 'cash';
     customer
       ..id = null
@@ -599,6 +659,101 @@ class _WebPosPageState extends State<WebPosPage> {
     requestId = const Uuid().v7();
     pickerKey = UniqueKey();
   }
+
+  void switchCart([_Draft? target]) {
+    if (locked || scanning || widget.reservationId != null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      if (cart.isNotEmpty ||
+          !customer.isEmpty ||
+          customer.phone.isNotEmpty ||
+          schoolSale ||
+          discount.text.isNotEmpty ||
+          receivedTouched ||
+          priceListId != null ||
+          promotionId != null) {
+        final name = switch (saleMode) {
+          'student' => student?['name'],
+          'school' =>
+            schools.where((s) => s['id'] == schoolId).firstOrNull?['name'],
+          _ => customer.name,
+        };
+        final label = name == null || '$name'.trim().isEmpty
+            ? 'Khách lẻ'
+            : '$name';
+        drafts.add((
+          id: requestId,
+          label: 'Giỏ ${++draftNumber} · $label · $units món',
+          lines: List.of(cart),
+          combos: List.of(comboGroups),
+          customer: CustomerChoice(
+            id: customer.id,
+            name: customer.name,
+            phone: customer.phone,
+            debt: customer.debt,
+          ),
+          mode: saleMode,
+          student: student,
+          school: schoolId,
+          priceList: priceListId,
+          promotion: promotionId,
+          voucher: voucher.text,
+          discount: discount.text,
+          method: method,
+          received: received.text,
+          touched: receivedTouched,
+        ));
+      }
+      resetSale();
+      if (target == null) return;
+      drafts.remove(target);
+      requestId = target.id;
+      cart.addAll(target.lines);
+      comboGroups.addAll(target.combos);
+      customer
+        ..id = target.customer.id
+        ..name = target.customer.name
+        ..phone = target.customer.phone
+        ..debt = target.customer.debt;
+      saleMode = target.mode;
+      student = target.student;
+      schoolId = target.school;
+      priceListId = target.priceList;
+      promotionId = target.promotion;
+      voucher.text = target.voucher;
+      discount.text = target.discount;
+      method = target.method;
+      received.text = target.received;
+      receivedTouched = target.touched;
+      showCart = true;
+      // Giá và tồn có thể đã đổi trong khi bán cho khách khác.
+      refreshPrice = true;
+      cartChanged();
+    });
+  }
+
+  Widget draftMenu() => PopupMenuButton<_Draft>(
+    enabled: !locked && !scanning,
+    tooltip: 'Mở giỏ tạm',
+    onSelected: switchCart,
+    itemBuilder: (_) => [
+      const PopupMenuItem(
+        enabled: false,
+        child: Text('Chọn giỏ để tiếp tục. Giỏ hiện tại sẽ được cất tạm.'),
+      ),
+      for (final d in drafts) PopupMenuItem(value: d, child: Text(d.label)),
+    ],
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+      child: Text(
+        'Giỏ tạm (${drafts.length})',
+        style: const TextStyle(
+          color: AppColors.primaryDark,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+  );
 
   Future<void> clearSale() async {
     if (await confirmAction(
@@ -674,6 +829,61 @@ class _WebPosPageState extends State<WebPosPage> {
     ];
   }
 
+  List<int> cashChoices() {
+    final values = <int>{
+      for (final step in [10000, 50000, 100000, 200000, 500000])
+        (total ~/ step + 1) * step,
+    }.where((n) => n <= maxVnd).toList()..sort();
+    return values;
+  }
+
+  Future<void> purchaseHistory() async {
+    final id = customer.id;
+    if (id == null || scanning || locked) return;
+    final lines = await showDialog<List<Map<String, Object?>>>(
+      context: context,
+      builder: (_) => _PurchaseHistory(
+        client: client,
+        id: id,
+        name: customer.name,
+        canCopy: cart.isEmpty,
+      ),
+    );
+    if (!mounted ||
+        lines == null ||
+        lines.isEmpty ||
+        locked ||
+        customer.id != id ||
+        cart.isNotEmpty) {
+      return;
+    }
+    setState(() {
+      rememberItems();
+      cart.addAll([for (final r in lines) _CartLine(r, intOf(r['quantity']))]);
+      refreshPrice = true;
+      cartChanged();
+    });
+  }
+
+  Future<void> suggestSize() => showDialog<void>(
+    context: context,
+    builder: (context) => Dialog(
+      insetPadding: const EdgeInsets.all(12),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780, maxHeight: 680),
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: CloseButton(onPressed: () => Navigator.pop(context)),
+            ),
+            Expanded(child: WebSizesPage(api: widget.api, canEdit: false)),
+          ],
+        ),
+      ),
+    ),
+  );
+
   Widget cartPanel() => SectionCard(
     padding: const EdgeInsets.all(14),
     title: widget.reservationId == null
@@ -693,12 +903,38 @@ class _WebPosPageState extends State<WebPosPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (widget.reservationId == null &&
+            (cart.isNotEmpty || drafts.isNotEmpty || previousLines != null))
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (cart.isNotEmpty)
+                TextButton.icon(
+                  onPressed: locked || scanning ? null : () => switchCart(),
+                  icon: const Icon(Icons.pause_circle_outline),
+                  label: const Text('Cất giỏ'),
+                ),
+              if (previousLines != null)
+                IconButton(
+                  tooltip: 'Hoàn tác thay đổi hàng',
+                  icon: const Icon(Icons.undo),
+                  onPressed: locked || scanning ? null : undoItems,
+                ),
+              if (drafts.isNotEmpty) draftMenu(),
+            ],
+          ),
+        if (drafts.isNotEmpty)
+          const Text(
+            'Giỏ tạm không giữ hàng và sẽ mất khi tải lại trang hoặc đăng xuất.',
+            style: TextStyle(color: AppColors.muted, fontSize: 13),
+          ),
         if (cart.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(
               child: Text(
-                'Bấm một sản phẩm trong danh sách để thêm vào giỏ.',
+                'Bấm vào size để thêm sản phẩm vào giỏ.',
                 style: TextStyle(color: AppColors.muted),
               ),
             ),
@@ -754,7 +990,9 @@ class _WebPosPageState extends State<WebPosPage> {
                       ),
                       IconButton(
                         tooltip: 'Thêm 1',
-                        onPressed: () => setQuantity(line, line.quantity + 1),
+                        onPressed: line.quantity >= line.free
+                            ? null
+                            : () => setQuantity(line, line.quantity + 1),
                         icon: const Icon(Icons.add_circle_outline),
                       ),
                       IconButton(
@@ -796,7 +1034,9 @@ class _WebPosPageState extends State<WebPosPage> {
             ),
           ),
         const SizedBox(height: 12),
-        if (widget.reservationId == null && schools.isNotEmpty) ...[
+        if (widget.reservationId == null &&
+            schools.isNotEmpty &&
+            (showSchools || schoolSale)) ...[
           Wrap(
             spacing: 6,
             runSpacing: 4,
@@ -877,6 +1117,14 @@ class _WebPosPageState extends State<WebPosPage> {
           children: [
             if (widget.reservationId == null &&
                 !schoolSale &&
+                customer.id != null)
+              TextButton.icon(
+                icon: const Icon(Icons.history),
+                label: const Text('Lịch sử mua'),
+                onPressed: scanning ? null : purchaseHistory,
+              ),
+            if (widget.reservationId == null &&
+                !schoolSale &&
                 !showCustomer &&
                 customer.isEmpty &&
                 customer.phone.isEmpty)
@@ -885,12 +1133,19 @@ class _WebPosPageState extends State<WebPosPage> {
                 icon: const Icon(Icons.person_add_alt),
                 label: const Text('Thêm khách hàng'),
               ),
-            if (rules.any(ruleVisible))
+            if (widget.reservationId == null &&
+                schools.isNotEmpty &&
+                !schoolSale)
               TextButton.icon(
-                icon: const Icon(Icons.sell_outlined),
-                label: Text(showRules ? 'Thu gọn ưu đãi' : 'Ưu đãi'),
-                onPressed: () => setState(() => showRules = !showRules),
+                icon: const Icon(Icons.school_outlined),
+                label: Text(showSchools ? 'Ẩn trường học' : 'Bán theo trường'),
+                onPressed: () => setState(() => showSchools = !showSchools),
               ),
+            TextButton.icon(
+              icon: const Icon(Icons.sell_outlined),
+              label: Text(showRules ? 'Thu gọn ưu đãi' : 'Ưu đãi'),
+              onPressed: () => setState(() => showRules = !showRules),
+            ),
           ],
         ),
         if (showRules)
@@ -907,43 +1162,30 @@ class _WebPosPageState extends State<WebPosPage> {
               ),
             ),
         const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, box) {
-            final fields = <Widget>[
-              MoneyField(
-                controller: discount,
-                label: 'Giảm giá',
-                onChanged: (_) => setState(cartChanged),
-              ),
-              DropdownButtonFormField<String>(
-                key: ValueKey(requestId),
-                isExpanded: true,
-                initialValue: method,
-                decoration: const InputDecoration(labelText: 'Hình thức'),
-                items: const [
-                  DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
-                  DropdownMenuItem(value: 'bank', child: Text('Chuyển khoản')),
-                ],
-                onChanged: (v) => setState(() => method = v ?? 'cash'),
-              ),
-            ];
-            return box.maxWidth >= 370
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: fields.first),
-                      const SizedBox(width: 10),
-                      Expanded(child: fields.last),
-                    ],
-                  )
-                : Column(
-                    children: [
-                      fields.first,
-                      const SizedBox(height: 12),
-                      fields.last,
-                    ],
-                  );
-          },
+        if (showRules) ...[
+          MoneyField(
+            controller: discount,
+            groupDigits: true,
+            label: 'Giảm giá',
+            onChanged: (_) => setState(cartChanged),
+          ),
+          const SizedBox(height: 12),
+        ],
+        DropdownButtonFormField<String>(
+          key: ValueKey('method-$requestId'),
+          isExpanded: true,
+          initialValue: method,
+          decoration: const InputDecoration(labelText: 'Hình thức'),
+          items: const [
+            DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
+            DropdownMenuItem(value: 'bank', child: Text('Chuyển khoản')),
+          ],
+          onChanged: (v) => setState(() {
+            method = v ?? 'cash';
+            receivedTouched = false;
+            syncReceived();
+            error = '';
+          }),
         ),
         if (method == 'bank') BankTransferDetails(account: bankAccount),
         const SizedBox(height: 12),
@@ -953,6 +1195,7 @@ class _WebPosPageState extends State<WebPosPage> {
             Expanded(
               child: MoneyField(
                 controller: received,
+                groupDigits: true,
                 label: method == 'cash' ? 'Khách đưa' : 'Đã nhận',
                 onChanged: (_) => setState(() {
                   receivedTouched = true;
@@ -973,6 +1216,28 @@ class _WebPosPageState extends State<WebPosPage> {
             ),
           ],
         ),
+        if (method == 'cash' && cart.isNotEmpty && !pricing && total > 0) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final cash in cashChoices())
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(72, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  onPressed: () => setState(() {
+                    receivedTouched = true;
+                    received.text = groupedVnd(cash);
+                    error = '';
+                  }),
+                  child: Text(groupedVnd(cash)),
+                ),
+            ],
+          ),
+        ],
         if (promoDiscount > 0 || discountValue > 0) ...[
           const Divider(height: 24),
           KeyValue('Tiền hàng', vnd(subtotal)),
@@ -1032,7 +1297,7 @@ class _WebPosPageState extends State<WebPosPage> {
                   ),
                 ],
               ),
-              if (change > 0)
+              if (method == 'cash' || change > 0)
                 KeyValue('Trả lại khách', vnd(change), bold: true),
               if (debt > 0) KeyValue('Còn nợ', vnd(debt), bold: true),
               const SizedBox(height: 8),
@@ -1093,14 +1358,33 @@ class _WebPosPageState extends State<WebPosPage> {
         child: SectionCard(
           title: 'Sản phẩm',
           padding: const EdgeInsets.all(12),
-          trailing: wide
-              ? const Text(
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (wide)
+                const Text(
                   'F2 · Tìm hàng',
                   style: TextStyle(color: AppColors.muted),
+                ),
+              if (picking && drafts.isNotEmpty) draftMenu(),
+              if (wide || drafts.isEmpty)
+                TextButton.icon(
+                  icon: const Icon(Icons.straighten),
+                  label: const Text('Gợi ý size'),
+                  onPressed: locked || scanning ? null : suggestSize,
                 )
-              : null,
+              else
+                IconButton(
+                  tooltip: 'Gợi ý size',
+                  icon: const Icon(Icons.straighten),
+                  onPressed: scanning ? null : suggestSize,
+                ),
+            ],
+          ),
           child: ProductPicker(
             key: pickerKey,
+            groupSizes: true,
+            selling: true,
             client: client,
             focusNode: scanFocus,
             inCart: {for (final line in cart) line.variantId: line.quantity},
@@ -1219,6 +1503,111 @@ class _WebPosPageState extends State<WebPosPage> {
 }
 
 /// Chọn học sinh theo mã, tên, phụ huynh hoặc số điện thoại.
+class _PurchaseHistory extends StatefulWidget {
+  const _PurchaseHistory({
+    required this.client,
+    required this.id,
+    required this.name,
+    required this.canCopy,
+  });
+  final OpsClient client;
+  final String id, name;
+  final bool canCopy;
+  @override
+  State<_PurchaseHistory> createState() => _PurchaseHistoryState();
+}
+
+class _PurchaseHistoryState extends State<_PurchaseHistory> {
+  List<Map<String, Object?>> docs = [];
+  String error = '';
+  bool busy = false;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load([String? reorder]) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final data = await widget.client.get('/web/invoices', {
+        'customer_id': widget.id,
+        'reorder_id': ?reorder,
+      });
+      if (!mounted) return;
+      final rows = rowsOf(data);
+      if (reorder == null) {
+        docs = rows;
+      } else {
+        final missing = rows
+            .where(
+              (r) =>
+                  intOf(r['quantity']) >
+                  intOf(r['device_quantity']) - intOf(r['reserved_quantity']),
+            )
+            .firstOrNull;
+        if (missing != null) {
+          error =
+              "${missing['name']} size ${missing['size']} không đủ hàng. Giỏ chưa thay đổi.";
+        } else {
+          Navigator.pop(context, rows);
+        }
+      }
+    } catch (e) {
+      error = friendlyError(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: 'Lịch sử mua · ${widget.name}',
+    busy: busy,
+    error: error,
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context),
+        child: const Text('Đóng'),
+      ),
+    ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.canCopy
+              ? 'Mua lại chỉ thêm hàng vào giỏ theo giá hiện tại. Ưu đãi và thanh toán cũ không được sao chép.'
+              : 'Cất giỏ hiện tại trước nếu muốn mua lại một đơn.',
+        ),
+        if (docs.isEmpty && !busy && error.isEmpty)
+          const Text('Chưa có hóa đơn.'),
+        if (docs.length == 100) const Text('100 chứng từ gần nhất'),
+        for (final d in docs)
+          OperationRow(
+            title: Text("${d['code']}"),
+            subtitle: Text(
+              "${dayText(d['issued_at'])} · ${vnd(intOf(d['total']))}",
+            ),
+            trailing: d['cancelled'] == 1
+                ? const Text('Đã hủy')
+                : d['type'] == 'HD'
+                ? OutlinedButton(
+                    onPressed: busy || !widget.canCopy
+                        ? null
+                        : () => load("${d['id']}"),
+                    child: const Text('Mua lại'),
+                  )
+                : const Text('Đổi trả'),
+          ),
+      ],
+    ),
+  );
+}
+
 class _StudentPicker extends StatefulWidget {
   const _StudentPicker({required this.client});
   final OpsClient client;

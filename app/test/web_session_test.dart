@@ -167,6 +167,10 @@ void main() {
       expect(find.text('Mã mời trình duyệt'), findsNothing);
       expect(find.text('Địa chỉ máy chủ'), findsNothing);
       expect(find.text('Mã cửa hàng'), findsNothing);
+      expect(find.text('Cài đặt kết nối'), findsNothing);
+      await tester.tap(find.text('Hỗ trợ nâng cao'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Cài đặt kết nối'));
       await tester.tap(find.text('Cài đặt kết nối'));
       await tester.pumpAndSettle();
       expect(find.text('Địa chỉ máy chủ'), findsOneWidget);

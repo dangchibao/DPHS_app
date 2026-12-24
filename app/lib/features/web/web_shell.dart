@@ -116,6 +116,9 @@ class _WebWorkspaceState extends State<WebWorkspace>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final first = priorities(buildPages()).firstOrNull;
+    selected = first?.id ?? _Tab.home;
+    retailOpened = selected == _Tab.sales;
   }
 
   @override
@@ -221,7 +224,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
           ),
         ),
         _Page(
-          'Bán hàng',
+          'Khách hàng',
           Icons.people_outline,
           _Tab.customers,
           'Danh sách khách và công nợ',
@@ -276,7 +279,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.stock))
         _Page(
-          'Kinh doanh',
+          'Hàng hóa',
           Icons.inventory_2_outlined,
           _Tab.inventory,
           'Tồn kho, nhập hàng, điều chỉnh',
@@ -284,7 +287,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         )
       else if (s.can(Permission.reports))
         _Page(
-          'Kinh doanh',
+          'Hàng hóa',
           Icons.inventory_2_outlined,
           _Tab.inventory,
           'Còn bao nhiêu hàng',
@@ -292,7 +295,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.sell))
         _Page(
-          'Danh mục',
+          'Khách hàng',
           Icons.school_outlined,
           _Tab.schools,
           'Trường, lớp, học sinh',
@@ -300,7 +303,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.sell))
         _Page(
-          'Danh mục',
+          'Hàng hóa',
           Icons.inventory_outlined,
           _Tab.combos,
           'Bộ đồng phục bán theo một giá',
@@ -308,7 +311,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.stock))
         _Page(
-          'Kinh doanh',
+          'Hàng hóa',
           Icons.local_shipping_outlined,
           _Tab.transfers,
           'Gửi và nhận hàng giữa cửa hàng',
@@ -316,7 +319,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.collect))
         _Page(
-          'Kinh doanh',
+          'Khách hàng',
           Icons.account_balance_wallet_outlined,
           _Tab.debt,
           'Khách còn nợ, thu tiền',
@@ -324,7 +327,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         )
       else if (s.can(Permission.reports))
         _Page(
-          'Kinh doanh',
+          'Khách hàng',
           Icons.receipt_long_outlined,
           _Tab.debt,
           'Khách còn nợ, nợ quá hạn',
@@ -332,7 +335,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.reports))
         _Page(
-          'Kinh doanh',
+          'Quản lý',
           Icons.bar_chart,
           _Tab.reports,
           'Doanh thu, lãi, xuất Excel/PDF',
@@ -344,7 +347,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog))
         _Page(
-          'Danh mục',
+          'Hàng hóa',
           Icons.checkroom,
           _Tab.catalog,
           'Giá, size, màu, ngừng bán',
@@ -357,7 +360,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.staff))
         _Page(
-          'Nhân sự',
+          'Quản lý',
           Icons.people_outline,
           _Tab.employees,
           'Tài khoản và quyền',
@@ -365,7 +368,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.attendance))
         _Page(
-          'Nhân sự',
+          'Quản lý',
           Icons.how_to_reg_outlined,
           _Tab.attendance,
           'Ghi công từng ngày cho nhân viên',
@@ -373,7 +376,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.payroll))
         _Page(
-          'Nhân sự',
+          'Quản lý',
           Icons.account_balance_wallet_outlined,
           _Tab.payroll,
           'Dự tính và lịch sử lương',
@@ -381,7 +384,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.configure))
         _Page(
-          'Hệ thống',
+          'Cài đặt',
           Icons.store_outlined,
           _Tab.devices,
           'Chi nhánh, trình duyệt, máy bán hàng',
@@ -389,7 +392,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.audit))
         _Page(
-          'Hệ thống',
+          'Cài đặt',
           Icons.manage_search,
           _Tab.audit,
           'Ai đã làm gì, lúc nào',
@@ -401,7 +404,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.configure))
         _Page(
-          'Hệ thống',
+          'Cài đặt',
           Icons.data_usage,
           _Tab.usage,
           'Mức dùng dịch vụ trong ngày',
@@ -409,7 +412,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.reports))
         _Page(
-          'Danh mục',
+          'Cài đặt',
           Icons.sell_outlined,
           _Tab.prices,
           'Giá riêng cho trường, đại lý, ưu đãi',
@@ -419,7 +422,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
           s.can(Permission.sell) ||
           s.can(Permission.stock))
         _Page(
-          'Danh mục',
+          'Cài đặt',
           Icons.straighten_outlined,
           _Tab.sizes,
           'Gợi ý size theo chiều cao, cân nặng',
@@ -427,7 +430,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog))
         _Page(
-          'Danh mục',
+          'Cài đặt',
           Icons.content_cut_outlined,
           _Tab.fees,
           'Cách tính tiền công may riêng',
@@ -435,7 +438,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.catalog) || s.can(Permission.stock))
         _Page(
-          'Danh mục',
+          'Hàng hóa',
           Icons.qr_code_2_outlined,
           _Tab.labels,
           'Tem giá, mã vạch cho từng mặt hàng',
@@ -443,7 +446,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.configure))
         _Page(
-          'Hệ thống',
+          'Cài đặt',
           Icons.qr_code_2,
           _Tab.bank,
           'Tài khoản ngân hàng, QR chuyển khoản',
@@ -451,14 +454,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
         ),
       if (s.can(Permission.configure))
         _Page(
-          'Hệ thống',
+          'Cài đặt',
           Icons.cloud_download_outlined,
           _Tab.backup,
           'Tình trạng dữ liệu, tải bản xuất',
           () => WebBackupPage(api: s.api),
         ),
       _Page(
-        'Tài khoản',
+        'Cài đặt',
         Icons.key_outlined,
         _Tab.password,
         'Đổi mật khẩu đăng nhập',
@@ -520,41 +523,51 @@ class _WebWorkspaceState extends State<WebWorkspace>
   }
 
   Widget navList(List<_Page> pages, _Page current, {bool sheet = false}) {
-    final groups = {for (final p in pages) p.group};
+    final pinned = priorities(pages);
+    Widget tile(_Page page) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        leading: Icon(page.icon),
+        title: Text(page.title),
+        selected: page.id == current.id,
+        selectedTileColor: AppColors.primarySoft,
+        onTap: () {
+          open(page.id);
+          if (sheet) Navigator.pop(context);
+        },
+      ),
+    );
+    final rest = pages.where((p) => !pinned.contains(p)).toList();
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
-        for (final group in groups) ...[
-          if (group != 'Tổng quan')
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 16, 6),
-              child: Text(
+        if (!sheet) ...[for (final p in pinned) tile(p), const Divider()],
+        for (final page in rest.where((p) => p.id == _Tab.home)) tile(page),
+        for (final group in [
+          'Bán hàng',
+          'Hàng hóa',
+          'Khách hàng',
+          'Quản lý',
+          'Cài đặt',
+        ])
+          if (rest.any((p) => p.group == group))
+            ExpansionTile(
+              key: PageStorageKey('nav-$sheet-$group'),
+              initiallyExpanded: group == current.group || group == 'Bán hàng',
+              shape: const Border(),
+              title: Text(
                 group.toUpperCase(),
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
                   color: AppColors.muted,
                 ),
               ),
+              children: [
+                for (final p in rest.where((p) => p.group == group)) tile(p),
+              ],
             ),
-          for (final page in pages.where((p) => p.group == group))
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
-              child: ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                leading: Icon(page.icon),
-                title: Text(page.title),
-                selected: page.id == current.id,
-                onTap: () {
-                  open(page.id);
-                  if (sheet) Navigator.pop(context);
-                },
-              ),
-            ),
-        ],
       ],
     );
   }

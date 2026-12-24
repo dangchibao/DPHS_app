@@ -67,32 +67,74 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Điều chỉnh kho'));
     await t.pumpAndSettle();
-    await t.tap(
-      find
-          .descendant(
-            of: find.byType(ListTile),
-            matching: find.text('Sơ mi · M/Trắng'),
-          )
-          .last,
-    );
+    await t.tap(find.byKey(const ValueKey('size-v1')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Quầy từ 3 thành 4'), findsOneWidget);
+    await t.tap(find.text('Giảm kho'));
     await t.pumpAndSettle();
     expect(find.textContaining('Quầy từ 3 thành 2'), findsOneWidget);
-    await t.enterText(find.widgetWithText(TextField, 'Số lượng'), '-2');
+    await t.enterText(find.widgetWithText(TextField, 'Số lượng'), '2');
     await t.enterText(
       find.widgetWithText(TextField, 'Lý do / ghi chú'),
       'Kiểm kê',
     );
-    await t.tap(find.text('Lưu'));
+    await t.tap(find.text('Xác nhận điều chỉnh'));
     await t.pumpAndSettle();
     expect(find.textContaining('Không thể giảm quá'), findsOneWidget);
     expect(api.calls.where((c) => c.$2 != null), isEmpty);
-    await t.enterText(find.widgetWithText(TextField, 'Số lượng'), '-1');
-    await t.tap(find.text('Lưu'));
+    await t.enterText(find.widgetWithText(TextField, 'Số lượng'), '1');
+    await t.tap(find.text('Xác nhận điều chỉnh'));
     await t.pumpAndSettle();
     expect(api.calls.where((c) => c.$2 != null).single.$2?['lines'], [
       {'variant_id': 'v1', 'quantity': -1},
     ]);
   });
+  testWidgets(
+    'Nhập nhiều size đã hết trong cùng một phiếu, cột tình trạng vừa màn hình',
+    (t) async {
+      await _wide(t);
+      t.view.physicalSize = const Size(1015, 900);
+      final api = _FakeApi(
+        (path, body) => {
+          'rows': [
+            for (final size in ['S', 'M'])
+              {
+                'id': size,
+                'sku': 'AS-NAM-$size',
+                'size': size,
+                'name': 'Áo sơ mi trắng học sinh nam',
+                'color': 'Trắng',
+                'product_id': 'p',
+                'device_quantity': 0,
+                'reserved_quantity': 0,
+                'store_quantity': 0,
+              },
+          ],
+        },
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: WebStockPage(api: api, canWrite: true)),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(t.getRect(find.text('Tình trạng')).right, lessThan(1015));
+      await t.tap(find.text('Nhập hàng'));
+      await t.pumpAndSettle();
+      for (final size in ['S', 'M']) {
+        await t.tap(find.byKey(ValueKey('size-$size')));
+        await t.pumpAndSettle();
+      }
+      await t.enterText(find.widgetWithText(TextField, 'Số lượng').last, '5');
+      await t.tap(find.text('Xác nhận nhập hàng'));
+      await t.pumpAndSettle();
+      expect(api.calls.where((c) => c.$2 != null).single.$2?['lines'], [
+        {'variant_id': 'S', 'quantity': 1},
+        {'variant_id': 'M', 'quantity': 5},
+      ]);
+    },
+  );
+
   testWidgets('Phiếu gửi hiển thị số thiếu theo size và lý do', (t) async {
     await _wide(t);
     final api = _FakeApi(
@@ -321,11 +363,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('Áo sơ mi'));
+      await tester.tap(find.byKey(const ValueKey('size-v1')));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Thêm 1'));
       await tester.pumpAndSettle();
       expect(find.textContaining('200.000'), findsWidgets);
+      await tester.tap(find.text('Ưu đãi'));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'Giảm giá'),
         '10000',
@@ -367,7 +411,7 @@ void main() {
       await tester.tap(find.text('Bán đơn mới'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Bấm một sản phẩm trong danh sách để thêm vào giỏ.'),
+        find.text('Bấm vào size để thêm sản phẩm vào giỏ.'),
         findsOneWidget,
       );
     },
@@ -461,6 +505,48 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+
+  testWidgets('Tìm nợ toàn cửa hàng và bỏ qua phản hồi đến muộn', (t) async {
+    await _wide(t);
+    final slow = Completer<Map<String, Object?>>();
+    final api = _FakeApi((path, body) {
+      final params = Uri.parse(path).queryParameters;
+      if (params['search'] == 'anh') return slow.future;
+      return {
+        'rows': [
+          {
+            'id': 'c',
+            'name': params['late'] == '1'
+                ? 'Nợ quá hạn'
+                : params['search'] ?? 'Ban đầu',
+            'debt': 23000,
+          },
+        ],
+      };
+    });
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebDebtsPage(api: api)),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'anh');
+    await t.pump(const Duration(milliseconds: 350));
+    await t.enterText(find.byType(TextField), '0988');
+    await t.pump(const Duration(milliseconds: 350));
+    await t.pumpAndSettle();
+    slow.complete({'rows': []});
+    await t.pumpAndSettle();
+    expect(find.text('0988'), findsWidgets);
+    expect(find.text('23.000 đ'), findsWidgets);
+    await t.tap(find.text('Khách có nợ quá hạn'));
+    await t.pumpAndSettle();
+    expect(find.text('Nợ quá hạn'), findsOneWidget);
+    expect(Uri.parse(api.calls.last.$1).queryParameters, {
+      'search': '0988',
+      'late': '1',
+    });
+  });
 
   testWidgets('Thu nợ Web: chọn hóa đơn, thu một phần và báo số còn nợ', (
     tester,

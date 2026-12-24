@@ -90,7 +90,33 @@ List<Map<String, Object?>> rowsOf(
 
 int intOf(Object? value) => value is num ? value.toInt() : 0;
 
-/// Ô nhập số tiền/số lượng chỉ nhận chữ số, kèm bản xem trước dạng tiền.
+String groupedVnd(int amount) => vnd(amount).split(' ').first;
+
+class _VndFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text;
+    if (digits.isEmpty) return newValue;
+    final text = digits.replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+$)'),
+      (m) => '${m[1]}.',
+    );
+    int cursor(int i) =>
+        i <= 0 ? 0 : i + (digits.length - 1) ~/ 3 - (digits.length - i) ~/ 3;
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection(
+        baseOffset: cursor(newValue.selection.baseOffset),
+        extentOffset: cursor(newValue.selection.extentOffset),
+      ),
+    );
+  }
+}
+
+/// Chỉ bật phân nhóm khi nơi nhận dùng parseVnd.
 class MoneyField extends StatelessWidget {
   const MoneyField({
     super.key,
@@ -99,25 +125,29 @@ class MoneyField extends StatelessWidget {
     this.onChanged,
     this.helper,
     this.money = true,
+    this.groupDigits = false,
     this.enabled = true,
   });
   final TextEditingController controller;
   final String label;
   final ValueChanged<int>? onChanged;
   final String? helper;
-  final bool money, enabled;
+  final bool money, enabled, groupDigits;
   @override
   Widget build(BuildContext context) => TextField(
     controller: controller,
     enabled: enabled,
     keyboardType: TextInputType.number,
-    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-    onChanged: (v) => onChanged?.call(int.tryParse(v) ?? 0),
+    inputFormatters: [
+      FilteringTextInputFormatter.digitsOnly,
+      if (groupDigits) _VndFormatter(),
+    ],
+    onChanged: (v) => onChanged?.call(parseVnd(v)),
     decoration: InputDecoration(
       labelText: label,
       helperText:
           helper ??
-          (money && controller.text.isNotEmpty
+          (money && !groupDigits && controller.text.isNotEmpty
               ? vnd(int.tryParse(controller.text) ?? 0)
               : null),
       suffixText: money ? 'đ' : null,
@@ -136,6 +166,8 @@ class ProductPicker extends StatefulWidget {
     this.onScanning,
     this.focusNode,
     this.inCart = const {},
+    this.groupSizes = false,
+    this.selling = false,
     this.path = '/web/sell/products',
   });
   final OpsClient client;
@@ -145,6 +177,7 @@ class ProductPicker extends StatefulWidget {
   final ValueChanged<bool>? onScanning;
   final FocusNode? focusNode;
   final Map<String, int> inCart;
+  final bool groupSizes, selling;
   @override
   State<ProductPicker> createState() => _ProductPickerState();
 }
@@ -185,6 +218,120 @@ class _ProductPickerState extends State<ProductPicker> {
     } finally {
       if (mounted && mine == ticket) setState(() => busy = false);
     }
+  }
+
+  Widget sizeGroups() {
+    final groups = <(Object?, Object?), List<Map<String, Object?>>>{};
+    for (final row in rows) {
+      final key = (row['product_id'] ?? row['id'], row['color']);
+      (groups[key] ??= []).add(row);
+    }
+    final list = groups.values.toList();
+    return ListView.separated(
+      shrinkWrap: true,
+      itemCount: list.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (_, i) {
+        final variants = list[i], first = variants.first;
+        final samePrice = variants.every((r) => r['price'] == first['price']);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    "${first['name']} · ${first['color']}",
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (samePrice && first['price'] != null)
+                    Text(
+                      vnd(intOf(first['price'])),
+                      style: const TextStyle(
+                        color: AppColors.primaryDark,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final row in variants)
+                    sizeButton(row, showPrice: !samePrice),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget sizeButton(Map<String, Object?> row, {required bool showPrice}) {
+    final chosen = widget.inCart[row['id']] ?? 0;
+    final left =
+        intOf(row['device_quantity']) -
+        intOf(row['reserved_quantity']) -
+        (widget.selling ? chosen : 0);
+    final blocked = widget.selling ? left <= 0 : chosen > 0;
+    final status = !widget.selling && chosen > 0
+        ? 'Đã chọn'
+        : left > 0
+        ? 'Còn $left'
+        : chosen > 0
+        ? 'Đã chọn hết'
+        : 'Hết hàng';
+    return Tooltip(
+      message: "${row['sku']} · ${row['name']} · ${row['color']}",
+      child: OutlinedButton(
+        key: ValueKey("size-${row['id']}"),
+        onPressed: busy || pending > 0 || blocked
+            ? null
+            : () => widget.onPick(row),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          minimumSize: const Size(72, 56),
+          backgroundColor: chosen > 0
+              ? AppColors.primarySoft
+              : AppColors.surface,
+          disabledBackgroundColor: AppColors.background,
+          side: BorderSide(
+            color: chosen > 0 ? AppColors.primary : AppColors.border,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              "${row['size']}",
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+            ),
+            if (showPrice) Text(vnd(intOf(row['price']))),
+            Text(
+              status,
+              style: TextStyle(
+                fontSize: 13,
+                color: blocked
+                    ? AppColors.muted
+                    : left <= 5
+                    ? AppColors.warning
+                    : AppColors.success,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // Mỗi Enter là một lần quét riêng. Không để tìm gợi ý hủy lần quét đã nhận.
@@ -279,6 +426,8 @@ class _ProductPickerState extends State<ProductPicker> {
                   style: TextStyle(color: AppColors.muted),
                 ),
               )
+            : widget.groupSizes
+            ? sizeGroups()
             : ListView.separated(
                 shrinkWrap: true,
                 itemCount: rows.length,

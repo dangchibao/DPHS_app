@@ -313,6 +313,42 @@ it("Web bán nợ: tạo khách, thu nợ từng phần, chặn thu vượt và 
       name: "Phụ huynh An",
       debt: 150000,
     });
+    const history = new URL(base);
+    history.searchParams.set("customer_id", customers.rows[0].id);
+    expect(
+      (await json(await webInvoices(f.db, f.a, history))).rows,
+    ).toMatchObject([{ id: uid(12) }]);
+    expect(
+      (
+        await json(
+          await webInvoices(f.db, f.a, new URL(base + "?search=phu+huynh")),
+        )
+      ).rows,
+    ).toMatchObject([{ id: uid(12) }]);
+    history.searchParams.set("reorder_id", uid(12));
+    const reorder = await json(await webInvoices(f.db, f.a, history));
+    expect(reorder.rows).toMatchObject([
+      { id: "v1", quantity: 2, price: 100000 },
+    ]);
+    expect(reorder.rows[0]).not.toHaveProperty("cost");
+    f.sqlite.exec("UPDATE product_variants SET active=0 WHERE id='v1'");
+    await expect(webInvoices(f.db, f.a, history)).rejects.toMatchObject({
+      status: 409,
+    });
+    f.sqlite.exec("UPDATE product_variants SET active=1 WHERE id='v1'");
+    f.sqlite
+      .prepare(
+        "INSERT INTO customers(id,store_id,name,updated_at) VALUES(?,'s1','Phụ huynh An',?)",
+      )
+      .run(uid(994), stamp);
+    history.searchParams.set("customer_id", uid(994));
+    await expect(webInvoices(f.db, f.a, history)).rejects.toMatchObject({
+      status: 404,
+    });
+    history.searchParams.delete("reorder_id");
+    expect((await json(await webInvoices(f.db, f.a, history))).rows).toEqual(
+      [],
+    );
     const debts = await json(await webDebts(f.db, f.a, base));
     expect(debts.rows[0]).toMatchObject({ debt: 150000 });
     const open = await json(
@@ -531,6 +567,46 @@ it("Bốn quầy cùng mua một size, số hóa đơn riêng và khớp sổ kh
       ),
     ).toBe(0);
     expect(count(f, "SELECT SUM(amount) n FROM payments")).toBe(400000);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Tìm công nợ trước giới hạn 200 khách, không dấu, đúng cửa hàng và hạn nợ", async () => {
+  const f = setup();
+  try {
+    const add = f.sqlite.prepare(
+      "INSERT INTO customers(id, store_id, name, phone, updated_at) VALUES(?, 's1', ?, ?, ?)",
+    );
+    const owe = f.sqlite.prepare(
+      "INSERT INTO receivable_report_balances VALUES(?, ?, ?, ?, ?)",
+    );
+    for (let i = 0; i < 200; i++) {
+      add.run("large" + i, "Khách " + i, "", stamp);
+      owe.run("s1", "doc" + i, "large" + i, 90000, "2099-01-01");
+    }
+    add.run("small", "Đặng Thị Ánh [QA]*", "0981234567", stamp);
+    owe.run("s1", "due", "small", 5000, "2020-01-01");
+    owe.run("s1", "later", "small", 2000, "2099-01-01");
+    owe.run("s2", "foreign", "small", 15000, "2020-01-01");
+    const find = async (search: string, late = false) => {
+      const url = new URL(base);
+      url.searchParams.set("search", search);
+      if (late) url.searchParams.set("late", "1");
+      return json(await webDebts(f.db, f.a, url));
+    };
+    const first = await find("");
+    expect(first.rows).toHaveLength(200);
+    expect(first.has_more).toBe(true);
+    for (const q of ["dang thi anh", "ĐẶNG", "[QA]*", "0981234", "*"]) {
+      const result = await find(q);
+      expect(result.rows).toMatchObject([{ id: "small", debt: 7000 }]);
+      expect(result.has_more).toBe(false);
+    }
+    expect((await find("", true)).rows).toMatchObject([
+      { id: "small", debt: 7000 },
+    ]);
+    expect((await find("%")).rows).toEqual([]);
   } finally {
     f.sqlite.close();
   }

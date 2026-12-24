@@ -147,20 +147,18 @@ class _WebStockPageState extends State<WebStockPage> {
         else
           AppTable(
             columns: const [
-              'Sản phẩm',
-              'Mã',
-              'Tồn cửa hàng',
-              'Tại quầy Web',
-              'Đang giữ',
-              'Có thể bán',
+              'Sản phẩm và mã',
+              'Tồn kho',
+              'Quầy',
+              'Giữ',
+              'Còn bán',
               'Tình trạng',
             ],
-            rightAligned: const {2, 3, 4, 5},
+            rightAligned: const {1, 2, 3, 4},
             rows: [
               for (final r in shown)
                 [
-                  '${r['name']} · ${r['size']}/${r['color']}',
-                  '${r['sku']}',
+                  '${r['name']} · ${r['size']}/${r['color']}\n${r['sku']}',
                   '${r['store_quantity']}',
                   '${r['device_quantity']}',
                   r.containsKey('reserved_quantity')
@@ -176,7 +174,7 @@ class _WebStockPageState extends State<WebStockPage> {
                       : 'Còn hàng',
                 ],
             ],
-            badge: (c, v) => c == 6
+            badge: (c, v) => c == 5
                 ? StatusPill(
                     v,
                     tone: v == 'Hết hàng'
@@ -184,6 +182,11 @@ class _WebStockPageState extends State<WebStockPage> {
                         : v == 'Sắp hết'
                         ? Tone.warning
                         : Tone.success,
+                  )
+                : c == 0
+                ? ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 260),
+                    child: Text(v),
                   )
                 : Text(v),
           ),
@@ -193,14 +196,15 @@ class _WebStockPageState extends State<WebStockPage> {
 }
 
 class _Line {
-  _Line(this.row, int quantity)
-    : controller = TextEditingController(text: '$quantity');
+  _Line(this.row);
+  bool decrease = false;
   final Map<String, Object?> row;
-  final TextEditingController controller;
+  final controller = TextEditingController(text: '1');
   int get current => intOf(row['device_quantity']);
   int get held => intOf(row['reserved_quantity']);
   int get available => current + quantity - held;
-  int get quantity => int.tryParse(controller.text) ?? 0;
+  int get quantity =>
+      (decrease ? -1 : 1) * (int.tryParse(controller.text) ?? 0);
 }
 
 class _StockDialog extends StatefulWidget {
@@ -301,7 +305,10 @@ class _StockDialogState extends State<_StockDialog> {
           onPressed: busy ? null : () => Navigator.pop(context, false),
           child: const Text('Hủy'),
         ),
-        FilledButton(onPressed: busy ? null : save, child: const Text('Lưu')),
+        FilledButton(
+          onPressed: busy ? null : save,
+          child: Text(receipt ? 'Xác nhận nhập hàng' : 'Xác nhận điều chỉnh'),
+        ),
       ],
       child: IgnorePointer(
         ignoring: busy,
@@ -311,21 +318,39 @@ class _StockDialogState extends State<_StockDialog> {
             InlineMessage(
               receipt
                   ? 'Hàng nhập được cộng vào tồn cửa hàng và vào quầy trình duyệt để bán ngay trên Web.'
-                  : 'Nhập số dương để tăng, số âm để giảm (kiểm kê). Hàng đang giữ không được tính vào số có thể giảm.',
+                  : 'Chọn tăng hoặc giảm cho từng size rồi nhập số lượng. Không thể giảm phần hàng đang giữ.',
             ),
             ProductPicker(
               client: widget.client,
               path: '/web/stock',
+              groupSizes: true,
+              inCart: {for (final l in lines) "${l.row['id']}": 1},
               maxHeight: 200,
               hint: 'Tìm sản phẩm cần ${receipt ? 'nhập' : 'điều chỉnh'}',
               onPick: (r) {
                 if (lines.any((l) => l.row['id'] == r['id'])) return;
-                setState(() => lines.add(_Line(r, receipt ? 1 : -1)));
+                setState(() => lines.add(_Line(r)));
               },
             ),
             const SizedBox(height: 8),
-            for (final l in lines)
+            for (final l in lines) ...[
+              if (!receipt)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final decrease in [false, true])
+                      ChoiceChip(
+                        label: Text(decrease ? 'Giảm kho' : 'Tăng kho'),
+                        selected: l.decrease == decrease,
+                        onSelected: (_) => setState(() {
+                          l.decrease = decrease;
+                          error = '';
+                        }),
+                      ),
+                  ],
+                ),
               Padding(
+                key: ObjectKey(l),
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
                   children: [
@@ -343,19 +368,16 @@ class _StockDialogState extends State<_StockDialog> {
                       width: 110,
                       child: TextField(
                         controller: l.controller,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          signed: true,
-                        ),
+                        keyboardType: TextInputType.number,
                         inputFormatters: [
                           TextInputFormatter.withFunction(
                             (old, next) =>
-                                RegExp(receipt ? r'^[0-9]*$' : r'^-?[0-9]*$')
-                                    .hasMatch(next.text)
+                                RegExp(r'^[0-9]*$').hasMatch(next.text)
                                 ? next
                                 : old,
                           ),
                         ],
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => setState(() => error = ''),
                         decoration: const InputDecoration(
                           labelText: 'Số lượng',
                           isDense: true,
@@ -375,6 +397,8 @@ class _StockDialogState extends State<_StockDialog> {
                   ],
                 ),
               ),
+              const Divider(),
+            ],
             const SizedBox(height: 8),
             TextField(
               controller: reason,
