@@ -1170,7 +1170,6 @@ class _WebPosPageState extends State<WebPosPage> {
         if (showRules) ...[
           MoneyField(
             controller: discount,
-            groupDigits: true,
             label: 'Giảm giá',
             onChanged: (_) => setState(cartChanged),
           ),
@@ -1200,7 +1199,6 @@ class _WebPosPageState extends State<WebPosPage> {
             Expanded(
               child: MoneyField(
                 controller: received,
-                groupDigits: true,
                 label: method == 'cash' ? 'Khách đưa' : 'Đã nhận',
                 onChanged: (_) => setState(() {
                   receivedTouched = true;

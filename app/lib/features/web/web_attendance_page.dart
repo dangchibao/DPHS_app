@@ -256,7 +256,10 @@ class _MarkDialogState extends State<_MarkDialog> {
         onPressed: busy ? null : () => Navigator.pop(context, false),
         child: const Text('Hủy'),
       ),
-      FilledButton(onPressed: busy ? null : save, child: const Text('Lưu')),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: const Text('Lưu chấm công'),
+      ),
     ],
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,

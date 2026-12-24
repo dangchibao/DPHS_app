@@ -503,7 +503,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       ),
       FilledButton(
         onPressed: busy ? null : save,
-        child: const Text('Xác nhận nhận hàng'),
+        child: const Text('Xác nhận số thực nhận'),
       ),
     ],
     child: Column(

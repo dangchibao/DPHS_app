@@ -8,6 +8,7 @@ import '../../core/money.dart';
 import '../../core/friendly_error.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
+import 'web_ops_widgets.dart' show MoneyField, groupedVnd;
 
 class WebCatalogPage extends StatefulWidget {
   const WebCatalogPage({
@@ -279,6 +280,7 @@ class _CatalogEditorState extends State<_CatalogEditor> {
   String? error;
   Map<String, Object?>? pending;
   String? fingerprint;
+  static const _prices = {'cost', 'price'};
   static const labels = {
     'name': 'Tên sản phẩm',
     'category': 'Loại đồ',
@@ -312,8 +314,13 @@ class _CatalogEditorState extends State<_CatalogEditor> {
       final clear =
           widget.newVariant &&
           ['size', 'color', 'sku', 'barcode'].contains(key);
+      final raw = clear
+          ? ''
+          : widget.row?[key]?.toString() ?? defaults[key] ?? '';
       fields[key] = TextEditingController(
-        text: clear ? '' : widget.row?[key]?.toString() ?? defaults[key] ?? '',
+        text: _prices.contains(key) && int.tryParse(raw) != null
+            ? groupedVnd(int.parse(raw))
+            : raw,
       );
     }
   }
@@ -337,7 +344,10 @@ class _CatalogEditorState extends State<_CatalogEditor> {
       }
       final numbers = <String, int>{};
       for (final key in ['price', 'cost', 'low_stock_threshold']) {
-        final value = int.tryParse(input[key]!);
+        final raw = input[key]!;
+        final value = int.tryParse(
+          _prices.contains(key) ? raw.replaceAll('.', '') : raw,
+        );
         if (value == null || value < 0 || value > 9007199254740991) {
           throw ArgumentError('${labels[key]} phải là số nguyên không âm.');
         }
@@ -421,16 +431,23 @@ class _CatalogEditorState extends State<_CatalogEditor> {
     }
   }
 
-  static const _numeric = ['price', 'cost', 'low_stock_threshold'];
-
-  Widget _field(String key) => TextField(
-    controller: fields[key],
-    enabled: !busy,
-    keyboardType: _numeric.contains(key)
-        ? TextInputType.number
-        : TextInputType.text,
-    decoration: InputDecoration(labelText: labels[key]),
-  );
+  Widget _field(String key) {
+    if (_prices.contains(key)) {
+      return MoneyField(
+        controller: fields[key]!,
+        label: labels[key]!,
+        enabled: !busy,
+      );
+    }
+    return TextField(
+      controller: fields[key],
+      enabled: !busy,
+      keyboardType: key == 'low_stock_threshold'
+          ? TextInputType.number
+          : TextInputType.text,
+      decoration: InputDecoration(labelText: labels[key]),
+    );
+  }
 
   Widget _group(String title, List<List<String>> lines, bool wide) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,

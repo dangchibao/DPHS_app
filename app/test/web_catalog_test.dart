@@ -56,6 +56,8 @@ void main() {
           ('Size', 'M'),
           ('Màu', 'Trắng'),
           ('SKU', 'QA-BUSY'),
+          ('Giá bán (VND)', '1250000'),
+          ('Giá vốn (VND)', '850.000 đ'),
           ('Lý do thay đổi', 'Kiểm lưu chậm'),
         ]) {
           final field = find.byWidgetPredicate(
@@ -68,6 +70,10 @@ void main() {
           await tester.tap(find.text('Lưu sản phẩm'));
           await tester.pump();
           expect(posts, 1);
+          final variant = (sent!['records'] as List)[1]['row'] as Map;
+          expect(variant['price'], 1250000);
+          expect(variant['cost'], 850000);
+          expect((sent!['records'] as List)[2]['row']['threshold'], 5);
           expect(find.text('Đang lưu…'), findsOneWidget);
           if (back) {
             await tester.binding.handlePopRoute();

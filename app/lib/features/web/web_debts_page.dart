@@ -408,7 +408,6 @@ class _CollectDialogState extends State<_CollectDialog> {
             LayoutBuilder(
               builder: (context, box) {
                 final input = MoneyField(
-                  groupDigits: true,
                   controller: amount,
                   enabled: !locked,
                   label: 'Số tiền thu',

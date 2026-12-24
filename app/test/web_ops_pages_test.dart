@@ -43,6 +43,50 @@ Future<void> _wide(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'Tiền VND phân nhóm khi gõ, dán và sửa giữa chuỗi, số món vẫn là số nguyên',
+    (t) async {
+      final money = TextEditingController();
+      final quantity = TextEditingController();
+      addTearDown(money.dispose);
+      addTearDown(quantity.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                MoneyField(controller: money, label: 'Tiền'),
+                MoneyField(controller: quantity, label: 'Số món', money: false),
+              ],
+            ),
+          ),
+        ),
+      );
+      final field = find.widgetWithText(TextField, 'Tiền');
+      await t.enterText(field, '1234000 đ');
+      expect(money.text, '1.234.000');
+      t.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '1.294.000',
+          selection: TextSelection.collapsed(offset: 4),
+        ),
+      );
+      await t.pump();
+      expect(money.text, '1.294.000');
+      expect(money.selection.baseOffset, 4);
+      await t.enterText(field, '-15000');
+      expect(money.text, '1.294.000');
+      await t.enterText(field, '25.000,50 đ');
+      expect(money.text, '1.294.000');
+      await t.enterText(field, '0001294000');
+      expect(money.text, '1.294.000');
+      expect(money.selection.baseOffset, money.text.length);
+      await t.enterText(find.widgetWithText(TextField, 'Số món'), '10000');
+      expect(quantity.text, '10000');
+      expect(parseVnd(money.text), 1294000);
+    },
+  );
+
   test('Phản hồi phải khớp đúng phiếu, tiền thu, nợ và tiền thừa', () async {
     final body = <String, Object?>{
       'id': 'qa',
@@ -224,7 +268,7 @@ void main() {
       t.getSize(find.widgetWithText(TextField, 'Thu thêm').last).width,
       greaterThan(120),
     );
-    await tap('Lưu');
+    await tap('Lưu bảng phụ thu');
     final saved =
         api.calls.where((c) => c.$2 != null).single.$2!['config'] as Map;
     expect(saved['base_fee'], 35000);
@@ -934,7 +978,9 @@ void main() {
     expect(find.text('Hoàn tiền cho khách'), findsNothing);
     expect(
       t
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Lưu phiếu'))
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Xác nhận đổi trả'),
+          )
           .onPressed,
       isNull,
     );
@@ -1009,13 +1055,14 @@ void main() {
     await t.tap(find.byIcon(Icons.add_circle_outline));
     await t.pump(const Duration(milliseconds: 450));
     await t.pumpAndSettle();
-    final save = find.widgetWithText(FilledButton, 'Lưu phiếu');
+    final save = find.widgetWithText(FilledButton, 'Xác nhận đổi trả');
     final field = find.widgetWithText(TextField, 'Khách trả thêm');
     await t.enterText(
       find.widgetWithText(TextField, 'Lý do đổi/trả (bắt buộc)'),
       'Đổi áo',
     );
     await t.ensureVisible(field);
+    expect(t.widget<TextField>(field).controller!.text, '50.000');
     await t.enterText(field, '50001');
     await t.pumpAndSettle();
     expect(t.widget<FilledButton>(save).onPressed, isNull);
@@ -1119,9 +1166,11 @@ void main() {
       'Khách đổi ý',
     );
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Lưu phiếu'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Xác nhận đổi trả'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Lưu phiếu').last);
+    await tester.tap(
+      find.widgetWithText(FilledButton, 'Xác nhận đổi trả').last,
+    );
     await tester.pumpAndSettle();
     final saved = api.calls
         .lastWhere((c) => c.$2?['quote'] != true && c.$2 != null)

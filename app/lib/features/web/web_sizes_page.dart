@@ -374,7 +374,10 @@ class _SizeEditorState extends State<_SizeEditor> {
         onPressed: busy ? null : () => Navigator.pop(context, false),
         child: const Text('Hủy'),
       ),
-      FilledButton(onPressed: busy ? null : save, child: const Text('Lưu')),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: const Text('Lưu bảng size'),
+      ),
     ],
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,

@@ -69,7 +69,14 @@ void main() {
     await t.tap(find.textContaining('Áo sơ mi trắng').first);
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Giá riêng'), '115000');
-    await t.tap(find.text('Lưu'));
+    expect(
+      t
+          .widget<TextField>(find.widgetWithText(TextField, 'Giá riêng'))
+          .controller!
+          .text,
+      '115.000',
+    );
+    await t.tap(find.text('Lưu bảng giá'));
     await t.pumpAndSettle();
     expect(api.saves.single['kind'], 'price_list');
     final cfg = api.saves.single['config'] as Map;
@@ -90,7 +97,7 @@ void main() {
     final field = find.widgetWithText(TextField, 'Phần trăm giảm');
     for (final input in ['NaN', '100,01', '12,055', '0', '12,05']) {
       await t.enterText(field, input);
-      await t.tap(find.text('Lưu'));
+      await t.tap(find.text('Lưu khuyến mãi'));
       await t.pumpAndSettle();
       if (input != '12,05') expect(api.saves, isEmpty);
     }
@@ -104,7 +111,7 @@ void main() {
     await t.tap(find.text('Khuyến mãi'));
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Số tiền giảm'), '35000');
-    await t.tap(find.text('Lưu'));
+    await t.tap(find.text('Lưu khuyến mãi'));
     await t.pumpAndSettle();
     expect(api.saves.single['config'], containsPair('value', 35000));
     expect(api.saves.single['config'], containsPair('discount_type', 'fixed'));

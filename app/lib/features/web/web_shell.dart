@@ -39,6 +39,8 @@ import 'web_tailoring_page.dart';
 import 'web_tailoring_rules_page.dart';
 import 'web_transfers_page.dart';
 
+part 'web_quick_help.dart';
+
 enum _Tab {
   home('Tổng quan'),
   sales('Bán hàng'),
@@ -751,7 +753,22 @@ class _WebWorkspaceState extends State<WebWorkspace>
               ),
             ],
           ),
-          actions: [accountMenu(s), const SizedBox(width: 8)],
+          actions: [
+            if (wide)
+              TextButton.icon(
+                onPressed: () => _showQuickHelp(context, current, s),
+                icon: const Icon(Icons.help_outline, size: 20),
+                label: const Text('Hướng dẫn'),
+              )
+            else
+              IconButton(
+                tooltip: 'Hướng dẫn nhanh',
+                onPressed: () => _showQuickHelp(context, current, s),
+                icon: const Icon(Icons.help_outline),
+              ),
+            accountMenu(s),
+            const SizedBox(width: 8),
+          ],
         );
         final main = priorities(pages);
         final position = main.indexWhere((page) => page.id == current.id);

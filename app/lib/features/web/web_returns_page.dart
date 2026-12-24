@@ -235,7 +235,8 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
   int get tender => due > 0 ? parseVnd(received.text) : 0;
   bool get invalidTender =>
       due > 0 &&
-      ((received.text.isNotEmpty && int.tryParse(received.text) == null) ||
+      ((received.text.isNotEmpty &&
+              int.tryParse(received.text.replaceAll('.', '')) == null) ||
           tender > due);
 
   @override
@@ -342,7 +343,7 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
         amountEdited = false;
         received.clear();
       } else if (!amountEdited) {
-        received.text = '$due';
+        received.text = groupedVnd(due);
       }
     } catch (e) {
       if (mounted && mine == ticket) error = friendlyError(e);
@@ -388,7 +389,7 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       context,
       title: voidMode ? 'Hủy hóa đơn?' : 'Xác nhận đổi/trả?',
       message: summary.join(' '),
-      confirm: voidMode ? 'Hủy hóa đơn' : 'Lưu phiếu',
+      confirm: voidMode ? 'Hủy hóa đơn' : 'Xác nhận đổi trả',
       danger: voidMode,
     )) {
       return;
@@ -502,7 +503,7 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
               ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
               : null,
           onPressed: busy || q == null || invalidTender ? null : submit,
-          child: Text(voidMode ? 'Hủy hóa đơn' : 'Lưu phiếu'),
+          child: Text(voidMode ? 'Hủy hóa đơn' : 'Xác nhận đổi trả'),
         ),
       ],
       child: IgnorePointer(

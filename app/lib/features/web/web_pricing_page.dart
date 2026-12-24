@@ -181,7 +181,9 @@ class _WebPricingPageState extends State<WebPricingPage> {
 
 class _PriceLine {
   _PriceLine(this.variantId, this.label, this.listPrice, int price)
-    : controller = TextEditingController(text: price > 0 ? '$price' : '');
+    : controller = TextEditingController(
+        text: price > 0 ? groupedVnd(price) : '',
+      );
   final String variantId, label;
   final int listPrice;
   final TextEditingController controller;
@@ -212,7 +214,9 @@ class _RuleEditorState extends State<_RuleEditor> {
     text: '${intOf(cfg['min_quantity']) < 1 ? 1 : cfg['min_quantity']}',
   );
   late final minTotal = TextEditingController(
-    text: intOf(cfg['min_total']) > 0 ? '${cfg['min_total']}' : '',
+    text: intOf(cfg['min_total']) > 0
+        ? groupedVnd(intOf(cfg['min_total']))
+        : '',
   );
   late bool allowCombo = cfg['allow_combo'] == true;
   late bool allowPriceList = cfg['allow_price_list'] == true;
@@ -224,7 +228,7 @@ class _RuleEditorState extends State<_RuleEditor> {
         ? ''
         : discountType == 'percent'
         ? _percent(intOf(cfg['value'])).replaceAll('%', '')
-        : '${cfg['value']}',
+        : groupedVnd(intOf(cfg['value'])),
   );
   late final voucher = TextEditingController(text: '${cfg['voucher'] ?? ''}');
   late final lines = [
@@ -357,7 +361,10 @@ class _RuleEditorState extends State<_RuleEditor> {
         onPressed: busy ? null : () => Navigator.pop(context, false),
         child: const Text('Hủy'),
       ),
-      FilledButton(onPressed: busy ? null : save, child: const Text('Lưu')),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: Text(kind == 'price_list' ? 'Lưu bảng giá' : 'Lưu khuyến mãi'),
+      ),
     ],
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -487,7 +494,6 @@ class _RuleEditorState extends State<_RuleEditor> {
                     child: MoneyField(
                       controller: l.controller,
                       label: 'Giá riêng',
-                      helper: '',
                     ),
                   ),
                   IconButton(

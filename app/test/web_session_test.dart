@@ -18,6 +18,23 @@ Map<String, Object?> response(DateTime now) => {
   'expires_at': now.add(const Duration(hours: 8)).toIso8601String(),
 };
 void main() {
+  test(
+    'Kết thúc phiên chưa xác nhận nhắc đối chiếu mà không lưu dữ liệu khách',
+    () {
+      final api = CloudApi('https://fixture.test')..token = 'qa';
+      final session = WebSession(api);
+      addTearDown(api.close);
+      addTearDown(session.dispose);
+      session.accept(response(DateTime.now().toUtc()));
+      session.checkoutUnconfirmed = true;
+      session.invalidate('Hết phiên.');
+      expect(session.message, contains('kiểm tra Hóa đơn'));
+      expect(session.checkoutUnconfirmed, isFalse);
+      expect(session.user, isNull);
+      expect(session.active, isFalse);
+    },
+  );
+
   test('Logout cũ trả 401 muộn không được xóa phiên Web mới', () async {
     final reply = Completer<http.Response>();
     final started = Completer<void>();

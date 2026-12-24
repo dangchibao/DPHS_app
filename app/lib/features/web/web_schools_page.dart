@@ -429,7 +429,7 @@ class _SchoolDialogState extends State<_SchoolDialog> with _Save {
                   'active': active,
                 });
               },
-        child: const Text('Lưu'),
+        child: const Text('Lưu trường'),
       ),
     ],
     child: Column(
@@ -526,7 +526,7 @@ class _ClassDialogState extends State<_ClassDialog> with _Save {
                   'active': active,
                 });
               },
-        child: const Text('Lưu'),
+        child: const Text('Lưu lớp'),
       ),
     ],
     child: Column(
@@ -638,7 +638,7 @@ class _StudentDialogState extends State<_StudentDialog> with _Save {
                   'active': active,
                 });
               },
-        child: const Text('Lưu'),
+        child: const Text('Lưu học sinh'),
       ),
     ],
     child: Column(

@@ -34,6 +34,7 @@ class _WebPortalState extends State<WebPortal> {
       username = TextEditingController(),
       password = TextEditingController();
   WebSession? session;
+  bool inWorkspace = false;
   bool busy = false, ready = false;
   String? error, notice;
 
@@ -130,13 +131,30 @@ class _WebPortalState extends State<WebPortal> {
     super.dispose();
   }
 
+  // showDialog mặc định mở trên Navigator gốc. Bỏ Navigator của quầy
+  // khi hết phiên chưa đủ để đóng các biểu mẫu và thông báo bên trên nó.
+  void sessionChanged() {
+    final wasActive = inWorkspace;
+    inWorkspace = session?.active == true;
+    if (!mounted || inWorkspace || !wasActive) return;
+    final portal = ModalRoute.of(context);
+    if (portal != null && portal.isActive) {
+      Navigator.of(context)
+          .popUntil((route) => route == portal || route.isFirst);
+    }
+    ScaffoldMessenger.maybeOf(context)
+      ?..clearSnackBars()
+      ..removeCurrentSnackBar();
+  }
+
   Future<WebSession> connection() async {
     final url = endpointUrl;
     cloudEndpoint(url, '/auth/me');
     if (session?.api.baseUrl != url) {
       session?.dispose();
       session?.api.close();
-      session = WebSession(widget.apiFactory?.call(url) ?? CloudApi(url));
+      session = WebSession(widget.apiFactory?.call(url) ?? CloudApi(url))
+        ..addListener(sessionChanged);
     }
     return session!;
   }

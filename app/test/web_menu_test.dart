@@ -75,6 +75,57 @@ Future<_Api> _login(WidgetTester tester, String role) async {
 }
 
 void main() {
+  testWidgets('Phiên hết hạn đóng cả hộp thoại đang mở trên quầy', (t) async {
+    final api = await _login(t, 'cashier');
+    await t.tap(find.text('Gợi ý size').first);
+    await t.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    api.onUnauthorized!();
+    await t.pumpAndSettle();
+    expect(find.textContaining('Phiên online hết hạn'), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byTooltip('Tài khoản'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Hướng dẫn nhanh trên điện thoại đổi theo trang và giữ nguyên quầy',
+    (t) async {
+      await _login(t, 'cashier');
+      t.view.physicalSize = const Size(320, 640);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Hướng dẫn nhanh'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Tìm hoặc quét mã hàng'), findsOneWidget);
+      expect(find.textContaining('đừng thu tiền lần nữa'), findsOneWidget);
+      await t.tap(find.text('Đã hiểu'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Hóa đơn').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Hướng dẫn nhanh'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('In / PDF nếu cần'), findsOneWidget);
+      expect(find.textContaining('Tìm hoặc quét mã hàng'), findsNothing);
+      await t.tap(find.text('Đã hiểu'));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Hướng dẫn kho cho kế toán chỉ có thao tác tra cứu', (t) async {
+    await _login(t, 'accountant');
+    await t.tap(find.text('HÀNG HÓA'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Kho hàng').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Hướng dẫn'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Lọc các mặt hàng đã hết'), findsOneWidget);
+    expect(find.textContaining('chọn Điều chỉnh kho'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Menu Web nhóm theo quyền kế toán, nhắc đổi mật khẩu', (
     tester,
   ) async {

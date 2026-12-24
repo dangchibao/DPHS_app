@@ -38,14 +38,16 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
     super.initState();
     final config = widget.rule?['config'] as Map?;
     if (config == null) return;
-    salary.text = '${config['base_salary']}';
+    salary.text = groupedVnd(intOf(config['base_salary']));
     days.text = '${config['standard_days']}';
     final bps = intOf(config['commission_bps']);
     commission.text = bps % 100 == 0 ? '${bps ~/ 100}' : '${bps / 100}';
     for (final tier in config['bonus_tiers'] as List) {
       tiers.add((
-        TextEditingController(text: '${(tier as Map)['threshold']}'),
-        TextEditingController(text: '${tier['amount']}'),
+        TextEditingController(
+          text: groupedVnd(intOf((tier as Map)['threshold'])),
+        ),
+        TextEditingController(text: groupedVnd(intOf(tier['amount']))),
       ));
     }
   }
@@ -64,20 +66,22 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
 
   Future<void> save() async {
     final standard = int.tryParse(days.text) ?? 0;
-    final percent = double.tryParse(commission.text.trim().replaceAll(',', '.'));
+    final percent = double.tryParse(
+      commission.text.trim().replaceAll(',', '.'),
+    );
     final bonus = [
       for (final tier in tiers)
-        {
-          'threshold': parseVnd(tier.$1.text),
-          'amount': parseVnd(tier.$2.text),
-        },
+        {'threshold': parseVnd(tier.$1.text), 'amount': parseVnd(tier.$2.text)},
     ]..sort((a, b) => a['threshold']!.compareTo(b['threshold']!));
     var message = '';
     if (salary.text.isEmpty) {
       message = 'Nhập lương cơ bản (có thể là 0).';
     } else if (standard < 1 || standard > 31) {
       message = 'Ngày công chuẩn từ 1 đến 31.';
-    } else if (percent == null || percent < 0 || percent > 100) {
+    } else if (percent == null ||
+        !percent.isFinite ||
+        percent < 0 ||
+        percent > 100) {
       message = 'Hoa hồng từ 0 đến 100%.';
     } else if ({for (final t in bonus) t['threshold']}.length != bonus.length) {
       message = 'Hai mức thưởng không được trùng doanh số.';

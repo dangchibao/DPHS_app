@@ -99,58 +99,74 @@ class _VndFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final digits = newValue.text;
-    if (digits.isEmpty) return newValue;
+    // Từ chối giá âm hoặc phần lẻ dán từ bảng tính. Khi gõ từng
+    // chữ số, vị trí dấu nhóm của giá trị cũ có thể chưa đúng.
+    final raw = newValue.text;
+    if (raw.contains(RegExp(r'[-−]'))) return oldValue;
+    final selection = oldValue.selection;
+    final replaced = selection.isValid ? selection.end - selection.start : 0;
+    final inserted = raw.length - oldValue.text.length + replaced;
+    if (inserted > 1 &&
+        RegExp(
+          r'[.,]\d{1,2}\s*(đ|₫|VND)?\s*$',
+          caseSensitive: false,
+        ).hasMatch(raw)) {
+      return oldValue;
+    }
+    final filtered = FilteringTextInputFormatter.digitsOnly.formatEditUpdate(
+      oldValue,
+      newValue,
+    );
+    final digits = filtered.text.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+    if (digits.isEmpty) return filtered;
+    if (digits.length > 16) return oldValue;
+    final zeros = filtered.text.length - digits.length;
     final text = digits.replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+$)'),
       (m) => '${m[1]}.',
     );
-    int cursor(int i) =>
-        i <= 0 ? 0 : i + (digits.length - 1) ~/ 3 - (digits.length - i) ~/ 3;
+    int cursor(int offset) {
+      final i = offset - zeros;
+      return i <= 0
+          ? 0
+          : i + (digits.length - 1) ~/ 3 - (digits.length - i) ~/ 3;
+    }
+
     return TextEditingValue(
       text: text,
       selection: TextSelection(
-        baseOffset: cursor(newValue.selection.baseOffset),
-        extentOffset: cursor(newValue.selection.extentOffset),
+        baseOffset: cursor(filtered.selection.baseOffset),
+        extentOffset: cursor(filtered.selection.extentOffset),
       ),
     );
   }
 }
 
-/// Chỉ bật phân nhóm khi nơi nhận dùng parseVnd.
+/// Tiền luôn phân nhóm theo VND. Số ngày công và số lượng vẫn là chữ số liền.
 class MoneyField extends StatelessWidget {
   const MoneyField({
     super.key,
     required this.controller,
     required this.label,
     this.onChanged,
-    this.helper,
     this.money = true,
-    this.groupDigits = false,
     this.enabled = true,
   });
   final TextEditingController controller;
   final String label;
   final ValueChanged<int>? onChanged;
-  final String? helper;
-  final bool money, enabled, groupDigits;
+  final bool money, enabled;
   @override
   Widget build(BuildContext context) => TextField(
     controller: controller,
     enabled: enabled,
     keyboardType: TextInputType.number,
     inputFormatters: [
-      FilteringTextInputFormatter.digitsOnly,
-      if (groupDigits) _VndFormatter(),
+      if (money) _VndFormatter() else FilteringTextInputFormatter.digitsOnly,
     ],
     onChanged: (v) => onChanged?.call(parseVnd(v)),
     decoration: InputDecoration(
       labelText: label,
-      helperText:
-          helper ??
-          (money && !groupDigits && controller.text.isNotEmpty
-              ? vnd(int.tryParse(controller.text) ?? 0)
-              : null),
       suffixText: money ? 'đ' : null,
     ),
   );

@@ -134,7 +134,7 @@ class _Rate {
               ),
       ),
       amount = TextEditingController(
-        text: rate == null ? '' : '${rate['amount']}',
+        text: rate == null ? '' : groupedVnd(intOf(rate['amount'])),
       );
   String field;
   final TextEditingController threshold, step, amount;
@@ -148,7 +148,9 @@ class _Rate {
 class _Option {
   _Option(this.key, String label, int amount)
     : label = TextEditingController(text: label),
-      amount = TextEditingController(text: amount > 0 ? '$amount' : '');
+      amount = TextEditingController(
+        text: amount > 0 ? groupedVnd(amount) : '',
+      );
   final String key;
   final TextEditingController label, amount;
   void dispose() {
@@ -171,7 +173,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   );
   late final name = TextEditingController(text: '${widget.row?['name'] ?? ''}');
   late final baseFee = TextEditingController(
-    text: intOf(cfg['base_fee']) > 0 ? '${cfg['base_fee']}' : '',
+    text: intOf(cfg['base_fee']) > 0 ? groupedVnd(intOf(cfg['base_fee'])) : '',
   );
   late final rates = [
     for (final e in ((cfg['rates'] as Map?) ?? const {}).entries)
@@ -282,7 +284,10 @@ class _RuleEditorState extends State<_RuleEditor> {
         onPressed: busy ? null : () => Navigator.pop(context, false),
         child: const Text('Hủy'),
       ),
-      FilledButton(onPressed: busy ? null : save, child: const Text('Lưu')),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: const Text('Lưu bảng phụ thu'),
+      ),
     ],
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,7 +344,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                       labelText: '${input.$2} (${_unit(r.field)})',
                     ),
                   ),
-                MoneyField(controller: r.amount, label: 'Thu thêm', helper: ''),
+                MoneyField(controller: r.amount, label: 'Thu thêm'),
               ],
               action: IconButton(
                 tooltip: 'Bỏ mức',
@@ -394,7 +399,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                     counterText: '',
                   ),
                 ),
-                MoneyField(controller: o.amount, label: 'Thu thêm', helper: ''),
+                MoneyField(controller: o.amount, label: 'Thu thêm'),
               ],
               action: IconButton(
                 tooltip: 'Bỏ yêu cầu',

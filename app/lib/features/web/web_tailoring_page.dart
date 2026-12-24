@@ -794,7 +794,6 @@ class _TailorDialogState extends State<_TailorDialog> {
                           width: width,
                           child: MoneyField(
                             controller: deposit,
-                            groupDigits: true,
                             label: 'Tiền cọc / đã thu',
                             onChanged: (_) => setState(() {}),
                           ),

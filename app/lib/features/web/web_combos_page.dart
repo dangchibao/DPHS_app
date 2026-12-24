@@ -152,7 +152,7 @@ class _ComboEditor extends StatefulWidget {
 class _ComboEditorState extends State<_ComboEditor> {
   late final name = TextEditingController(text: '${widget.row?['name'] ?? ''}');
   late final price = TextEditingController(
-    text: widget.row == null ? '' : '${widget.row!['price']}',
+    text: widget.row == null ? '' : groupedVnd(intOf(widget.row!['price'])),
   );
   late final parts = widget.row == null
       ? [_PartEdit(null, 1)]
@@ -224,7 +224,10 @@ class _ComboEditorState extends State<_ComboEditor> {
         onPressed: busy ? null : () => Navigator.pop(context, false),
         child: const Text('Hủy'),
       ),
-      FilledButton(onPressed: busy ? null : save, child: const Text('Lưu')),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: const Text('Lưu combo'),
+      ),
     ],
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
