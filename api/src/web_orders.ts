@@ -8,7 +8,9 @@ import {
   documentSearch,
   pageOffset,
   resultPage,
-  namePattern,
+  foldName,
+  nameContains,
+  documentContains,
   nextCode,
   requireWeb,
   reservedQuantity,
@@ -372,7 +374,7 @@ export async function webReservations(
       json_extract(d.metadata_json,'$.expires_at') expires_at,${STATES} state
       FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type='DH' AND d.kind='reservation'
-      AND (?3='' OR d.code LIKE ?5 ESCAPE '\\' OR (?3 IS NOT NULL AND (c.name GLOB ?6 OR c.phone LIKE ?5 ESCAPE '\\')))
+      AND (?3='' OR ${documentContains("d.code", 3, 5)} OR (?3 IS NOT NULL AND (${nameContains("c.name", 6)} OR instr(lower(c.phone),lower(?3)))))
       AND (?7=0 OR (${STATES})='active')
       ORDER BY d.issued_at DESC, d.id DESC LIMIT 201 OFFSET ?8`,
     )
@@ -382,7 +384,7 @@ export async function webReservations(
       search.text,
       actor.device_id,
       search.pattern,
-      namePattern(search.text ?? ""),
+      foldName(search.text ?? ""),
       url.searchParams.get("active") === "1" ? 1 : 0,
       pageOffset(url, 200),
     )
@@ -552,7 +554,7 @@ export async function webTailoring(
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) debt
       FROM documents d JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type='MR' AND d.kind='tailoring'
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name GLOB ?4 OR c.phone LIKE ?3 ESCAPE '\\')))
+      AND (?2='' OR ${documentContains("d.code", 2, 3)} OR (?2 IS NOT NULL AND (${nameContains("c.name", 4)} OR instr(lower(c.phone),lower(?2)))))
       ) WHERE (?5=-1 OR status=?5) AND (?6='' OR (status<>3 AND due_date<>'' AND due_date<?6))
       ORDER BY issued_at DESC,id DESC LIMIT 301 OFFSET ?7`,
     )
@@ -560,7 +562,7 @@ export async function webTailoring(
       actor.store_id,
       search.text,
       search.pattern,
-      namePattern(search.text ?? ""),
+      foldName(search.text ?? ""),
       progress ? Number(progress) : -1,
       overdue ? today : "",
       pageOffset(url, 300),

@@ -15,7 +15,9 @@ import {
   documentSearch,
   pageOffset,
   resultPage,
-  namePattern,
+  foldName,
+  nameContains,
+  documentContains,
   nextCode,
   requireWeb,
   reservedQuantity,
@@ -152,15 +154,15 @@ export async function webReturns(
         json_extract(d.metadata_json,'$.refund') refund,json_extract(d.metadata_json,'$.received') received
         FROM documents d LEFT JOIN documents o ON o.store_id=d.store_id AND o.id=d.original_id LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
         WHERE d.store_id=?1 AND d.type='DT'
-        AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR o.code LIKE ?3 ESCAPE '\\' OR
-             (?2 IS NOT NULL AND (c.name GLOB ?4 OR c.phone LIKE ?3 ESCAPE '\\')))
+        AND (?2='' OR ${documentContains("d.code", 2, 3)} OR ${documentContains("o.code", 2, 3)} OR
+             (?2 IS NOT NULL AND (${nameContains("c.name", 4)} OR instr(lower(c.phone),lower(?2)))))
         ORDER BY d.issued_at DESC,d.id DESC LIMIT 201 OFFSET ?5`,
       )
       .bind(
         actor.store_id,
         search.text,
         search.pattern,
-        namePattern(search.text ?? ""),
+        foldName(search.text ?? ""),
         pageOffset(url, 200),
       )
       .all();
@@ -173,14 +175,14 @@ export async function webReturns(
       WHERE d.store_id=?1 AND ((d.type='HD' AND d.kind='sale') OR (d.type='DT' AND d.kind IN ('return','exchange')))
       AND ${NOT_CANCELLED}
       AND EXISTS(SELECT 1 FROM invoice_lines l WHERE l.store_id=d.store_id AND l.document_id=d.id AND l.quantity>COALESCE((SELECT SUM(quantity) FROM return_lines r WHERE r.store_id=l.store_id AND r.original_line_id=l.id),0))
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name GLOB ?4 OR c.phone LIKE ?3 ESCAPE '\\')))
+      AND (?2='' OR ${documentContains("d.code", 2, 3)} OR (?2 IS NOT NULL AND (${nameContains("c.name", 4)} OR instr(lower(c.phone),lower(?2)))))
       ORDER BY d.issued_at DESC,d.id DESC LIMIT 101 OFFSET ?5`,
     )
     .bind(
       actor.store_id,
       search.text,
       search.pattern,
-      namePattern(search.text ?? ""),
+      foldName(search.text ?? ""),
       pageOffset(url, 100),
     )
     .all();

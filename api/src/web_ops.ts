@@ -118,8 +118,8 @@ export function limitedSearch(url: URL): string {
   return search;
 }
 
-// SQLite GLOB nhận nhóm ký tự Unicode. Dùng tham số bind và coi ký tự
-// đặc biệt người dùng gõ là văn bản để tìm không dấu trước khi giới hạn số dòng.
+// D1 giới hạn kích thước mẫu LIKE/GLOB. Chỉ ánh xạ các chữ tiếng Việt
+// bằng hằng số, từ khóa của người dùng luôn đi qua tham số bind.
 const viLetters: Record<string, string> = {
   a: "aàáảãạăằắẳẵặâầấẩẫậ",
   e: "eèéẻẽẹêềếểễệ",
@@ -141,24 +141,45 @@ export function resultPage<T>(records: T[], size: number) {
   return { rows: records.slice(0, size), has_more: records.length > size };
 }
 
-export function namePattern(term: string) {
-  const letters = term
+export function foldName(term: string) {
+  return term
     .toLowerCase()
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .replaceAll("đ", "d");
-  return (
-    "*" +
-    Array.from(letters, (ch) => {
-      const set = viLetters[ch] ?? ch;
-      return set === "]"
-        ? "[]]"
-        : set === "^"
-          ? "^"
-          : "[" + set + (/[a-z]/.test(set) ? set.toUpperCase() : "") + "]";
-    }).join("") +
-    "*"
-  );
+}
+
+const foldedLetter = Object.entries(viLetters)
+  .map(
+    ([base, group]) =>
+      `WHEN instr('${group + group.toUpperCase()}', letter) THEN '${base}'`,
+  )
+  .join(" ");
+
+// Tìm trực tiếp nếu được. Với tên có dấu, chuyển từng ký tự trong D1
+// trước khi phân trang, không lấy toàn bộ dữ liệu về Worker để lọc.
+export function nameContains(
+  column: "c.name" | "p.name" | "v.color" | "st.name",
+  param: number,
+) {
+  return `(CASE
+    WHEN instr(lower(${column}), ?${param}) THEN 1
+    WHEN ${column} IS NULL OR length(${column})<length(?${param}) OR ${column} NOT GLOB '*[À-ỹ]*' THEN 0
+    ELSE (WITH RECURSIVE chars(n,letter) AS (
+      SELECT 1,substr(${column},1,1)
+      UNION ALL SELECT n+1,substr(${column},n+1,1) FROM chars WHERE n<length(${column})
+    ) SELECT instr(group_concat(CASE WHEN unicode(letter) BETWEEN 768 AND 879 THEN '' ${foldedLetter} ELSE lower(letter) END, '' ORDER BY n), ?${param}) FROM chars)
+  END)`;
+}
+
+// Mẫu LIKE chỉ dành cho số chứng từ rút gọn do máy chủ tạo.
+export function documentContains(
+  column: "d.code" | "o.code",
+  text: number,
+  pattern: number,
+) {
+  return `(CASE WHEN ?${text} IS NULL THEN ${column} LIKE ?${pattern}
+    ELSE instr(lower(${column}),lower(?${text})) END)`;
 }
 
 // Số ngắn chỉ để tra cứu. Giữ mọi kết quả trùng số ở các quầy và ngày khác nhau.
@@ -170,7 +191,7 @@ export function documentSearch(url: URL) {
     const serial = m[2].replace(/^0+(?=\d)/, "").padStart(3, "0");
     return { text: null, pattern: `${prefix}%-${serial}` };
   }
-  return { text: term, pattern: like(term) };
+  return { text: term, pattern: "" };
 }
 
 /** Giao dịch này đã được máy chủ ghi nhận (gửi lại sau khi mất mạng). */
@@ -246,18 +267,17 @@ export async function webSellProducts(
       LEFT JOIN stock_balances b ON b.store_id=?3 AND b.variant_id=v.id
       LEFT JOIN device_stock_allocations a ON a.store_id=?3 AND a.device_id=?4 AND a.variant_id=v.id
       WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6)
-      AND (?2='' OR v.barcode=?2 OR p.name GLOB ?7 OR v.sku LIKE ?1 ESCAPE '\\'
-        OR v.size LIKE ?1 ESCAPE '\\' OR v.color GLOB ?7)
-      ORDER BY (v.barcode=?2 AND ?2!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 61 OFFSET ?8`,
+      AND (?2='' OR v.barcode=?2 OR ${nameContains("p.name", 1)} OR instr(lower(v.sku),lower(?2))
+        OR instr(lower(v.size),lower(?2)) OR ${nameContains("v.color", 1)})
+      ORDER BY (v.barcode=?2 AND ?2!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 61 OFFSET ?7`,
     )
     .bind(
-      search ? like(search) : "",
+      foldName(search),
       search,
       actor.store_id,
       actor.device_id,
       new Date().toISOString(),
       url.searchParams.get("product_id") ?? "",
-      namePattern(search),
       pageOffset(url, 60),
     )
     .all<Record<string, unknown>>();
@@ -1122,7 +1142,7 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled
       FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type IN ('HD','DT') AND (?7='' OR d.customer_id=?7)
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name GLOB ?6 OR c.phone LIKE ?3 ESCAPE '\\')))
+      AND (?2='' OR ${documentContains("d.code", 2, 3)} OR (?2 IS NOT NULL AND (${nameContains("c.name", 6)} OR instr(lower(c.phone),lower(?2)))))
       ${from ? "AND d.issued_at>=?4 AND d.issued_at<?5" : "AND ?4=?4 AND ?5=?5"}
       ORDER BY d.issued_at DESC,d.id DESC LIMIT 101 OFFSET ?8`,
     )
@@ -1132,7 +1152,7 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       search.pattern,
       from?.toISOString() ?? "",
       from ? new Date(from.getTime() + 86400000).toISOString() : "",
-      namePattern(search.text ?? ""),
+      foldName(search.text ?? ""),
       customer ?? "",
       pageOffset(url, 100),
     )
@@ -1229,16 +1249,10 @@ export async function webCustomers(
     .prepare(
       `SELECT c.id,c.name,c.phone,c.kind,
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
-      FROM customers c WHERE c.store_id=?1 AND (?2='' OR c.name GLOB ?3 OR c.phone LIKE ?4 ESCAPE '\\')
-      ORDER BY c.name,c.id LIMIT 101 OFFSET ?5`,
+      FROM customers c WHERE c.store_id=?1 AND (?2='' OR ${nameContains("c.name", 3)} OR instr(lower(c.phone),lower(?2)))
+      ORDER BY c.name,c.id LIMIT 101 OFFSET ?4`,
     )
-    .bind(
-      actor.store_id,
-      search,
-      namePattern(search),
-      like(search),
-      pageOffset(url, 100),
-    )
+    .bind(actor.store_id, search, foldName(search), pageOffset(url, 100))
     .all();
   return Response.json(resultPage(rows.results, 100));
 }
@@ -1368,18 +1382,17 @@ export async function webStock(
       LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?3 AND a.variant_id=v.id
       LEFT JOIN store_variant_settings s ON s.store_id=?1 AND s.variant_id=v.id
       WHERE v.active=1 AND p.active=1
-        AND (?5='' OR v.barcode=?5 OR p.name GLOB ?6 OR v.sku LIKE ?2 ESCAPE '\\'
-          OR v.size LIKE ?2 ESCAPE '\\' OR v.color GLOB ?6)
-        AND (?7=0 OR COALESCE(b.quantity,0)<=COALESCE(s.low_stock_threshold,5))
-      ORDER BY (v.barcode=?5 AND ?5!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 101 OFFSET ?8`,
+        AND (?5='' OR v.barcode=?5 OR ${nameContains("p.name", 2)} OR instr(lower(v.sku),lower(?5))
+          OR instr(lower(v.size),lower(?5)) OR ${nameContains("v.color", 2)})
+        AND (?6=0 OR COALESCE(b.quantity,0)<=COALESCE(s.low_stock_threshold,5))
+      ORDER BY (v.barcode=?5 AND ?5!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 101 OFFSET ?7`,
     )
     .bind(
       actor.store_id,
-      search ? like(search) : "",
+      foldName(search),
       actor.device_id,
       new Date().toISOString(),
       search,
-      namePattern(search),
       url.searchParams.get("low") === "1" ? 1 : 0,
       pageOffset(url, 100),
     )
@@ -1518,15 +1531,14 @@ export async function webDebts(
     .prepare(
       `SELECT c.id,c.name,c.phone,SUM(r.amount) debt,MIN(NULLIF(r.due_date,'')) due_date
       FROM receivable_report_balances r JOIN customers c ON c.store_id=r.store_id AND c.id=r.customer_id
-      WHERE r.store_id=?1 AND r.amount>0 AND (?2='' OR c.name GLOB ?3 OR c.phone LIKE ?4 ESCAPE '\\')
-      GROUP BY c.id HAVING (?5='' OR MIN(NULLIF(r.due_date,'')) < ?5)
-      ORDER BY debt DESC,c.id LIMIT 201 OFFSET ?6`,
+      WHERE r.store_id=?1 AND r.amount>0 AND (?2='' OR ${nameContains("c.name", 3)} OR instr(lower(c.phone),lower(?2)))
+      GROUP BY c.id HAVING (?4='' OR MIN(NULLIF(r.due_date,'')) < ?4)
+      ORDER BY debt DESC,c.id LIMIT 201 OFFSET ?5`,
     )
     .bind(
       actor.store_id,
       search,
-      namePattern(search),
-      like(search),
+      foldName(search),
       late ? today : "",
       pageOffset(url, 200),
     )

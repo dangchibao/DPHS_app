@@ -617,6 +617,32 @@ it("Tìm công nợ trước giới hạn 200 khách, không dấu, đúng cửa
   }
 });
 
+it("Tìm tên dài, dấu tổ hợp và ký tự đặc biệt như văn bản trong kho và tại quầy", async () => {
+  const f = setup();
+  try {
+    const label = "Khăn quàng đỏ ĐỒNG PHỤC 100%_[QA]*";
+    const update = f.sqlite.prepare("UPDATE products SET name=? WHERE id='p1'");
+    for (const name of [label, label.normalize("NFD")]) {
+      update.run(name);
+      for (const list of [webStock, webSellProducts]) {
+        const read = async (term: string) => {
+          const url = new URL(base);
+          url.searchParams.set("search", term);
+          return (await json(await list(f.db, f.a, url))).rows;
+        };
+        expect(await read("khan quang do")).toMatchObject([{ id: "v1" }]);
+        expect(await read("khăn quàng đỏ đồng phục 100%_[QA]*")).toHaveLength(
+          1,
+        );
+        expect(await read("100%_[QA]?")).toHaveLength(0);
+        expect(await read("ặ".repeat(100))).toHaveLength(0);
+      }
+    }
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 it("Tìm kho trên toàn bộ size, ưu tiên mã quét, lọc sắp hết trước phân trang", async () => {
   const f = setup();
   try {

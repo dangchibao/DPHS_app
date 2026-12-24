@@ -7,6 +7,7 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 
 ## 2. Đang làm dở
 Đã rà soát 27 mục Web (LEVEL 3), cập nhật [Web 0.7.2+9](docs/phases/web-main-20261224.md) trên máy, nhánh main. Dùng Mo-Web-DPHS.cmd để mở lại. Phạm vi người dùng chọn gồm máy này và GitHub main, không triển khai Cloudflare.
+- Đã sửa lỗi 500 của D1 khi tìm tên dài không dấu. API dùng instr và chuẩn hóa dấu tiếng Việt trước khi phân trang. Kiểm tra lại 64 trường hợp bổ sung trên D1 ở hai cửa hàng, gồm "khan quang do".
 - Thêm phân trang, lọc trước khi giới hạn danh sách, tìm không dấu, chặn phản hồi cũ. Chọn lớp theo trường, ưu tiên mã vạch chính xác. Thủ kho chuyển hàng qua dữ liệu kho.
 - Thêm khách có mã chống ghi trùng. Khi mất phản hồi, thử lại trong hộp thoại hiện tại. Nếu đã đóng, tra lại trước khi tạo.
 Đã làm [khôi phục giỏ khi đóng trình duyệt](docs/phases/web-cart-restore-20261224.md) (LEVEL 3). WebCartCache lưu bản mã theo tài khoản, vai trò, cửa hàng và thiết bị, Web Locks tách quầy. F5, đóng tab và hết phiên giữ giỏ. Đăng xuất chủ động xóa nhóm giỏ của quầy hiện tại. Đơn chờ chỉ gửi lại khi chọn thử lại.
@@ -21,7 +22,7 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 - Ba tệp sinh tự động trong app/windows/flutter có trạng thái M từ đầu phiên do xuống dòng, không có diff nội dung và không thuộc đợt này.
 
 ## 3. Làm tiếp ngay
-1. Nghiệm thu thêm bộ lọc và phân trang trên dữ liệu QA lớn theo hướng dẫn bản 0.7.2. Thử thoát hẳn và mở lại giao diện PWA sau khi hết phiên trên Safari và điện thoại thật. Kiểm tra máy quét và máy in khi có thiết bị QA.
+1. Đo thêm thời gian tìm kiếm ở cửa hàng có hàng chục nghìn tên sản phẩm và khách hàng trên D1 riêng. Thử thoát hẳn và mở lại giao diện PWA sau khi hết phiên trên Safari và điện thoại thật. Kiểm tra máy quét và máy in khi có thiết bị QA.
 2. Kiểm tra bàn phím số, nhập số đo thập phân và phụ thu nhiều yêu cầu khi dùng điện thoại thật. Các ca widget đã đạt, xem báo cáo.
 3. Kiểm tra bản sao lưu ngoài máy. Phạm vi đợt này chỉ local và main GitHub. Cloud cần yêu cầu mới. Cập nhật API trước rồi Web cùng đợt, giữ SESSION_SECRET ổn định.
 
@@ -35,10 +36,11 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 ## 5. Đã kiểm và chưa kiểm
 | Việc | Kết quả 24/12 |
 |---|---|
-| Workers | TypeScript đạt, 221/221 kiểm thử, build dry-run đạt |
+| Workers | TypeScript đạt, 222/222 kiểm thử, build dry-run đạt |
 | Định dạng API | Prettier đạt với --end-of-line auto trên Windows. Lệnh mặc định báo 113 tệp CRLF |
 | Flutter | analyze sạch, 121/121 kiểm thử Web, 8/8 kiểm thử công cụ Web. Chưa chạy toàn bộ native |
 | Web release | Đã xác minh 78 tệp trong ZIP. http://localhost:8080/ chạy 0.7.2+9, khớp JS. HTTP 35/35 ở cả hai cửa hàng, kiểm tra kho và quyền bán của thủ kho đạt |
+| Kiểm tra 0.7.2 | Hỗ trợ nâng cao hiện đúng 0.7.2+9 ở 1280 và 320 px. Chạy lại WebCartCache qua bốn tiến trình Chrome đạt |
 | Khôi phục giỏ | Đóng hai tab, mở lại đúng cả hai quầy, giỏ cất và tiền thừa. Thử riêng WebCartCache qua 4 tiến trình Chrome liên tiếp, có đổi người và xóa giỏ |
 | QA trình duyệt | Hai tab bán cùng size, đổi giỏ, nhận thiếu 3/4, tất toán đơn may có cọc. Đã thử lại hoàn tác ở 390 px và phiếu nháp giữ 2 M, 1 L |
 | Kho trên bản Web mới | Đã ghi phiếu QA 2 giảm S từ 8 xuống 7 và tăng L từ 8 lên 9. Widget đã kiểm nhập nhiều size và chặn giảm quá tồn |
