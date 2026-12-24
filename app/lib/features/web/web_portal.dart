@@ -73,7 +73,7 @@ class _WebPortalState extends State<WebPortal> {
         s.api.token = null;
         return;
       }
-      if (response != null) s.accept(response, restoring: true);
+      if (response != null) await s.start(response, restoring: true);
     } catch (_) {
       // Không khôi phục được thì hiện màn đăng nhập bình thường.
     }
@@ -224,7 +224,7 @@ class _WebPortalState extends State<WebPortal> {
       s.api.token = null;
       return;
     }
-    s.accept(response);
+    await s.start(response);
   });
 
   @override

@@ -397,6 +397,42 @@ it("Chủ đặt lại mật khẩu nhân viên: mật khẩu cũ hết hiệu l
   }
 });
 
+it("Khóa giỏ chỉ ổn định trong đúng tài khoản, quyền, cửa hàng và thiết bị Web", async () => {
+  const { sqlite, send, login, env } = await fixture();
+  try {
+    const key = async (body: typeof login) => {
+      const response = await send("/auth/web/login", body);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { cart_storage_key?: string })
+        .cart_storage_key;
+    };
+    const first = await key(login);
+    expect(first).toBeTruthy();
+    sqlite.exec(`INSERT INTO devices(id,store_id,code,name,status,created_at,kind)
+      SELECT 'w2',store_id,'W2','Web 2',status,created_at,kind FROM devices WHERE id='w1'`);
+    expect(
+      await key({
+        ...login,
+        device_id: "w2",
+        installation_id: "second-browser-installation",
+      }),
+    ).not.toBe(first);
+    sqlite.exec(
+      "UPDATE employee_store_assignments SET role='cashier' WHERE user_id='u1'",
+    );
+    expect(await key(login)).not.toBe(first);
+    sqlite.exec(
+      "UPDATE employee_store_assignments SET role='owner' WHERE user_id='u1'",
+    );
+    expect(await key(login)).toBe(first);
+    env.ENVIRONMENT = "development";
+    delete env.SESSION_SECRET;
+    expect(await key(login)).toBeUndefined();
+  } finally {
+    sqlite.close();
+  }
+});
+
 it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đối và bị thu hồi khi đăng xuất/đổi quyền", async () => {
   const { sqlite, send, login, env } = await fixture();
   const restore = (cookie?: string, origin?: string) =>
@@ -424,7 +460,13 @@ it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đ�
       token: string;
       expires_at: string;
       cart_key: string;
+      cart_storage_key: string;
     };
+    expect(auth.cart_storage_key).toMatch(/^[a-f0-9]{64}$/);
+    expect(auth.cart_storage_key).not.toBe(auth.cart_key);
+    expect(
+      (await send("/auth/me", undefined, auth.cart_storage_key)).status,
+    ).toBe(401);
     expect(auth.cart_key).toMatch(/^[a-f0-9]{64}$/);
     expect(auth.cart_key).not.toBe(auth.token);
     expect(cookie.includes(auth.cart_key)).toBe(false);
@@ -441,11 +483,13 @@ it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đ�
     expect(restored.status).toBe(200);
     expect(restored.headers.get("Cache-Control")).toContain("no-store");
     const next = (await restored.json()) as {
+      cart_storage_key: string;
       cart_key: string;
       token: string;
       expires_at: string;
       user: { role: string };
     };
+    expect(next.cart_storage_key).toBe(auth.cart_storage_key);
     expect(next.cart_key).toBe(auth.cart_key);
     expect(next.token).not.toBe(auth.token);
     expect(next.expires_at).toBe(auth.expires_at);
@@ -459,9 +503,9 @@ it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đ�
     // Đăng nhập lại; đổi quyền/khóa tài khoản thu hồi khôi phục.
     const again = await send("/auth/web/login", login);
     const cookie2 = (again.headers.get("Set-Cookie") ?? "").split(";")[0];
-    expect(((await again.json()) as { cart_key: string }).cart_key).not.toBe(
-      auth.cart_key,
-    );
+    const fresh = (await again.json()) as typeof auth;
+    expect(fresh.cart_key).not.toBe(auth.cart_key);
+    expect(fresh.cart_storage_key).toBe(auth.cart_storage_key);
     expect((await restore(cookie2)).status).toBe(200);
     sqlite.exec("UPDATE sessions SET revoked=1 WHERE user_id='u1'");
     expect((await restore(cookie2)).status).toBe(401);

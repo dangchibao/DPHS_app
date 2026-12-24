@@ -2,7 +2,7 @@
 
 Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA hỗ trợ bán hàng, quản lý và báo cáo khi có mạng. Tiền nguyên VND, UI tiếng Việt.
 
-**24/12/2026 · [Thao tác quầy Web](docs/phases/web-counter-ux-20261224.md) · [Hướng dẫn nhanh và giao dịch chờ xác nhận](docs/phases/web-pwa-continued-20261224.md)**. Chọn **Hướng dẫn** hoặc dấu **?** ở cạnh tài khoản để xem cách dùng trang hiện tại. Nếu vừa gửi phiếu mà chưa có kết quả, giữ tab và thử lại cùng phiếu. Web tự lưu [giỏ đang bán và các giỏ đã cất](docs/phases/web-cart-restore-20261224.md) trong cùng tab. Khi tải lại và khôi phục được phiên, quầy mở lại giỏ và kiểm tra giá, tồn. Đăng xuất hoặc hết phiên sẽ mất giỏ.
+**24/12/2026 · [Thao tác quầy Web](docs/phases/web-counter-ux-20261224.md) · [Hướng dẫn nhanh và giao dịch chờ xác nhận](docs/phases/web-pwa-continued-20261224.md)**. Chọn **Hướng dẫn** hoặc dấu **?** ở cạnh tài khoản để xem cách dùng trang hiện tại. Nếu vừa gửi phiếu mà chưa có kết quả, giữ tab và thử lại cùng phiếu. Khi thấy **Đã lưu trên trình duyệt này**, bạn có thể đóng trình duyệt. Mở lại đúng địa chỉ trong cùng hồ sơ và đăng nhập đúng tài khoản, cửa hàng để [tiếp tục giỏ](docs/phases/web-cart-restore-20261224.md). Đăng xuất chủ động sẽ xóa các giỏ của quầy hiện tại.
 
 **15/12/2026 · [Bán đồng thời, kho, chuyển kho và may riêng trên Web](docs/phases/web-counter-ops-20261215.md)**. Đã kiểm tra bốn phiên cùng bán một size trên Worker cục bộ. Kho hiển thị tồn dự kiến sau điều chỉnh, phiếu chuyển ghi số thiếu theo size và đơn may hiển thị tiền trả lại. Dùng cùng phiên bản Worker và Web.
 

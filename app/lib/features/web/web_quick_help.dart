@@ -18,7 +18,7 @@ List<String> _instructions(_Tab page, WebSession session) {
             ],
     _Tab.sales => [
       'Tìm hoặc quét mã hàng. Chạm vào size đúng màu để thêm vào giỏ.',
-      'Dùng Cất giỏ để phục vụ khách khác. Mở lại bằng Giỏ tạm. Tải lại trong cùng tab và phiên vẫn giữ giỏ.',
+      'Dùng Cất giỏ để phục vụ khách khác. Mở lại trong Giỏ tạm. Sau khi đóng trình duyệt, dùng lại đúng hồ sơ và tài khoản ở cửa hàng này.',
       'Kiểm tra số lượng và Phải thu. Nếu khách trả tiền mặt, chọn mệnh giá hoặc nhập số tiền khách đưa.',
       'Bấm Thanh toán một lần. Chờ Đã bán xong rồi trả tiền thừa và in hóa đơn nếu cần.',
     ],

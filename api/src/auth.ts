@@ -410,6 +410,13 @@ export async function login(
       ...(web
         ? {
             cart_key: await webCartKey(restoreSecret),
+            cart_storage_key: await cartStorageKey(
+              env,
+              storeId,
+              deviceId,
+              user.id,
+              user.role,
+            ),
             store: await env.DB.prepare(
               "SELECT id,code,name FROM stores WHERE id=?",
             )
@@ -516,7 +523,10 @@ async function webPlace(
 
 // Chỉ cấp khóa giỏ cho phiên Web. Đổi bearer khi F5 vẫn đọc được giỏ,
 // đăng nhập mới có cookie khác. Không lưu khóa vào D1 hay trình duyệt.
-async function webCartKey(secret: string): Promise<string> {
+async function webCartKey(
+  secret: string,
+  purpose = "dphs:web-cart:v1",
+): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -525,8 +535,22 @@ async function webCartKey(secret: string): Promise<string> {
     false,
     ["sign"],
   );
-  return hex(
-    await crypto.subtle.sign("HMAC", key, encoder.encode("dphs:web-cart:v1")),
+  return hex(await crypto.subtle.sign("HMAC", key, encoder.encode(purpose)));
+}
+
+// Chỉ gọi sau khi xác thực đầy đủ. Tách khóa theo người, quyền, cửa hàng
+// và thiết bị đã duyệt. Đổi token hoặc đăng nhập lại không đổi khóa này.
+async function cartStorageKey(
+  env: Env,
+  store: string,
+  device: string,
+  user: string,
+  role: Role,
+): Promise<string | undefined> {
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) return undefined;
+  return webCartKey(
+    env.SESSION_SECRET,
+    JSON.stringify(["dphs:web-cart:v2", store, device, user, role]),
   );
 }
 
@@ -606,6 +630,13 @@ export async function restoreWeb(
   return Response.json({
     token,
     cart_key: await webCartKey(secret),
+    cart_storage_key: await cartStorageKey(
+      env,
+      row.store_id,
+      row.device_id,
+      row.user_id,
+      row.role,
+    ),
     expires_at: row.expires_at,
     user: {
       id: row.user_id,

@@ -22,6 +22,87 @@ class _Tab implements CartTab {
   }
 }
 
+class _Disk extends CartDisk {
+  _Disk(this.data, this.locks);
+  final Map<String, String> data;
+  final Set<String> locks;
+  final remembered = <String, String>{};
+  bool blocked = false;
+
+  _Disk newTab() => _Disk(data, locks);
+  @override
+  List<String> keys(String prefix) =>
+      data.keys.where((s) => s.startsWith(prefix)).toList();
+  @override
+  String? read(String slot) => data[slot];
+  @override
+  void write(String slot, String? value) {
+    if (value == null) {
+      data.remove(slot);
+    } else {
+      data[slot] = value;
+    }
+  }
+
+  @override
+  String? preferred(String prefix) => remembered[prefix];
+  @override
+  void remember(String prefix, String slot) => remembered[prefix] = slot;
+  @override
+  Future<void Function()?> acquire(String slot) async {
+    if (blocked) throw StateError('Storage is disabled');
+    if (!locks.add(slot)) return null;
+    return () => locks.remove(slot);
+  }
+}
+
+Map<String, Object?> _response({
+  String user = 'u1',
+  String store = 's1',
+  int hours = 8,
+}) => {
+  'user': {'id': user, 'role': 'owner', 'name': 'Chủ QA'},
+  'device_id': 'web-qa',
+  'store_id': store,
+  'expires_at': DateTime.now()
+      .toUtc()
+      .add(Duration(hours: hours))
+      .toIso8601String(),
+  'cart_storage_key': 'ef' * 32,
+  'cart_key': 'ab' * 32,
+};
+
+Future<WebSession> _start(
+  _Disk disk, {
+  String user = 'u1',
+  String store = 's1',
+  int hours = 8,
+  _Tab? tab,
+  bool restoring = false,
+}) async {
+  final api = CounterApi()..token = 'qa';
+  final session = WebSession(api, cartTab: tab ?? _Tab(), cartDisk: disk);
+  addTearDown(api.close);
+  addTearDown(session.dispose);
+  await session.start(
+    _response(user: user, store: store, hours: hours),
+    restoring: restoring,
+  );
+  return session;
+}
+
+Map<String, Object?> _saved(String id, {bool pending = false}) => {
+  'number': 1,
+  'drafts': [],
+  'current': {
+    'id': id,
+    'lines': [
+      {'quantity': 2},
+    ],
+  },
+  if (pending) 'pending': {'id': id},
+};
+
 WebCartCache _cache(_Tab tab, {String? key, List<String>? scope}) =>
     WebCartCache(
       tab: tab,
@@ -38,6 +119,229 @@ Future<void> _reload(WidgetTester t, CounterApi api, _Tab tab) async {
 }
 
 void main() {
+  testWidgets(
+    'Giỏ đã lưu cho phép đổi quầy sau khi tab kia đóng, giữ nguyên cả hai đơn',
+    (t) async {
+      final disk = _Disk({}, {});
+      final first = await _start(disk);
+      final a = first.api as CounterApi;
+      await mount(t, WebPosPage(api: a, cache: first.carts));
+      await scan(t, 'A');
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox.shrink());
+      final second = await _start(disk.newTab());
+      final b = second.api as CounterApi;
+      await mount(t, WebPosPage(api: b, cache: second.carts));
+      await scan(t, 'B');
+      await t.pumpAndSettle();
+      Future<void> pickOther() async {
+        await t.tap(find.text('Giỏ đã lưu'));
+        await t.pumpAndSettle();
+        await t.tap(find.textContaining('Quầy đã lưu ·'));
+        await t.pumpAndSettle();
+        await t.pump(const Duration(milliseconds: 600));
+        await t.pumpAndSettle();
+      }
+
+      await pickOther();
+      expect(find.textContaining('đang mở ở tab khác'), findsOneWidget);
+      expect(find.text('Áo B'), findsOneWidget);
+      first.carts!.close(clear: false);
+      b.price.complete({
+        'quote': {'subtotal': 100000, 'total': 100000},
+      });
+      await pickOther();
+      expect(find.text('Áo A'), findsOneWidget);
+      expect(find.text('Áo B'), findsNothing);
+      await pickOther();
+      expect(find.text('Áo B'), findsOneWidget);
+      expect(disk.data, hasLength(2));
+      expect(b.orders, isEmpty);
+      expect(b.quotes, 2);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Đơn chưa xác nhận qua phiên mới chỉ gửi khi thu ngân chọn thử lại',
+    (t) async {
+      final disk = _Disk({}, {});
+      final first = await _start(disk);
+      final a = first.api as CounterApi;
+      a.retry = true;
+      await mount(t, WebPosPage(api: a, cache: first.carts));
+      await scan(t, 'A');
+      await t.pumpAndSettle();
+      await t.tap(find.text('200.000'));
+      await t.pumpAndSettle();
+      await t.tap(find.textContaining('Thanh toán 100.000'));
+      await t.pumpAndSettle();
+      expect(a.orders, hasLength(1));
+      await t.pumpWidget(const SizedBox.shrink());
+      first.invalidate('Hết phiên');
+      final second = await _start(disk.newTab(), hours: 12);
+      final b = second.api as CounterApi;
+      await mount(t, WebWorkspace(session: second));
+      expect(second.checkoutUnconfirmed, isTrue);
+      expect(b.orders, isEmpty);
+      expect(b.quotes, 0);
+      expect(find.textContaining('Đừng thu tiền lần nữa'), findsOneWidget);
+      await t.tap(find.text('Thử lại cùng đơn'));
+      await t.pumpAndSettle();
+      expect(b.orders.single, a.orders.single);
+      expect(disk.data, isEmpty);
+      expect(find.text('Đã bán xong'), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('Quầy mở lại sau khi trình duyệt đóng và phiên hết hạn chỉ cho đúng người và cửa hàng', () async {
+    final disk = _Disk({}, {});
+    final first = await _start(disk);
+    expect(first.carts!.persistent, isTrue);
+    final data = _saved('customer-fixture');
+    expect(first.carts!.save(data), isTrue);
+    final saved = disk.data.values.single;
+    expect(saved, isNot(contains('customer-fixture')));
+    expect(saved, isNot(contains('ef' * 32)));
+    first.invalidate('Hết phiên');
+    expect(disk.locks, isEmpty);
+    final user = await _start(disk.newTab(), user: 'u2');
+    final store = await _start(disk.newTab(), store: 's2');
+    expect(user.carts!.hasSaved, isFalse);
+    expect(store.carts!.hasSaved, isFalse);
+    expect(disk.data.values.single, saved);
+    final next = await _start(disk.newTab(), hours: 12);
+    expect(next.carts!.takeInitial()!['current'], data['current']);
+    await next.logout();
+    expect(disk.data, isEmpty);
+  });
+
+  test(
+    'Hai tab không ghi đè, mở lại ưu tiên đơn chờ và không làm mất quầy kia',
+    () async {
+      final disk = _Disk({}, {});
+      final a = (await _start(disk)).carts!;
+      a.save(_saved('A', pending: true));
+      final b = (await _start(disk.newTab())).carts!;
+      expect(b.hasSaved, isFalse);
+      expect(await b.selectCounter(b.otherCounters().single.slot), isFalse);
+      b.save(_saved('B'));
+      expect(disk.data, hasLength(2));
+      a.close(clear: false);
+      b.close(clear: false);
+      expect(disk.locks, isEmpty);
+      final reopened = (await _start(disk.newTab())).carts!;
+      expect(reopened.takeInitial()!['pending'], {'id': 'A'});
+      reopened.save(null);
+      final other = reopened.otherCounters().single;
+      expect(other.units, 2);
+      expect(await reopened.selectCounter(other.slot), isTrue);
+      expect(reopened.takeInitial()!['current'], _saved('B')['current']);
+      expect(disk.data, hasLength(1));
+      reopened.save(null);
+      expect(disk.data, isEmpty);
+    },
+  );
+
+  test('F5 ưu tiên giỏ của đúng tab khi quầy khác đã đóng. Không mở lại bản đã thanh toán', () async {
+    final disk = _Disk({}, {});
+    final a = (await _start(disk)).carts!;
+    a.save(_saved('A'));
+    final b = (await _start(disk.newTab())).carts!;
+    b.save(_saved('B', pending: true));
+    a.close(clear: false);
+    b.close(clear: false);
+    final same = (await _start(disk, restoring: true)).carts!;
+    expect(same.takeInitial()!['current'], _saved('A')['current']);
+    final slot = same.otherCounters().single.slot;
+    disk.data.remove(slot);
+    expect(await same.selectCounter(slot), isFalse);
+    expect(disk.data, hasLength(1));
+    expect(disk.locks, hasLength(1));
+  });
+
+  test(
+    'Nâng cấp giỏ F5 cũ an toàn, không mất bản trong tab khi thiếu Web Locks',
+    () async {
+      final disk = _Disk({}, {});
+      final tab = _Tab();
+      final response = _response();
+      final api = CounterApi()..token = 'qa';
+      addTearDown(api.close);
+      final old = WebSession(api, cartTab: tab)..accept(response);
+      old.carts!.save(_saved('old'));
+      old.dispose();
+      final legacyData = tab.value;
+      final session = WebSession(api, cartTab: tab, cartDisk: disk);
+      addTearDown(session.dispose);
+      disk.blocked = true;
+      await session.start(response, restoring: true);
+      expect(session.carts!.persistent, isFalse);
+      expect(tab.value, legacyData);
+      disk.blocked = false;
+      await session.start(response, restoring: true);
+      expect(session.carts!.persistent, isTrue);
+      expect(tab.value, isNull);
+      expect(
+        session.carts!.takeInitial()!['current'],
+        _saved('old')['current'],
+      );
+      expect(disk.data, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'Đóng trình duyệt rồi đăng nhập lại lấy cả giỏ đang bán và giỏ đã cất',
+    (t) async {
+      final disk = _Disk({}, {});
+      final first = await _start(disk);
+      final firstApi = first.api as CounterApi;
+      await mount(t, WebPosPage(api: firstApi, cache: first.carts));
+      await scan(t, 'A');
+      await t.pumpAndSettle();
+      expect(
+        find.textContaining('Đã lưu trên trình duyệt này'),
+        findsOneWidget,
+      );
+      await t.tap(find.text('Cất giỏ'));
+      await t.pumpAndSettle();
+      await scan(t, 'B');
+      await t.pumpAndSettle();
+      await t.tap(find.text('200.000'));
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox.shrink());
+      first.carts!.close(clear: false);
+      final next = await _start(disk.newTab(), hours: 12);
+      final api = next.api as CounterApi;
+      api.price.complete({
+        'quote': {'total': 100000, 'subtotal': 100000},
+      });
+      await mount(t, WebWorkspace(session: next));
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pumpAndSettle();
+      expect(find.text('Áo B'), findsOneWidget);
+      expect(find.text('Giỏ tạm (1)'), findsOneWidget);
+      expect(
+        t
+            .widget<TextField>(find.widgetWithText(TextField, 'Khách đưa'))
+            .controller!
+            .text,
+        '200.000',
+      );
+      expect(api.orders, isEmpty);
+      await t.tap(find.text('Giỏ tạm (1)'));
+      await t.pumpAndSettle();
+      await t.tap(find.textContaining('Giỏ 1 · Khách lẻ'));
+      await t.pumpAndSettle();
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pumpAndSettle();
+      expect(find.text('Áo A'), findsOneWidget);
+      expect(api.orders, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test(
     'Kho giỏ mã hóa tách tab, khóa, người, quầy, cửa hàng, vai trò và phiên',
     () {

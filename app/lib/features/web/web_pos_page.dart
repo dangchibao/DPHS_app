@@ -811,21 +811,90 @@ class _WebPosPageState extends State<WebPosPage> {
     });
   }
 
-  Widget draftMenu() => PopupMenuButton<_Draft>(
+  bool get otherCounters => widget.cache?.hasOthers == true;
+  bool get hasMenu => drafts.isNotEmpty || otherCounters;
+
+  Future<void> openCounter(SavedCounter counter) async {
+    final cache = widget.cache;
+    if (cache == null || locked || scanning) return;
+    if (saveFailed) {
+      setState(() => error = 'Hãy xử lý giỏ chưa lưu trước khi đổi quầy.');
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => busy = true);
+    try {
+      final opened = await cache.selectCounter(counter.slot);
+      if (!mounted) return;
+      if (!opened) {
+        setState(
+          () => error = 'Giỏ này đang mở ở tab khác hoặc đã xử lý xong.',
+        );
+        return;
+      }
+      setState(() {
+        resetSale();
+        drafts.clear();
+        restoreCarts();
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error = 'Chưa mở được quầy đã lưu. Giỏ hiện tại vẫn còn.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  String counterTitle(SavedCounter counter) {
+    final time = DateTime.fromMillisecondsSinceEpoch(counter.saved);
+    String two(int n) => n.toString().padLeft(2, '0');
+    final stamp =
+        '${two(time.hour)}:${two(time.minute)} · ${two(time.day)}/${two(time.month)}';
+    return '${counter.pending ? "Chờ xác nhận" : "Quầy đã lưu"} · $stamp';
+  }
+
+  Widget draftMenu() => PopupMenuButton<Object>(
     enabled: !locked && !scanning,
     tooltip: 'Mở giỏ tạm',
-    onSelected: switchCart,
+    onSelected: (choice) {
+      if (choice is _Draft) switchCart(choice);
+      if (choice is SavedCounter) unawaited(openCounter(choice));
+    },
     itemBuilder: (_) => [
       const PopupMenuItem(
         enabled: false,
         child: Text('Chọn giỏ để tiếp tục. Giỏ hiện tại sẽ được cất tạm.'),
       ),
       for (final d in drafts) PopupMenuItem(value: d, child: Text(d.label)),
+      if (otherCounters) ...[
+        const PopupMenuDivider(),
+        const PopupMenuItem(
+          enabled: false,
+          child: Text('Quầy khác trên trình duyệt này'),
+        ),
+        for (final other in widget.cache!.otherCounters())
+          PopupMenuItem(
+            value: other,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  counterTitle(other),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text('${other.units} món · ${other.drafts} giỏ tạm'),
+              ],
+            ),
+          ),
+      ],
     ],
     child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
       child: Text(
-        'Giỏ tạm (${drafts.length})',
+        drafts.isEmpty ? 'Giỏ đã lưu' : 'Giỏ tạm (${drafts.length})',
         style: const TextStyle(
           color: AppColors.primaryDark,
           fontWeight: FontWeight.w700,
@@ -997,7 +1066,7 @@ class _WebPosPageState extends State<WebPosPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (widget.reservationId == null &&
-            (cart.isNotEmpty || drafts.isNotEmpty || previousLines != null))
+            (cart.isNotEmpty || hasMenu || previousLines != null))
           Wrap(
             spacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -1014,7 +1083,7 @@ class _WebPosPageState extends State<WebPosPage> {
                   icon: const Icon(Icons.undo),
                   onPressed: locked || scanning ? null : undoItems,
                 ),
-              if (drafts.isNotEmpty) draftMenu(),
+              if (hasMenu) draftMenu(),
             ],
           ),
         if (cartNotice.isNotEmpty)
@@ -1025,11 +1094,13 @@ class _WebPosPageState extends State<WebPosPage> {
               onClose: () => setState(() => cartNotice = ''),
             ),
           ),
-        if (drafts.isNotEmpty)
+        if (widget.cache != null &&
+            !saveFailed &&
+            (hasCurrent || drafts.isNotEmpty))
           Text(
-            widget.cache == null || saveFailed
-                ? 'Giỏ tạm chỉ còn trong bộ nhớ. Đừng tải lại trang.'
-                : 'Giỏ tạm không giữ hàng. Tải lại cùng tab vẫn còn giỏ nếu phiên còn hiệu lực.',
+            widget.cache!.persistent
+                ? 'Đã lưu trên trình duyệt này · Giỏ tạm không giữ hàng.'
+                : 'Chỉ lưu đến khi đóng tab. Hãy hoàn tất giỏ trước khi đóng.',
             style: TextStyle(color: AppColors.muted, fontSize: 13),
           ),
         if (cart.isEmpty)
@@ -1487,8 +1558,8 @@ class _WebPosPageState extends State<WebPosPage> {
                   'F2 · Tìm hàng',
                   style: TextStyle(color: AppColors.muted),
                 ),
-              if (picking && drafts.isNotEmpty) draftMenu(),
-              if (wide || drafts.isEmpty)
+              if (picking && hasMenu) draftMenu(),
+              if (wide || !hasMenu)
                 TextButton.icon(
                   icon: const Icon(Icons.straighten),
                   label: const Text('Gợi ý size'),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
@@ -55,4 +56,60 @@ void writeTabValue(String key, String? value) {
   } else {
     tab.callMethod('setItem'.toJS, key.toJS, value.toJS);
   }
+}
+
+JSObject get _local => _window['localStorage'] as JSObject;
+
+List<String> localKeys(String prefix) {
+  final storage = _local;
+  final length = (storage['length'] as JSNumber).toDartInt;
+  final result = <String>[];
+  for (var i = 0; i < length; i++) {
+    final name = storage.callMethod<JSString?>('key'.toJS, i.toJS)?.toDart;
+    if (name != null && name.startsWith(prefix)) result.add(name);
+  }
+  return result;
+}
+
+String? readLocalValue(String name) =>
+    _local.callMethod<JSString?>('getItem'.toJS, name.toJS)?.toDart;
+
+void writeLocalValue(String name, String? value) {
+  if (value == null) {
+    _local.callMethod('removeItem'.toJS, name.toJS);
+  } else {
+    _local.callMethod('setItem'.toJS, name.toJS, value.toJS);
+  }
+}
+
+/// Không chờ quầy khác. Giữ khóa tới khi trả lại hoặc trình duyệt đóng tab.
+Future<void Function()?> tryBrowserLock(String name) {
+  final locks = (_window['navigator'] as JSObject)['locks'] as JSObject?;
+  if (locks == null) throw UnsupportedError('Không có Web Locks');
+  final acquired = Completer<void Function()?>();
+  final release = Completer<JSAny?>();
+  final onLock = ((JSObject? lock) {
+    if (lock == null) {
+      acquired.complete(null);
+      release.complete(null);
+    } else {
+      acquired.complete(() => release.complete(null));
+    }
+    return release.future.toJS;
+  }).toJS;
+  final request = locks.callMethod<JSPromise<JSAny?>>(
+    'request'.toJS,
+    name.toJS,
+    {'ifAvailable': true}.jsify(),
+    onLock,
+  );
+  unawaited(
+    request.toDart.then<void>(
+      (_) {},
+      onError: (Object e) {
+        if (!acquired.isCompleted) acquired.completeError(e);
+      },
+    ),
+  );
+  return acquired.future;
 }

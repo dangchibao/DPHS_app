@@ -8,13 +8,19 @@ import 'web_cart_cache.dart';
 
 /// Không mở SQLite, không lưu token/lease hoặc tự đăng nhập lại khi mất mạng.
 class WebSession extends ChangeNotifier {
-  WebSession(this.api, {DateTime Function()? clock, this.cartTab})
-    : clock = clock ?? DateTime.now {
+  WebSession(
+    this.api, {
+    DateTime Function()? clock,
+    this.cartTab,
+    this.cartDisk,
+  }) : clock = clock ?? DateTime.now {
     api.onUnauthorized = () =>
         invalidate('Phiên online hết hạn hoặc đã bị thu hồi.');
   }
   final CloudApi api;
   final CartTab? cartTab;
+  final CartDisk? cartDisk;
+  int _generation = 0;
   WebCartCache? carts;
   final DateTime Function() clock;
   Map<String, Object?>? user;
@@ -35,7 +41,59 @@ class WebSession extends ChangeNotifier {
       permissionsByRole[Role.values.byName(user!['role'] as String)]!.contains(
         permission,
       );
-  void accept(Map<String, Object?> response, {bool restoring = false}) {
+
+  /// Không mở quầy cho tới khi đã giành được quyền ghi bản lưu của quầy đó.
+  Future<void> start(
+    Map<String, Object?> response, {
+    bool restoring = false,
+  }) async {
+    final generation = ++_generation;
+    final key = response['cart_storage_key'];
+    final actor = response['user'] as Map;
+    final role = actor['role'] as String;
+    WebCartCache? cache;
+    if ((kIsWeb || cartDisk != null) &&
+        key is String &&
+        RegExp(r'^[a-f0-9]{64}$').hasMatch(key) &&
+        permissionsByRole[Role.values.byName(role)]!.contains(
+          Permission.sell,
+        )) {
+      final scope = [
+        api.baseUrl,
+        response['store_id'] as String,
+        response['device_id'] as String,
+        actor['id'] as String,
+        role,
+      ];
+      final expiry = DateTime.parse(response['expires_at'] as String).toUtc();
+      final legacy = WebCartCache(
+        tab: cartTab ?? const CartTab(),
+        key: response['cart_key'],
+        scope: [...scope, expiry.toIso8601String()],
+        restoring: restoring,
+      );
+      cache = await WebCartCache.open(
+        disk: cartDisk ?? const CartDisk(),
+        legacy: legacy,
+        key: key,
+        scope: scope,
+      );
+      if (generation != _generation ||
+          !expiry.isAfter(clock()) ||
+          api.token == null) {
+        cache.close(clear: false);
+        return;
+      }
+    }
+    accept(response, restoring: restoring, prepared: cache);
+  }
+
+  void accept(
+    Map<String, Object?> response, {
+    bool restoring = false,
+    WebCartCache? prepared,
+  }) {
+    _generation++;
     _networkFailures = 0;
     user = Map<String, Object?>.from(response['user'] as Map);
     storeId = response['store_id'] as String;
@@ -43,9 +101,9 @@ class WebSession extends ChangeNotifier {
     storeName = store is Map ? store['name'] as String? : null;
     deviceId = response['device_id'] as String;
     expiresAt = DateTime.parse(response['expires_at'] as String);
-    carts?.close(clear: true);
-    carts = null;
-    if (kIsWeb || cartTab != null) {
+    carts?.close(clear: false);
+    carts = prepared;
+    if (prepared == null && (kIsWeb || cartTab != null)) {
       final tab = cartTab ?? const CartTab();
       if (can(Permission.sell)) {
         carts = WebCartCache(
@@ -108,8 +166,10 @@ class WebSession extends ChangeNotifier {
     }
   }
 
-  void invalidate(String reason) {
-    carts?.close(clear: true);
+  void invalidate(String reason, {bool signOut = false}) {
+    _generation++;
+    final saved = carts?.persistent == true;
+    carts?.close(clear: signOut || !saved);
     carts = null;
     _timer?.cancel();
     api.token = null;
@@ -126,7 +186,7 @@ class WebSession extends ChangeNotifier {
 
   Future<void> logout() async {
     final token = api.token;
-    invalidate('Đã đăng xuất.');
+    invalidate('Đã đăng xuất.', signOut: true);
     if (token != null) {
       try {
         await api.send('/auth/logout', body: {}, tokenOverride: token);
@@ -138,6 +198,7 @@ class WebSession extends ChangeNotifier {
 
   @override
   void dispose() {
+    _generation++;
     carts?.close(clear: false);
     _timer?.cancel();
     api.onUnauthorized = null;

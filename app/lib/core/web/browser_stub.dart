@@ -12,3 +12,10 @@ void Function() warnBeforeLeave() => () {};
 String? readTabValue(String key) => null;
 void writeTabValue(String key, String? value) =>
     throw UnsupportedError('Chỉ lưu giỏ trên Web.');
+
+List<String> localKeys(String prefix) => const [];
+String? readLocalValue(String name) => null;
+void writeLocalValue(String name, String? value) =>
+    throw UnsupportedError('Web');
+Future<void Function()?> tryBrowserLock(String name) =>
+    throw UnsupportedError('Web');

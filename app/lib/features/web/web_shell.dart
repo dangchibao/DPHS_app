@@ -524,7 +524,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
         content: Text(
           widget.session.checkoutUnconfirmed
               ? 'Hóa đơn chưa được xác nhận. Đăng xuất sẽ mất giỏ và không thể thử lại cùng đơn. Hãy đối chiếu hóa đơn trước khi thu tiền.'
-              : 'Mọi giỏ tạm và thay đổi chưa lưu trong tab này sẽ mất.',
+              : 'Đăng xuất sẽ xóa giỏ đang bán và các giỏ tạm của quầy này. Nếu muốn giữ giỏ, hãy đóng tab khi Web đã lưu giỏ.',
         ),
         actions: [
           TextButton(
