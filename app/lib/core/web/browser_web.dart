@@ -25,3 +25,20 @@ void reloadPage() {
   final location = _window['location'] as JSObject;
   location.callMethod('reload'.toJS);
 }
+
+/// Chỉ đăng ký khi tab có giao dịch hoặc giỏ chưa xong. Trình duyệt tự
+/// quyết định khi nào có thể hiện hộp thoại xác nhận rời trang.
+void Function() warnBeforeLeave() {
+  final listener = ((JSObject event) {
+    event.callMethod('preventDefault'.toJS);
+    event['returnValue'] = true.toJS;
+  }).toJS;
+  _window.callMethod('addEventListener'.toJS, 'beforeunload'.toJS, listener);
+  return () {
+    _window.callMethod(
+      'removeEventListener'.toJS,
+      'beforeunload'.toJS,
+      listener,
+    );
+  };
+}

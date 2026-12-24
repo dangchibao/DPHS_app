@@ -414,6 +414,59 @@ it("Web đổi hàng: trừ kho hàng thay thế và tính chênh lệch", async
   }
 });
 
+it("Phiếu giữ chỉ xác nhận lại cho đúng người, trình duyệt và nội dung", async () => {
+  const f = setup();
+  try {
+    await stocked(f, 2);
+    const request = {
+      id: uid(201),
+      customer_name: "Khách QA",
+      hours: 4,
+      items: [{ variant_id: "v1", quantity: 2 }],
+    };
+    const send = (body = request, user = f.a) =>
+      webReservations(f.db, user, base, body).then(json);
+    const first = await send();
+    expect(
+      await send({ ...request, items: [{ quantity: 2, variant_id: "v1" }] }),
+    ).toEqual({
+      ...first,
+      repeated: true,
+    });
+    for (const changed of [
+      { hours: 5 },
+      { items: [{ variant_id: "v1", quantity: 1 }] },
+      { customer_name: "Khách khác" },
+    ]) {
+      await expect(send({ ...request, ...changed })).rejects.toMatchObject({
+        status: 409,
+        code: "RESERVATION_CONFLICT",
+      });
+    }
+    for (const different of [{ user_id: "other" }, { device_id: "other" }]) {
+      await expect(
+        send(request, { ...f.a, ...different }),
+      ).rejects.toMatchObject({
+        code: "RESERVATION_CONFLICT",
+      });
+    }
+    expect(count(f, "SELECT COUNT(*) n FROM reservation_lines")).toBe(1);
+    expect(
+      (await json(await webStock(f.db, f.a, base))).rows[0].reserved_quantity,
+    ).toBe(2);
+    f.sqlite
+      .prepare(
+        "INSERT INTO documents(id,store_id,device_id,type,kind,code,issued_at,user_id,subtotal,discount,total,school_year) SELECT ?,store_id,device_id,type,kind,'DH-OLD',issued_at,user_id,subtotal,discount,total,school_year FROM documents WHERE id=?",
+      )
+      .run(uid(202), request.id);
+    await expect(send({ ...request, id: uid(202) })).rejects.toMatchObject({
+      code: "RESERVATION_CONFLICT",
+    });
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 it("Web giữ hàng: trừ tồn khả dụng, giao hàng thành hóa đơn, giải phóng", async () => {
   const f = setup();
   try {

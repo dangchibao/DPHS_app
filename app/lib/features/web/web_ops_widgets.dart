@@ -9,6 +9,7 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'document_ref.dart';
+import 'web_status.dart';
 
 export 'document_ref.dart';
 
@@ -812,6 +813,90 @@ class AdaptiveFormFields extends StatelessWidget {
   );
 }
 
+/// Chỉ các thao tác có mã yêu cầu và hỗ trợ gửi lại cùng nội dung.
+enum WebOperation {
+  sale('/web/sell/checkout'),
+  stock('/web/stock'),
+  send('/web/transfers'),
+  receive('/web/transfers'),
+  hold('/web/reservations'),
+  tailor('/web/tailoring');
+
+  const WebOperation(this.path);
+  final String path;
+
+  bool confirmed(Map<String, Object?> body, Map<String, Object?> result) {
+    final code = result['code'];
+    if (this == stock) return result['ok'] == true;
+    if (code is! String || code.trim().isEmpty) return false;
+    if (this == send || this == receive) {
+      return result['id'] == body['id'] &&
+          (this == receive || result['dispatched'] == true);
+    }
+    if (result['document_id'] != body['id']) return false;
+    if (this == hold) {
+      return DateTime.tryParse('${result['expires_at']}') != null;
+    }
+    final total = body['expected_total'] as int;
+    final received = body['received'] as int;
+    final paid = received > total ? total : received;
+    return result['total'] == total &&
+        result['paid'] == paid &&
+        result['change'] == received - paid &&
+        result['debt'] == total - paid;
+  }
+}
+
+/// Giữ bản gửi đầu trong RAM, kể cả khi nhận phản hồi thiếu hoặc sai mã.
+/// Mỗi biểu mẫu tạo danh sách dòng và bản đồ số lượng mới trước khi gửi.
+class PendingSubmission {
+  PendingSubmission(this.operation);
+  final WebOperation operation;
+  Map<String, Object?>? _body;
+  bool conflict = false;
+  bool get pending => _body != null;
+
+  Future<Map<String, Object?>> post(
+    OpsClient client,
+    Map<String, Object?> body,
+  ) async {
+    final original = _body ??= Map.unmodifiable(body);
+    try {
+      final result = await client.post(operation.path, original);
+      if (!operation.confirmed(original, result)) throw const FormatException();
+      _body = null;
+      return result;
+    } catch (e) {
+      if (e is CloudError &&
+          e.status >= 400 &&
+          e.status < 500 &&
+          e.status != 408 &&
+          e.status != 429 &&
+          e.code != 'INVALID_RESPONSE') {
+        conflict = const {
+          'RESERVATION_CONFLICT',
+          'TAILORING_CONFLICT',
+          'STOCK_REQUEST_CONFLICT',
+          'TRANSFER_REQUEST_CONFLICT',
+          'IDEMPOTENCY_CONFLICT',
+        }.contains(e.code);
+        if (!conflict) _body = null;
+      }
+      rethrow;
+    }
+  }
+
+  String message(Object e) {
+    if (!pending) return friendlyError(e);
+    if (conflict) {
+      return 'Mã phiếu đã dùng. Đối chiếu chứng từ trước khi tạo phiếu khác.';
+    }
+    return operation == WebOperation.tailor
+        ? 'Chưa xác nhận được đơn may. Đừng thu cọc lần nữa. Thử lại cùng phiếu khi có mạng.'
+        : 'Chưa xác nhận được phiếu. Giữ tab này và thử lại cùng phiếu khi có mạng.';
+  }
+}
+
 /// Hộp thoại công việc có thanh lỗi, nút chính bị khóa khi đang gửi.
 class OpsDialog extends StatelessWidget {
   const OpsDialog({
@@ -822,33 +907,72 @@ class OpsDialog extends StatelessWidget {
     this.error = '',
     this.busy = false,
     this.width = 560,
+    this.unconfirmed = false,
+    this.retry,
+    this.retryLabel = 'Thử lại cùng phiếu',
   });
+  final bool unconfirmed;
+  final VoidCallback? retry;
+  final String retryLabel;
   final String title, error;
   final Widget child;
   final List<Widget> actions;
   final bool busy;
   final double width;
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-      title: Text(title),
-      content: SizedBox(
-        width: width,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              BusyBar(busy),
-              if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-              child,
-            ],
+  Widget build(BuildContext context) => WebWorkGuard(
+    active: unconfirmed,
+    child: PopScope(
+      canPop: !busy && !unconfirmed,
+      child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+        title: Text(unconfirmed && !busy ? 'Chưa xác nhận · $title' : title),
+        content: SizedBox(
+          width: width,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                BusyBar(busy),
+                if (error.isNotEmpty)
+                  InlineMessage(
+                    error,
+                    tone: unconfirmed ? Tone.warning : Tone.danger,
+                  ),
+                ExcludeFocus(
+                  excluding: unconfirmed,
+                  child: AbsorbPointer(absorbing: unconfirmed, child: child),
+                ),
+              ],
+            ),
           ),
         ),
+        actions: !unconfirmed
+            ? actions
+            : [
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final close = await confirmAction(
+                            context,
+                            title: 'Đóng khi chưa có xác nhận?',
+                            message: 'Đóng sẽ mất khả năng thử lại cùng mã. Hãy đối chiếu chứng từ trước khi lập phiếu khác hoặc thu thêm tiền.',
+                            confirm: 'Vẫn đóng',
+                            danger: true,
+                          );
+                          if (close && context.mounted) Navigator.pop(context);
+                        },
+                  child: const Text('Đóng'),
+                ),
+                if (retry != null)
+                  FilledButton(
+                    onPressed: busy ? null : retry,
+                    child: Text(busy ? 'Đang xác nhận…' : retryLabel),
+                  ),
+              ],
       ),
-      actions: actions,
     ),
   );
 }

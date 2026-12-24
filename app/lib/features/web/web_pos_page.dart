@@ -14,6 +14,7 @@ import 'web_combos_page.dart';
 import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
 import 'web_sizes_page.dart';
+import 'web_status.dart';
 
 class _CartLine {
   _CartLine(this.row, this.quantity);
@@ -53,12 +54,13 @@ class WebPosPage extends StatefulWidget {
     required this.api,
     this.reservationId,
     this.onDelivered,
-    this.onSubmitting,
+    this.onCheckoutState,
   });
   final CloudApi api;
   final String? reservationId;
   final VoidCallback? onDelivered;
-  final ValueChanged<bool>? onSubmitting;
+  final void Function({required bool sending, required bool uncertain})?
+  onCheckoutState;
   @override
   State<WebPosPage> createState() => _WebPosPageState();
 }
@@ -512,19 +514,18 @@ class _WebPosPageState extends State<WebPosPage> {
 
   Future<void> submit(Map<String, Object?> body) async {
     FocusScope.of(context).unfocus();
-    widget.onSubmitting?.call(true);
+    widget.onCheckoutState?.call(sending: true, uncertain: true);
     setState(() {
       busy = true;
       error = '';
     });
     try {
       final result = await client.post('/web/sell/checkout', body);
-      if (result['document_id'] != body['id'] ||
-          result['code'] is! String ||
-          result['total'] != body['expected_total']) {
+      if (!WebOperation.sale.confirmed(body, result)) {
         throw const FormatException('Hóa đơn không khớp.');
       }
       if (!mounted) return;
+      widget.onCheckoutState?.call(sending: true, uncertain: false);
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
@@ -607,6 +608,7 @@ class _WebPosPageState extends State<WebPosPage> {
               e.status < 500 &&
               e.status != 408 &&
               e.code != 'CHECKOUT_CONFLICT' &&
+              e.code != 'IDEMPOTENCY_CONFLICT' &&
               e.code != 'INVALID_RESPONSE') {
             retryBody = null;
             error = friendlyError(e);
@@ -620,13 +622,16 @@ class _WebPosPageState extends State<WebPosPage> {
             retryBody = body;
             error = e is CloudError && e.code == 'CHECKOUT_CONFLICT'
                 ? 'Mã đơn đã dùng. Đối chiếu trong Hóa đơn trước khi thu tiền.'
-                : 'Chưa xác nhận được hóa đơn. Kiểm tra kết nối rồi thử lại cùng đơn.';
+                : 'Chưa xác nhận được hóa đơn. Đừng thu tiền lần nữa. Khi có mạng, thử lại cùng đơn.';
           }
         });
       }
     } finally {
       if (mounted) {
-        widget.onSubmitting?.call(false);
+        widget.onCheckoutState?.call(
+          sending: false,
+          uncertain: retryBody != null,
+        );
         setState(() => busy = false);
       }
     }
@@ -1434,65 +1439,68 @@ class _WebPosPageState extends State<WebPosPage> {
           ),
         ],
       );
-      return CallbackShortcuts(
-        bindings: {
-          if (!locked && !delivery)
-            const SingleActivator(LogicalKeyboardKey.f2): () {
-              setState(() => showCart = false);
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) scanFocus.requestFocus();
-              });
-            },
-        },
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: wide ? 1550 : 700),
-            child: Padding(
-              padding: EdgeInsets.all(box.maxWidth >= 700 ? 16 : 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (!delivery)
-                    Flexible(
-                      flex: wide
-                          ? 11
-                          : picking
-                          ? 1
-                          : 0,
-                      fit: FlexFit.tight,
-                      child: Offstage(
-                        offstage: !wide && !picking,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: box.maxWidth),
-                          child: Column(
-                            children: [
-                              Expanded(
-                                child: ExcludeFocus(
-                                  excluding: locked || (!wide && !picking),
-                                  child: AbsorbPointer(
-                                    absorbing: locked,
-                                    child: picker,
+      return WebWorkGuard(
+        active: locked || drafts.isNotEmpty || cart.isNotEmpty || scanning,
+        child: CallbackShortcuts(
+          bindings: {
+            if (!locked && !delivery)
+              const SingleActivator(LogicalKeyboardKey.f2): () {
+                setState(() => showCart = false);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) scanFocus.requestFocus();
+                });
+              },
+          },
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: wide ? 1550 : 700),
+              child: Padding(
+                padding: EdgeInsets.all(box.maxWidth >= 700 ? 16 : 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!delivery)
+                      Flexible(
+                        flex: wide
+                            ? 11
+                            : picking
+                            ? 1
+                            : 0,
+                        fit: FlexFit.tight,
+                        child: Offstage(
+                          offstage: !wide && !picking,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: box.maxWidth),
+                            child: Column(
+                              children: [
+                                Expanded(
+                                  child: ExcludeFocus(
+                                    excluding: locked || (!wide && !picking),
+                                    child: AbsorbPointer(
+                                      absorbing: locked,
+                                      child: picker,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              if (picking)
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxHeight: box.maxHeight * 0.45,
+                                if (picking)
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxHeight: box.maxHeight * 0.45,
+                                    ),
+                                    child: SingleChildScrollView(
+                                      primary: false,
+                                      child: footer(true),
+                                    ),
                                   ),
-                                  child: SingleChildScrollView(
-                                    primary: false,
-                                    child: footer(true),
-                                  ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  if (wide) const SizedBox(width: 16),
-                  if (!picking) Expanded(flex: 10, child: bill),
-                ],
+                    if (wide) const SizedBox(width: 16),
+                    if (!picking) Expanded(flex: 10, child: bill),
+                  ],
+                ),
               ),
             ),
           ),

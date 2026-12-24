@@ -22,6 +22,21 @@ const STATES = `CASE WHEN EXISTS(SELECT 1 FROM reservation_events e WHERE e.stor
   WHEN EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=d.store_id AND e.document_id=d.id) THEN 'released'
   WHEN json_extract(d.metadata_json,'$.expires_at')<=?2 THEN 'expired' ELSE 'active' END`;
 
+// Cùng mã chỉ báo thành công khi đúng người, trình duyệt và nội dung gốc.
+function orderRequestHash(webActor: Actor, body: Record<string, unknown>) {
+  return sha256(
+    JSON.stringify([webActor.user_id, webActor.device_id, body], (_, v) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((k) => [k, v[k]]),
+          )
+        : v,
+    ),
+  );
+}
+
 function customerOf(
   db: D1Database,
   actor: Actor,
@@ -182,19 +197,32 @@ export async function webReservations(
       notes.length > 1000
     )
       throw new ApiError(400, "Thời hạn giữ từ 1 phút đến 30 ngày.");
-    const prior = await db
-      .prepare(
-        "SELECT id,code,metadata_json FROM documents WHERE store_id=? AND id=? AND type='DH'",
-      )
-      .bind(actor.store_id, mutationId)
-      .first<{ id: string; code: string; metadata_json: string }>();
-    if (prior)
+    const requestHash = await orderRequestHash(webActor, body);
+    const conflict = () =>
+      new ApiError(
+        409,
+        "Mã giữ hàng đã dùng. Đối chiếu phiếu cũ trước khi giữ thêm.",
+        "RESERVATION_CONFLICT",
+      );
+    async function replay() {
+      const prior = await db
+        .prepare(
+          "SELECT id,code,metadata_json FROM documents WHERE store_id=? AND id=? AND device_id=? AND type='DH' AND kind='reservation'",
+        )
+        .bind(actor.store_id, mutationId, actor.device_id)
+        .first<{ id: string; code: string; metadata_json: string }>();
+      if (!prior) return null;
+      const snapshot = JSON.parse(prior.metadata_json);
+      if (snapshot.request_hash !== requestHash) throw conflict();
       return Response.json({
         document_id: prior.id,
         code: prior.code,
-        expires_at: JSON.parse(prior.metadata_json).expires_at,
+        expires_at: snapshot.expires_at,
         repeated: true,
       });
+    }
+    const prior = await replay();
+    if (prior) return prior;
     const lines = items(body.items, 20),
       variants = await variantRows(
         db,
@@ -250,6 +278,7 @@ export async function webReservations(
         school_year: variants[0].school_year,
         metadata_json: JSON.stringify({
           expires_at: expiry,
+          request_hash: requestHash,
           notes,
           customer_name: customer!.name,
           phone: customer!.phone,
@@ -291,7 +320,20 @@ export async function webReservations(
         },
       });
     });
-    await submit(db, actor, mutationId, records);
+    let created: boolean;
+    try {
+      created = await submit(db, actor, mutationId, records);
+    } catch (error) {
+      // Hai lượt cùng mã có thể cùng vượt qua lần đọc đầu.
+      const saved = await replay();
+      if (saved) return saved;
+      throw error;
+    }
+    if (!created) {
+      const saved = await replay();
+      if (saved) return saved;
+      throw conflict();
+    }
     return Response.json(
       { document_id: mutationId, code, expires_at: expiry },
       { status: 201 },
@@ -509,17 +551,7 @@ async function createTailoring(
 ) {
   checkPermission(webActor.role, "sell", webActor.issued_role);
   const documentId = safeId(body.id, "Mã đơn may");
-  const requestHash = await sha256(
-    JSON.stringify([webActor.user_id, webActor.device_id, body], (_, v) =>
-      v && typeof v === "object" && !Array.isArray(v)
-        ? Object.fromEntries(
-            Object.keys(v)
-              .sort()
-              .map((k) => [k, v[k]]),
-          )
-        : v,
-    ),
-  );
+  const requestHash = await orderRequestHash(webActor, body);
   const prior = await db
     .prepare(
       "SELECT id,code,total,metadata_json FROM documents WHERE store_id=? AND id=? AND type='MR'",

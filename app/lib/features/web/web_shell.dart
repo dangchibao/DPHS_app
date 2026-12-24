@@ -208,7 +208,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
           () => WebPosPage(
             api: s.api,
             key: retailKey,
-            onSubmitting: (v) => submitting = v,
+            onCheckoutState: checkoutState,
           ),
         ),
         _Page(
@@ -470,6 +470,11 @@ class _WebWorkspaceState extends State<WebWorkspace>
     ];
   }
 
+  void checkoutState({required bool sending, required bool uncertain}) {
+    submitting = sending;
+    widget.session.checkoutUnconfirmed = uncertain;
+  }
+
   void open(_Tab id) {
     if (submitting) return;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -481,6 +486,11 @@ class _WebWorkspaceState extends State<WebWorkspace>
 
   void deliver(String reservationId) {
     if (submitting) return;
+    if (widget.session.checkoutUnconfirmed) {
+      // Cảnh báo ngay trên trang Giữ hàng. Không dùng SnackBar che nút thử lại.
+      open(_Tab.sales);
+      return;
+    }
     if (posReservation != null && posReservation != reservationId) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -506,7 +516,11 @@ class _WebWorkspaceState extends State<WebWorkspace>
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Đăng xuất?'),
-        content: const Text('Thay đổi chưa lưu trên trang hiện tại sẽ mất.'),
+        content: Text(
+          widget.session.checkoutUnconfirmed
+              ? 'Hóa đơn chưa được xác nhận. Đăng xuất sẽ mất giỏ và không thể thử lại cùng đơn. Hãy đối chiếu hóa đơn trước khi thu tiền.'
+              : 'Mọi giỏ tạm và thay đổi chưa lưu trong tab này sẽ mất.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -657,7 +671,21 @@ class _WebWorkspaceState extends State<WebWorkspace>
             constraints.maxWidth >= (current.id == _Tab.sales ? 1100 : 900);
         final content = Column(
           children: [
-            if (showReminder)
+            if (s.checkoutUnconfirmed && current.id != _Tab.sales)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: InlineMessage(
+                  current.id == _Tab.holds
+                      ? 'Đối chiếu hóa đơn đang chờ trước khi giao phiếu khác.'
+                      : 'Hóa đơn chưa xác nhận. Đừng thu tiền lần nữa.',
+                  tone: Tone.warning,
+                  action: TextButton(
+                    onPressed: () => open(_Tab.sales),
+                    child: const Text('Về giỏ'),
+                  ),
+                ),
+              )
+            else if (showReminder)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                 child: InlineMessage(
@@ -691,7 +719,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
                         key: deliveryKey,
                         api: s.api,
                         reservationId: posReservation,
-                        onSubmitting: (v) => submitting = v,
+                        onCheckoutState: checkoutState,
                         onDelivered: () => setState(() {
                           posReservation = null;
                           retailOpened = true;

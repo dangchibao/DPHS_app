@@ -19,6 +19,7 @@ class WebSession extends ChangeNotifier {
   DateTime? expiresAt;
   Timer? _timer;
   bool _checking = false;
+  bool checkoutUnconfirmed = false;
   int _networkFailures = 0;
 
   /// Số lần kiểm tra liên tiếp (30 giây/lần) không liên lạc được máy chủ
@@ -40,6 +41,7 @@ class WebSession extends ChangeNotifier {
     deviceId = response['device_id'] as String;
     expiresAt = DateTime.parse(response['expires_at'] as String);
     message = null;
+    checkoutUnconfirmed = false;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => verify());
     notifyListeners();
@@ -84,7 +86,10 @@ class WebSession extends ChangeNotifier {
     api.currentUsername = null;
     user = null;
     expiresAt = null;
-    message = reason;
+    message = checkoutUnconfirmed
+        ? '$reason Có hóa đơn chưa rõ kết quả. Sau khi đăng nhập, kiểm tra Hóa đơn trước khi thu tiền lần nữa.'
+        : reason;
+    checkoutUnconfirmed = false;
     notifyListeners();
   }
 

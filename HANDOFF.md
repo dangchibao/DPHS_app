@@ -6,6 +6,7 @@ Cập nhật: 24/12/2026 · Codex · AI nào mở dự án cũng đọc tệp n�
 Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Bản 0.7.0+7, schema 30, nhánh `codex/web-counter-ux-20261224` từ main c24b18c.
 
 ## 2. Đang làm dở
+Đã hoàn thành bảo vệ giao dịch Web khi mất phản hồi (LEVEL 3). Xem [kết quả](docs/phases/web-pwa-continued-20261224.md). Phiếu giữ đối chiếu người gửi, máy và nội dung. Thử lại cùng mã cho kho, giữ, may, thu nợ, đổi trả và quầy. Chỉ giữ bản gửi trong RAM.
 Đã hoàn thành đợt cải thiện thao tác Web PWA (LEVEL 3). Xem [kết quả và cách thử](docs/phases/web-counter-ux-20261224.md).
 - Đăng nhập mở trang theo quyền, menu nhóm có thể thu gọn. Quầy chọn size, tính tiền nhanh, cất giỏ, mua lại, tư vấn size và hoàn tác.
 - Kho nhập nhiều size và chọn chiều điều chỉnh. API tìm công nợ trước giới hạn, lọc quá hạn và tra hóa đơn theo tên không dấu.
@@ -14,6 +15,7 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 - Ba tệp sinh tự động trong app/windows/flutter có trạng thái M từ đầu phiên do xuống dòng, không có diff nội dung và không thuộc đợt này.
 
 ## 3. Làm tiếp ngay
+0. Hoàn thiện hướng dẫn nhanh đúng trang và quyền, định dạng tiền VND và nhãn hành động. Dựng lại Web và cập nhật QA cục bộ.
 1. Kiểm tra trên thiết bị thật và máy quét, máy in khi có thiết bị QA. Chưa nghiệm thu Safari và cài PWA trên điện thoại thật.
 2. Kiểm tra bàn phím số, nhập số đo thập phân và phụ thu nhiều yêu cầu khi dùng điện thoại thật. Các ca widget đã đạt, xem báo cáo.
 3. Kiểm tra bản sao lưu ngoài máy. Cần cho phép riêng trước khi triển khai. Khi triển khai phải cập nhật API cùng giao diện.
@@ -28,10 +30,10 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 ## 5. Đã kiểm và chưa kiểm
 | Việc | Kết quả 24/12 |
 |---|---|
-| Workers | TypeScript đạt, 216/216 kiểm thử, build dry-run đạt |
+| Workers | TypeScript đạt, 217/217 kiểm thử, build dry-run đạt |
 | Định dạng API | Prettier đạt với --end-of-line auto trên Windows. Lệnh mặc định báo 113 tệp CRLF |
-| Flutter | analyze sạch, 83/83 kiểm thử web_*test.dart. Chưa chạy toàn bộ native |
-| Web release | Đã dựng và kiểm 77 tệp trong ZIP preview, không kèm Worker hoặc dữ liệu |
+| Flutter | analyze sạch, 63/63 kiểm thử liên quan giao dịch. Chưa chạy toàn bộ native |
+| Web release | ZIP hiện có của đợt trước. Cần dựng lại sau bước giao diện |
 | QA trình duyệt | Hai tab bán cùng size, cất và mở giỏ, 390 px, nhận thiếu 3/4, tất toán đơn may có cọc |
 | Kho trên bản Web mới | Đã ghi phiếu QA 2 giảm S từ 8 xuống 7 và tăng L từ 8 lên 9. Widget đã kiểm nhập nhiều size và chặn giảm quá tồn |
 

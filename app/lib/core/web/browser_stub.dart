@@ -6,3 +6,5 @@ void Function() listenConnectivity(void Function(bool online) onChange) =>
     () {};
 
 void reloadPage() {}
+
+void Function() warnBeforeLeave() => () {};

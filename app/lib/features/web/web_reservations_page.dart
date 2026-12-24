@@ -249,6 +249,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
   final customer = CustomerChoice();
   final notes = TextEditingController();
   final requestId = const Uuid().v7();
+  final submission = PendingSubmission(WebOperation.hold);
   double hours = 24;
   bool busy = false;
   String error = '';
@@ -260,6 +261,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
   }
 
   Future<void> save() async {
+    if (busy) return;
     if (lines.isEmpty) {
       setState(() => error = 'Chọn hàng cần giữ.');
       return;
@@ -273,7 +275,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
       error = '';
     });
     try {
-      final result = await widget.client.post('/web/reservations', {
+      final result = await submission.post(widget.client, {
         'id': requestId,
         'hours': hours,
         'notes': notes.text.trim(),
@@ -292,7 +294,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = submission.message(e);
         });
       }
     }
@@ -303,6 +305,8 @@ class _ReserveDialogState extends State<_ReserveDialog> {
     title: 'Giữ hàng cho khách',
     width: 640,
     busy: busy,
+    unconfirmed: submission.pending,
+    retry: submission.conflict ? null : save,
     error: error,
     actions: [
       TextButton(

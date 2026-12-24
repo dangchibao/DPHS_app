@@ -43,6 +43,87 @@ Future<void> _wide(WidgetTester tester) async {
 }
 
 void main() {
+  test('Phản hồi phải khớp đúng phiếu, tiền thu, nợ và tiền thừa', () async {
+    final body = <String, Object?>{
+      'id': 'qa',
+      'received': 150000,
+      'expected_total': 125000,
+    };
+    final ok = <String, Object?>{
+      'document_id': 'qa',
+      'code': 'MR-01',
+      'total': 125000,
+      'paid': 125000,
+      'debt': 0,
+      'change': 25000,
+    };
+    for (final operation in [WebOperation.sale, WebOperation.tailor]) {
+      expect(operation.confirmed(body, ok), isTrue);
+      for (final field in ok.keys) {
+        expect(
+          operation.confirmed(body, {...ok, field: null}),
+          isFalse,
+          reason: field,
+        );
+      }
+    }
+    expect(WebOperation.hold.confirmed(body, ok), isFalse);
+    expect(
+      WebOperation.hold.confirmed(body, {
+        ...ok,
+        'expires_at': '2027-01-01T02:00:00Z',
+      }),
+      isTrue,
+    );
+    final transfer = {'id': 'qa', 'code': 'CK-01'};
+    expect(WebOperation.send.confirmed(body, transfer), isFalse);
+    expect(
+      WebOperation.send.confirmed(body, {...transfer, 'dispatched': true}),
+      isTrue,
+    );
+    expect(WebOperation.receive.confirmed(body, transfer), isTrue);
+    expect(
+      WebOperation.receive.confirmed(body, {...transfer, 'id': 'khac'}),
+      isFalse,
+    );
+  });
+
+  test(
+    'Giữ nội dung ban đầu sau mất mạng, phân biệt phiếu trùng với sai số lượng',
+    () async {
+      final submission = PendingSubmission(WebOperation.stock);
+      var calls = 0;
+      final api = _FakeApi((path, body) {
+        calls++;
+        if (calls == 1) throw TimeoutException('QA');
+        if (calls == 2) return {'ok': false};
+        if (calls == 3) {
+          throw const CloudError(409, 'STOCK_CONFLICT', 'Tồn không đủ');
+        }
+        throw const CloudError(409, 'STOCK_REQUEST_CONFLICT', 'Sai phiếu');
+      });
+      final client = OpsClient(api);
+      Future<void> attempt(int count) async {
+        await expectLater(
+          submission.post(client, {'id': 'qa', 'count': count}),
+          throwsA(anything),
+        );
+      }
+
+      await attempt(1);
+      expect(submission.pending, isTrue);
+      await attempt(2);
+      expect(submission.pending, isTrue);
+      await attempt(3);
+      expect(submission.pending, isFalse);
+      expect(api.calls.map((c) => c.$2!['count']), [1, 1, 1]);
+      await attempt(4);
+      expect(api.calls.last.$2!['count'], 4);
+      expect(submission.pending, isTrue);
+      expect(submission.conflict, isTrue);
+    },
+  );
+
   testWidgets(
     'Bảng size mobile dùng đúng đơn vị và bỏ gợi ý cũ khi sửa số đo',
     (t) async {
@@ -159,20 +240,22 @@ void main() {
   testWidgets('Điều chỉnh kho trừ phần giữ và xem trước số còn bán', (t) async {
     await _wide(t);
     final api = _FakeApi(
-      (path, body) => {
-        'rows': [
-          {
-            'id': 'v1',
-            'sku': 'AS',
-            'size': 'M',
-            'color': 'Trắng',
-            'name': 'Sơ mi',
-            'device_quantity': 3,
-            'reserved_quantity': 2,
-            'store_quantity': 7,
-          },
-        ],
-      },
+      (path, body) => body != null
+          ? {'ok': true}
+          : {
+              'rows': [
+                {
+                  'id': 'v1',
+                  'sku': 'AS',
+                  'size': 'M',
+                  'color': 'Trắng',
+                  'name': 'Sơ mi',
+                  'device_quantity': 3,
+                  'reserved_quantity': 2,
+                  'store_quantity': 7,
+                },
+              ],
+            },
     );
     await t.pumpWidget(
       MaterialApp(
@@ -209,23 +292,28 @@ void main() {
     (t) async {
       await _wide(t);
       t.view.physicalSize = const Size(1015, 900);
+      var sends = 0;
       final api = _FakeApi(
-        (path, body) => {
-          'rows': [
-            for (final size in ['S', 'M'])
-              {
-                'id': size,
-                'sku': 'AS-NAM-$size',
-                'size': size,
-                'name': 'Áo sơ mi trắng học sinh nam',
-                'color': 'Trắng',
-                'product_id': 'p',
-                'device_quantity': 0,
-                'reserved_quantity': 0,
-                'store_quantity': 0,
+        (path, body) => body != null
+            ? (++sends == 1
+                  ? throw TimeoutException('QA')
+                  : {'ok': true, 'repeated': true})
+            : {
+                'rows': [
+                  for (final size in ['S', 'M'])
+                    {
+                      'id': size,
+                      'sku': 'AS-NAM-$size',
+                      'size': size,
+                      'name': 'Áo sơ mi trắng học sinh nam',
+                      'color': 'Trắng',
+                      'product_id': 'p',
+                      'device_quantity': 0,
+                      'reserved_quantity': 0,
+                      'store_quantity': 0,
+                    },
+                ],
               },
-          ],
-        },
       );
       await t.pumpWidget(
         MaterialApp(
@@ -247,6 +335,20 @@ void main() {
         {'variant_id': 'S', 'quantity': 1},
         {'variant_id': 'M', 'quantity': 5},
       ]);
+      expect(find.textContaining('Chưa xác nhận được phiếu'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.tap(find.text('Đóng'));
+      await t.pumpAndSettle();
+      expect(find.text('Vẫn đóng'), findsOneWidget);
+      await t.tap(find.text('Quay lại'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Thử lại cùng phiếu'));
+      await t.pumpAndSettle();
+      final posts = api.calls.where((c) => c.$2 != null).toList();
+      expect(posts, hasLength(2));
+      expect(posts.first.$2, equals(posts.last.$2));
+      expect(find.text('Thử lại cùng phiếu'), findsNothing);
     },
   );
 
@@ -384,7 +486,9 @@ void main() {
     expect(find.textContaining('Tiền chuyển khoản vượt'), findsOneWidget);
     expect(
       t
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Lưu đơn'))
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Xác nhận đơn may'),
+          )
           .onPressed,
       isNull,
     );

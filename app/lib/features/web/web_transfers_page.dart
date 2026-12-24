@@ -244,6 +244,7 @@ class _SendDialogState extends State<_SendDialog> {
   final lines = <_SendLine>[];
   final reason = TextEditingController();
   final requestId = const Uuid().v7();
+  final submission = PendingSubmission(WebOperation.send);
   String? targetDevice;
   bool busy = false;
   String error = '';
@@ -289,7 +290,7 @@ class _SendDialogState extends State<_SendDialog> {
       error = '';
     });
     try {
-      await widget.client.post('/web/transfers', {
+      await submission.post(widget.client, {
         'action': 'send',
         'id': requestId,
         'target_store_id': target['store_id'],
@@ -305,7 +306,7 @@ class _SendDialogState extends State<_SendDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = submission.message(e);
         });
       }
     }
@@ -316,6 +317,8 @@ class _SendDialogState extends State<_SendDialog> {
     title: 'Chuyển hàng đi',
     width: 640,
     busy: busy,
+    unconfirmed: submission.pending,
+    retry: submission.conflict ? null : save,
     error: error,
     actions: [
       TextButton(
@@ -324,7 +327,7 @@ class _SendDialogState extends State<_SendDialog> {
       ),
       FilledButton(
         onPressed: busy ? null : save,
-        child: const Text('Gửi hàng'),
+        child: const Text('Xác nhận chuyển kho'),
       ),
     ],
     child: Column(
@@ -421,6 +424,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
   };
   final reason = TextEditingController();
   final requestId = const Uuid().v7();
+  final submission = PendingSubmission(WebOperation.receive);
   bool busy = false;
   String error = '';
 
@@ -466,7 +470,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       error = '';
     });
     try {
-      await widget.client.post('/web/transfers', {
+      await submission.post(widget.client, {
         'action': 'receive',
         'id': requestId,
         'offer_id': widget.offer['id'],
@@ -478,7 +482,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = submission.message(e);
         });
       }
     }
@@ -489,6 +493,8 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
     title: 'Nhận hàng · ${DocumentRef(widget.offer['source_code']).summary}',
     width: 560,
     busy: busy,
+    unconfirmed: submission.pending,
+    retry: submission.conflict ? null : save,
     error: error,
     actions: [
       TextButton(
@@ -497,7 +503,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       ),
       FilledButton(
         onPressed: busy ? null : save,
-        child: const Text('Xác nhận đã nhận'),
+        child: const Text('Xác nhận nhận hàng'),
       ),
     ],
     child: Column(

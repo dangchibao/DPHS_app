@@ -67,4 +67,54 @@ void main() {
     expect(reloaded, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'Cập nhật chờ tất cả giỏ và phiếu hoàn tất, gỡ cảnh báo khi đóng phiên',
+    (t) async {
+      var version = 'v1', attached = 0, reloaded = 0;
+      final state = ValueNotifier<int>(3);
+      addTearDown(state.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          home: WebStatusFrame(
+            versionLoader: () async => version,
+            checkEvery: const Duration(seconds: 5),
+            onReload: () => reloaded++,
+            warnBeforeLeave: () {
+              attached++;
+              return () {
+                attached--;
+              };
+            },
+            child: ValueListenableBuilder<int>(
+              valueListenable: state,
+              builder: (_, mask, _) => WebWorkGuard(
+                active: mask.isOdd,
+                child: WebWorkGuard(active: mask >= 2, child: const SizedBox()),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+      expect(attached, 1);
+      version = 'v2';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Hoàn tất giao dịch'), findsOneWidget);
+      state.value = 2;
+      await t.pumpAndSettle();
+      expect(attached, 1);
+      expect(find.text('Tải lại'), findsNothing);
+      state.value = 0;
+      await t.pumpAndSettle();
+      expect(attached, 0);
+      await t.tap(find.text('Tải lại'));
+      expect(reloaded, 1);
+      state.value = 1;
+      await t.pumpAndSettle();
+      expect(attached, 1);
+      await t.pumpWidget(const SizedBox());
+      expect(attached, 0);
+    },
+  );
 }

@@ -23,6 +23,47 @@ Future<String?> loadDeployedVersion() async {
   return '${data['version']}+${data['build_number']}';
 }
 
+/// Mỗi giỏ và hộp thoại tự đăng ký riêng, kể cả giỏ đang ẩn trong phiên.
+/// Chỉ theo dõi trạng thái, không lưu nội dung giao dịch vào trình duyệt.
+class WebWorkGuard extends StatefulWidget {
+  const WebWorkGuard({super.key, required this.active, required this.child});
+  final bool active;
+  final Widget child;
+
+  @override
+  State<WebWorkGuard> createState() => _WebWorkGuardState();
+}
+
+class _WebWorkGuardState extends State<WebWorkGuard> {
+  _WebStatusFrameState? frame;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = context.findAncestorStateOfType<_WebStatusFrameState>();
+    if (next != frame) {
+      frame?.protect(this, false);
+      frame = next;
+      frame?.protect(this, widget.active);
+    }
+  }
+
+  @override
+  void didUpdateWidget(WebWorkGuard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) frame?.protect(this, widget.active);
+  }
+
+  @override
+  void dispose() {
+    frame?.protect(this, false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Khung Web PWA: báo mất mạng và báo có phiên bản mới, không chặn thao tác.
 class WebStatusFrame extends StatefulWidget {
   const WebStatusFrame({
@@ -32,6 +73,7 @@ class WebStatusFrame extends StatefulWidget {
     this.initialOnline,
     this.connectivity,
     this.onReload,
+    this.warnBeforeLeave,
     this.checkEvery = const Duration(minutes: 10),
   });
 
@@ -40,6 +82,7 @@ class WebStatusFrame extends StatefulWidget {
   final bool? initialOnline;
   final void Function() Function(void Function(bool online))? connectivity;
   final VoidCallback? onReload;
+  final VoidCallback Function()? warnBeforeLeave;
   final Duration checkEvery;
 
   @override
@@ -53,6 +96,29 @@ class _WebStatusFrameState extends State<WebStatusFrame>
   bool updateAvailable = false;
   void Function()? stopListening;
   Timer? timer;
+  final protected = <_WebWorkGuardState>{};
+  VoidCallback? stopWarning;
+
+  void protect(_WebWorkGuardState guard, bool active) {
+    final wasEmpty = protected.isEmpty;
+    if (active) {
+      protected.add(guard);
+    } else {
+      protected.remove(guard);
+    }
+    if (protected.isEmpty == wasEmpty) return;
+    if (protected.isEmpty) {
+      stopWarning?.call();
+      stopWarning = null;
+    } else {
+      stopWarning = (widget.warnBeforeLeave ?? browser.warnBeforeLeave)();
+    }
+    if (updateAvailable) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
 
   Future<String?> Function()? get loader =>
       widget.versionLoader ?? (kIsWeb ? loadDeployedVersion : null);
@@ -79,6 +145,7 @@ class _WebStatusFrameState extends State<WebStatusFrame>
     WidgetsBinding.instance.removeObserver(this);
     stopListening?.call();
     timer?.cancel();
+    stopWarning?.call();
     super.dispose();
   }
 
@@ -134,17 +201,25 @@ class _WebStatusFrameState extends State<WebStatusFrame>
           banner(
             color: const Color(0xffffe4e6),
             icon: Icons.wifi_off,
-            text: 'Mất kết nối mạng. Web cần Internet; chờ có mạng rồi thao tác lại.',
+            text: 'Mất kết nối mạng. Giữ tab này. Nếu vừa thu tiền, chờ xác nhận trước khi bán tiếp.',
           ),
-        if (updateAvailable)
+        if (online && updateAvailable)
           banner(
             color: const Color(0xffdbeafe),
             icon: Icons.system_update_alt,
-            text: 'Đã có phiên bản mới. Tải lại để dùng (cần đăng nhập lại).',
-            action: TextButton(
-              onPressed: widget.onReload ?? browser.reloadPage,
-              child: const Text('Tải lại'),
-            ),
+            text: protected.isEmpty
+                ? 'Đã có phiên bản mới. Lưu công việc trước khi tải lại.'
+                : 'Đã có phiên bản mới. Hoàn tất giao dịch và các giỏ trước khi tải lại.',
+            action: protected.isNotEmpty
+                ? null
+                : TextButton(
+                    onPressed: () {
+                      if (protected.isEmpty && online) {
+                        (widget.onReload ?? browser.reloadPage)();
+                      }
+                    },
+                    child: const Text('Tải lại'),
+                  ),
           ),
         Expanded(child: widget.child),
       ],

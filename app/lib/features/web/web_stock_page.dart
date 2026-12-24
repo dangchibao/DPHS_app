@@ -219,6 +219,7 @@ class _StockDialogState extends State<_StockDialog> {
   final lines = <_Line>[];
   final reason = TextEditingController();
   final requestId = const Uuid().v7();
+  final submission = PendingSubmission(WebOperation.stock);
   bool busy = false;
   String error = '';
 
@@ -272,7 +273,7 @@ class _StockDialogState extends State<_StockDialog> {
       error = '';
     });
     try {
-      await widget.client.post('/web/stock', {
+      await submission.post(widget.client, {
         'id': requestId,
         'kind': widget.kind,
         'reason': reason.text.trim(),
@@ -286,7 +287,7 @@ class _StockDialogState extends State<_StockDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = submission.message(e);
         });
       }
     }
@@ -299,6 +300,8 @@ class _StockDialogState extends State<_StockDialog> {
       title: receipt ? 'Nhập hàng vào quầy trình duyệt' : 'Điều chỉnh kho quầy',
       width: 640,
       busy: busy,
+      unconfirmed: submission.pending,
+      retry: submission.conflict ? null : save,
       error: error,
       actions: [
         TextButton(

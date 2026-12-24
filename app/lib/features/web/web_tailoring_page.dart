@@ -468,6 +468,7 @@ class _TailorDialogState extends State<_TailorDialog> {
   final notes = TextEditingController();
   final deposit = TextEditingController();
   final requestId = const Uuid().v7();
+  final submission = PendingSubmission(WebOperation.tailor);
   String method = 'cash', error = '';
   bool busy = true;
   late DateTime due = _todayVN().add(const Duration(days: 7));
@@ -558,7 +559,7 @@ class _TailorDialogState extends State<_TailorDialog> {
       error = '';
     });
     try {
-      final result = await widget.client.post('/web/tailoring', {
+      final result = await submission.post(widget.client, {
         'id': requestId,
         'rule_id': rule!['id'],
         'items': [
@@ -586,7 +587,7 @@ class _TailorDialogState extends State<_TailorDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = submission.message(e);
         });
       }
     }
@@ -601,6 +602,8 @@ class _TailorDialogState extends State<_TailorDialog> {
       title: 'Nhận đơn may riêng',
       width: 720,
       busy: busy,
+      unconfirmed: submission.pending,
+      retry: submission.conflict ? null : save,
       error: error,
       actions: [
         TextButton(
@@ -609,7 +612,7 @@ class _TailorDialogState extends State<_TailorDialog> {
         ),
         FilledButton(
           onPressed: busy || rule == null || overpaidBank ? null : save,
-          child: const Text('Lưu đơn'),
+          child: const Text('Xác nhận đơn may'),
         ),
       ],
       child: rule == null

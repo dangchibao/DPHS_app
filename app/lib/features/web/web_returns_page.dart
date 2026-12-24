@@ -489,6 +489,8 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       title: voidMode ? 'Hủy hóa đơn ${ref.number}' : 'Đổi/trả · ${ref.title}',
       width: 720,
       busy: busy || loading,
+      unconfirmed: busy || retryBody != null,
+      retry: submit,
       error: error,
       actions: [
         TextButton(
@@ -500,13 +502,7 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
               ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
               : null,
           onPressed: busy || q == null || invalidTender ? null : submit,
-          child: Text(
-            retryBody != null
-                ? 'Thử lại cùng phiếu'
-                : voidMode
-                ? 'Hủy hóa đơn'
-                : 'Lưu phiếu',
-          ),
+          child: Text(voidMode ? 'Hủy hóa đơn' : 'Lưu phiếu'),
         ),
       ],
       child: IgnorePointer(

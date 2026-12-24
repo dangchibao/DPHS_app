@@ -347,6 +347,9 @@ class _CollectDialogState extends State<_CollectDialog> {
     final over = value > balance;
     return OpsDialog(
       title: 'Thu nợ · ${widget.name}',
+      unconfirmed: pending != null,
+      retry: conflict ? null : collect,
+      retryLabel: 'Thử lại cùng khoản thu',
       busy: busy,
       error: error,
       actions: [
@@ -357,13 +360,7 @@ class _CollectDialogState extends State<_CollectDialog> {
         if (done.isEmpty && !conflict && current != null)
           FilledButton(
             onPressed: busy || value <= 0 || over ? null : collect,
-            child: Text(
-              busy
-                  ? 'Đang xác nhận…'
-                  : pending != null
-                  ? 'Thử lại cùng khoản thu'
-                  : 'Thu tiền',
-            ),
+            child: const Text('Thu tiền'),
           ),
       ],
       child: Column(

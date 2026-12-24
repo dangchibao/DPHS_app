@@ -9,6 +9,7 @@ import 'package:ngoc_thanh_pos/features/web/web_pos_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_ops_widgets.dart';
 import 'package:ngoc_thanh_pos/features/web/web_session.dart';
 import 'package:ngoc_thanh_pos/features/web/web_shell.dart';
+import 'package:ngoc_thanh_pos/features/web/web_status.dart';
 
 import 'package:ngoc_thanh_pos/features/reports/report_service.dart';
 import 'package:ngoc_thanh_pos/features/web/web_pages.dart';
@@ -139,13 +140,16 @@ class CounterApi extends CloudApi {
         throw const CloudError(409, 'PRICE_CHANGED', 'Giá đã thay đổi.');
       }
       if (retry && orders.length == 1) throw TimeoutException('QA');
+      final total = body['expected_total'] as int;
+      final given = body['received'] as int;
+      final paid = given.clamp(0, total);
       return {
         'document_id': body['id'],
         'code': 'HD-QA',
-        'total': 100000,
-        'paid': 100000,
-        'debt': 0,
-        'change': 0,
+        'total': total,
+        'paid': paid,
+        'debt': total - paid,
+        'change': given - paid,
       };
     }
     return {'rows': []};
@@ -736,6 +740,76 @@ void main() {
     expect(find.textContaining('Thanh toán 100.000'), findsOneWidget);
     expect(find.textContaining('Thanh toán 50.000'), findsNothing);
   });
+  testWidgets('Cảnh báo khi rời giỏ chưa rõ kết quả và trở về đúng đơn', (
+    t,
+  ) async {
+    final api = CounterApi()
+      ..token = 'qa'
+      ..retry = true
+      ..hasReservation = true;
+    final session = WebSession(api)
+      ..accept({
+        'user': {'id': 'u', 'name': 'Thử', 'role': 'cashier'},
+        'store_id': 's',
+        'device_id': 'd',
+        'expires_at': DateTime.now()
+            .add(const Duration(hours: 1))
+            .toIso8601String(),
+      });
+    addTearDown(session.dispose);
+    var guards = 0;
+    await mount(
+      t,
+      WebStatusFrame(
+        warnBeforeLeave: () {
+          guards++;
+          return () {
+            guards--;
+          };
+        },
+        child: WebWorkspace(session: session),
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    expect(guards, 0);
+    await tap(find.byKey(const ValueKey('size-A')));
+    expect(guards, 1);
+    await tap(find.text('Cất giỏ'));
+    expect(guards, 1);
+    await tap(find.text('Giỏ tạm (1)'));
+    await tap(find.textContaining('Giỏ 1 · Khách lẻ'));
+    api.price.complete({
+      'quote': {'subtotal': 100000, 'total': 100000},
+    });
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pumpAndSettle();
+    await tap(find.textContaining('Thanh toán 100.000'));
+    expect(session.checkoutUnconfirmed, isTrue);
+    await tap(find.widgetWithText(ListTile, 'Hóa đơn').first);
+    expect(find.text('Về giỏ'), findsOneWidget);
+    await tap(find.text('Về giỏ'));
+    expect(find.text('Thử lại cùng đơn'), findsOneWidget);
+    await tap(find.widgetWithText(ListTile, 'Giữ hàng').first);
+    expect(find.textContaining('trước khi giao phiếu khác'), findsOneWidget);
+    await tap(find.text('Giao hàng'));
+    expect(find.text('Giao phiếu DH-QA'), findsNothing);
+    expect(api.orders, hasLength(1));
+    await tap(find.byTooltip('Tài khoản'));
+    await tap(find.text('Đăng xuất').last);
+    expect(find.textContaining('không thể thử lại cùng đơn'), findsOneWidget);
+    await tap(find.text('Ở lại'));
+    await tap(find.text('Thử lại cùng đơn'));
+    expect(api.orders, hasLength(2));
+    expect(api.orders.first, equals(api.orders.last));
+    expect(session.checkoutUnconfirmed, isFalse);
+    await tap(find.text('Bán đơn mới'));
+    expect(guards, 0);
+  });
+
   testWidgets('Đổi trang trong cùng phiên giữ nguyên giỏ bán lẻ', (t) async {
     final api = CounterApi()
       ..token = 'qa'
