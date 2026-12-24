@@ -3,6 +3,7 @@ import { ApiError, checkPermission, sha256, text } from "./security";
 import type { SyncRecord } from "./sync";
 import {
   counterActor,
+  pageOffset,
   id,
   nextCode,
   requireWeb,
@@ -22,7 +23,7 @@ type Row = Record<string, unknown>;
 export async function webTransfers(
   db: D1Database,
   webActor: Actor,
-  _url: URL,
+  url: URL,
   body?: Record<string, unknown>,
 ): Promise<Response> {
   requireWeb(webActor);
@@ -37,7 +38,9 @@ export async function webTransfers(
   // Cửa hàng chưa từng dùng Web vẫn nhận được hàng: tạo sẵn quầy trình duyệt
   // của các cửa hàng khác để chọn làm nơi nhận, không cần máy native.
   const others = await db
-    .prepare("SELECT id FROM stores WHERE active=1 AND id<>?")
+    .prepare(
+      "SELECT s.id FROM stores s WHERE s.active=1 AND s.id<>? AND NOT EXISTS(SELECT 1 FROM devices d WHERE d.store_id=s.id AND d.id='web-counter-'||s.id)",
+    )
     .bind(actor.store_id)
     .all<{ id: string }>();
   for (const s of others.results)
@@ -55,23 +58,30 @@ export async function webTransfers(
         x.receipt_code,x.counts_json received_counts,x.reason receipt_reason,x.receiver_name,x.created_at received_at,
         (SELECT json_group_array(json_object('variant_id',l.variant_id,'name',l.name,'size',l.size,'color',l.color,'quantity',l.quantity)) FROM invoice_lines l WHERE l.store_id=d.store_id AND l.document_id=d.id) items_json
         FROM documents d LEFT JOIN transfer_deliveries x ON x.store_id=d.store_id AND x.document_id=d.id
-        WHERE d.store_id=? AND d.type='CK' AND d.kind='transfer_out' ORDER BY d.issued_at DESC LIMIT 100`,
+        WHERE d.store_id=? AND d.type='CK' AND d.kind='transfer_out' ORDER BY d.issued_at DESC,d.id DESC LIMIT 101 OFFSET ?`,
       )
-      .bind(actor.store_id),
+      .bind(actor.store_id, pageOffset(url, 100, "sent_page")),
     db
       .prepare(
         `SELECT o.id,o.source_code,o.source_store_code,o.source_device_code,o.dispatched_at,o.items_json,o.notes,
         r.id receipt_id,r.counts_json received_counts,r.reason receipt_reason
         FROM transfer_offers o LEFT JOIN transfer_receipts r ON r.store_id=o.store_id AND r.offer_id=o.id
-        WHERE o.store_id=? AND o.device_id=? ORDER BY o.dispatched_at DESC LIMIT 100`,
+        WHERE o.store_id=? AND o.device_id=? AND (?=0 OR r.id IS NULL) ORDER BY o.dispatched_at DESC,o.id DESC LIMIT 101 OFFSET ?`,
       )
-      .bind(actor.store_id, actor.device_id),
+      .bind(
+        actor.store_id,
+        actor.device_id,
+        url.searchParams.get("waiting") === "1" ? 1 : 0,
+        pageOffset(url, 100, "inbox_page"),
+      ),
   ]);
   return Response.json({
     counter_device_id: actor.device_id,
     targets: targets.results,
-    outgoing: outgoing.results,
-    incoming: incoming.results,
+    outgoing: outgoing.results.slice(0, 100),
+    incoming: incoming.results.slice(0, 100),
+    more_outgoing: outgoing.results.length > 100,
+    more_incoming: incoming.results.length > 100,
   });
 }
 

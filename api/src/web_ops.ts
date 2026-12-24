@@ -129,7 +129,19 @@ const viLetters: Record<string, string> = {
   y: "yỳýỷỹỵ",
   d: "dđ",
 };
-function namePattern(term: string) {
+// Mỗi danh sách lấy dư một dòng để biết còn trang kế tiếp, không phải đếm lại.
+export function pageOffset(url: URL, size: number, key = "page") {
+  const page = url.searchParams.get(key) ?? "1";
+  if (!/^[1-9]\d{0,5}$/.test(page))
+    throw new ApiError(400, "Số trang không hợp lệ.");
+  return (Number(page) - 1) * size;
+}
+
+export function resultPage<T>(records: T[], size: number) {
+  return { rows: records.slice(0, size), has_more: records.length > size };
+}
+
+export function namePattern(term: string) {
   const letters = term
     .toLowerCase()
     .normalize("NFD")
@@ -224,9 +236,6 @@ export async function webSellProducts(
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
   const search = limitedSearch(url);
-  const where = search
-    ? "AND (p.name LIKE ?1 ESCAPE '\\' OR v.sku LIKE ?1 ESCAPE '\\' OR v.barcode=?2 OR v.size LIKE ?1 ESCAPE '\\' OR v.color LIKE ?1 ESCAPE '\\')"
-    : "";
   const rows = await db
     .prepare(
       `SELECT v.id,v.sku,v.barcode,v.size,v.color,v.unit,v.price,v.lww_key,p.id product_id,p.name,p.category,
@@ -236,7 +245,10 @@ export async function webSellProducts(
       FROM product_variants v JOIN products p ON p.id=v.product_id
       LEFT JOIN stock_balances b ON b.store_id=?3 AND b.variant_id=v.id
       LEFT JOIN device_stock_allocations a ON a.store_id=?3 AND a.device_id=?4 AND a.variant_id=v.id
-      WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6) ${where} ORDER BY p.name,${sizeOrder},v.color LIMIT 60`,
+      WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6)
+      AND (?2='' OR v.barcode=?2 OR p.name GLOB ?7 OR v.sku LIKE ?1 ESCAPE '\\'
+        OR v.size LIKE ?1 ESCAPE '\\' OR v.color GLOB ?7)
+      ORDER BY (v.barcode=?2 AND ?2!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 61 OFFSET ?8`,
     )
     .bind(
       search ? like(search) : "",
@@ -245,9 +257,11 @@ export async function webSellProducts(
       actor.device_id,
       new Date().toISOString(),
       url.searchParams.get("product_id") ?? "",
+      namePattern(search),
+      pageOffset(url, 60),
     )
     .all<Record<string, unknown>>();
-  return Response.json({ rows: rows.results });
+  return Response.json(resultPage(rows.results, 60));
 }
 
 // ------------------------------------------------------------- bán hàng
@@ -1088,7 +1102,12 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
   }
   const search = documentSearch(url),
     day = url.searchParams.get("day") ?? "";
-  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day))
+  if (
+    day &&
+    (!/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+      !Number.isFinite(Date.parse(day)) ||
+      new Date(day).toISOString().slice(0, 10) !== day)
+  )
     throw new ApiError(400, "Ngày không hợp lệ.");
   const from = day
     ? new Date(Date.parse(`${day}T00:00:00.000Z`) - 7 * 3600000)
@@ -1105,7 +1124,7 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       WHERE d.store_id=?1 AND d.type IN ('HD','DT') AND (?7='' OR d.customer_id=?7)
       AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name GLOB ?6 OR c.phone LIKE ?3 ESCAPE '\\')))
       ${from ? "AND d.issued_at>=?4 AND d.issued_at<?5" : "AND ?4=?4 AND ?5=?5"}
-      ORDER BY d.issued_at DESC LIMIT 100`,
+      ORDER BY d.issued_at DESC,d.id DESC LIMIT 101 OFFSET ?8`,
     )
     .bind(
       actor.store_id,
@@ -1115,9 +1134,10 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       from ? new Date(from.getTime() + 86400000).toISOString() : "",
       namePattern(search.text ?? ""),
       customer ?? "",
+      pageOffset(url, 100),
     )
     .all();
-  return Response.json({ rows: rows.results });
+  return Response.json(resultPage(rows.results, 100));
 }
 
 // ------------------------------------------------------------ khách hàng
@@ -1135,7 +1155,44 @@ export async function webCustomers(
     const name = text(body.name, "Tên khách", 160),
       phone = typeof body.phone === "string" ? body.phone.trim() : "";
     if (phone.length > 40) throw new ApiError(400, "Số điện thoại quá dài.");
-    const customerId = body.id == null ? uuidv7() : id(body.id, "Khách hàng");
+    const requestId = id(body.request_id ?? uuidv7(), "Mã yêu cầu");
+    const editing = body.id == null ? null : id(body.id, "Khách hàng");
+    const fingerprint = await sha256(
+      JSON.stringify([
+        "web-customer",
+        webActor.user_id,
+        webActor.device_id,
+        actor.store_id,
+        requestId,
+        editing,
+        name,
+        phone,
+      ]),
+    );
+    // Đối chiếu bản ghi tại thời điểm ghi nhận, kể cả khi khách đã được sửa sau đó.
+    async function replay() {
+      const saved = await db
+        .prepare(
+          `SELECT entity_id, json_extract(payload,'$.lww_key') version
+          FROM change_feed WHERE store_id=? AND mutation_id=? AND entity_type='customers'`,
+        )
+        .bind(actor.store_id, requestId)
+        .first<{ entity_id: string; version: string }>();
+      if (!saved?.version?.endsWith(`|${actor.device_id}|${fingerprint}`)) {
+        throw new ApiError(
+          409,
+          "Mã lưu khách hàng đã dùng cho nội dung khác.",
+          "IDEMPOTENCY_CONFLICT",
+        );
+      }
+      return Response.json({
+        id: saved.entity_id,
+        request_id: requestId,
+        repeated: true,
+      });
+    }
+    if (await processed(db, actor, requestId)) return replay();
+    const customerId = editing ?? uuidv7();
     const existing = await db
       .prepare("SELECT kind,lww_key FROM customers WHERE store_id=? AND id=?")
       .bind(actor.store_id, customerId)
@@ -1147,7 +1204,7 @@ export async function webCustomers(
     const nowIso = new Date(
       Math.max(Date.now(), Number.isNaN(previous) ? 0 : previous + 1),
     ).toISOString();
-    await submit(db, actor, id(body.request_id ?? uuidv7(), "Mã yêu cầu"), [
+    const created = await submit(db, actor, requestId, [
       {
         table: "customers",
         row: {
@@ -1157,23 +1214,33 @@ export async function webCustomers(
           phone,
           kind: existing?.kind ?? "parent",
           updated_at: nowIso,
-          lww_key: `${nowIso}|${actor.device_id}|${customerId}`,
+          lww_key: `${nowIso}|${actor.device_id}|${fingerprint}`,
         },
       },
     ]);
-    return Response.json({ id: customerId }, { status: existing ? 200 : 201 });
+    if (!created) return replay();
+    return Response.json(
+      { id: customerId, request_id: requestId },
+      { status: existing ? 200 : 201 },
+    );
   }
   const search = limitedSearch(url);
   const rows = await db
     .prepare(
       `SELECT c.id,c.name,c.phone,c.kind,
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
-      FROM customers c WHERE c.store_id=?1 ${search ? "AND (c.name LIKE ?2 ESCAPE '\\' OR c.phone LIKE ?2 ESCAPE '\\')" : "AND ?2=?2"}
-      ORDER BY c.name LIMIT 100`,
+      FROM customers c WHERE c.store_id=?1 AND (?2='' OR c.name GLOB ?3 OR c.phone LIKE ?4 ESCAPE '\\')
+      ORDER BY c.name,c.id LIMIT 101 OFFSET ?5`,
     )
-    .bind(actor.store_id, search ? like(search) : "")
+    .bind(
+      actor.store_id,
+      search,
+      namePattern(search),
+      like(search),
+      pageOffset(url, 100),
+    )
     .all();
-  return Response.json({ rows: rows.results });
+  return Response.json(resultPage(rows.results, 100));
 }
 
 // ------------------------------------------------------------------ kho
@@ -1301,9 +1368,10 @@ export async function webStock(
       LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?3 AND a.variant_id=v.id
       LEFT JOIN store_variant_settings s ON s.store_id=?1 AND s.variant_id=v.id
       WHERE v.active=1 AND p.active=1
-        AND (?5='' OR v.barcode=?5 OR p.name LIKE ?2 ESCAPE '\\' OR v.sku LIKE ?2 ESCAPE '\\'
-          OR v.size LIKE ?2 ESCAPE '\\' OR v.color LIKE ?2 ESCAPE '\\')
-      ORDER BY p.name,${sizeOrder},v.color LIMIT 100`,
+        AND (?5='' OR v.barcode=?5 OR p.name GLOB ?6 OR v.sku LIKE ?2 ESCAPE '\\'
+          OR v.size LIKE ?2 ESCAPE '\\' OR v.color GLOB ?6)
+        AND (?7=0 OR COALESCE(b.quantity,0)<=COALESCE(s.low_stock_threshold,5))
+      ORDER BY (v.barcode=?5 AND ?5!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 101 OFFSET ?8`,
     )
     .bind(
       actor.store_id,
@@ -1311,9 +1379,12 @@ export async function webStock(
       actor.device_id,
       new Date().toISOString(),
       search,
+      namePattern(search),
+      url.searchParams.get("low") === "1" ? 1 : 0,
+      pageOffset(url, 100),
     )
     .all();
-  return Response.json({ rows: rows.results });
+  return Response.json(resultPage(rows.results, 100));
 }
 
 // -------------------------------------------------------------- công nợ
@@ -1449,7 +1520,7 @@ export async function webDebts(
       FROM receivable_report_balances r JOIN customers c ON c.store_id=r.store_id AND c.id=r.customer_id
       WHERE r.store_id=?1 AND r.amount>0 AND (?2='' OR c.name GLOB ?3 OR c.phone LIKE ?4 ESCAPE '\\')
       GROUP BY c.id HAVING (?5='' OR MIN(NULLIF(r.due_date,'')) < ?5)
-      ORDER BY debt DESC,c.id LIMIT 201`,
+      ORDER BY debt DESC,c.id LIMIT 201 OFFSET ?6`,
     )
     .bind(
       actor.store_id,
@@ -1457,10 +1528,8 @@ export async function webDebts(
       namePattern(search),
       like(search),
       late ? today : "",
+      pageOffset(url, 200),
     )
     .all();
-  return Response.json({
-    rows: rows.results.slice(0, 200),
-    has_more: rows.results.length > 200,
-  });
+  return Response.json(resultPage(rows.results, 200));
 }

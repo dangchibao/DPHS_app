@@ -598,6 +598,11 @@ it("Tìm công nợ trước giới hạn 200 khách, không dấu, đúng cửa
     const first = await find("");
     expect(first.rows).toHaveLength(200);
     expect(first.has_more).toBe(true);
+    const tail = await json(
+      await webDebts(f.db, f.a, new URL(base + "?page=2")),
+    );
+    expect(tail.rows).toMatchObject([{ id: "small", debt: 7000 }]);
+    expect(tail.has_more).toBe(false);
     for (const q of ["dang thi anh", "ĐẶNG", "[QA]*", "0981234", "*"]) {
       const result = await find(q);
       expect(result.rows).toMatchObject([{ id: "small", debt: 7000 }]);
@@ -607,6 +612,136 @@ it("Tìm công nợ trước giới hạn 200 khách, không dấu, đúng cửa
       { id: "small", debt: 7000 },
     ]);
     expect((await find("%")).rows).toEqual([]);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Tìm kho trên toàn bộ size, ưu tiên mã quét, lọc sắp hết trước phân trang", async () => {
+  const f = setup();
+  try {
+    await stock(f, 10);
+    const add = f.sqlite.prepare(
+      "INSERT INTO product_variants(id,product_id,sku,barcode,size,color,unit,cost,price,updated_at) VALUES(?,'p1',?,?,?,'Trắng','cái',10,100,?)",
+    );
+    const put = f.sqlite.prepare(
+      "INSERT INTO stock_movements(id,store_id,device_id,variant_id,quantity,kind,reason,user_id,created_at) VALUES(?,'s1','d1',?,10,'receipt','QA','u1',?)",
+    );
+    for (let i = 1; i <= 105; i++) {
+      add.run(
+        "sv" + i,
+        "X-0088-" + i,
+        i === 105 ? "0088" : null,
+        String(i + 100),
+        stamp,
+      );
+      if (i < 105) put.run("mv" + i, "sv" + i, stamp);
+    }
+    const read = async (query: string) =>
+      json(await webStock(f.db, f.a, new URL(base + "?" + query)));
+    const first = await read("search=trang");
+    expect(first.rows).toHaveLength(100);
+    expect(first.has_more).toBe(true);
+    const last = await read("search=trang&page=2");
+    expect(last.rows).toHaveLength(6);
+    expect(last.has_more).toBe(false);
+    expect(
+      new Set([...first.rows, ...last.rows].map((row) => row.id)).size,
+    ).toBe(106);
+    expect((await read("low=1&search=ao")).rows).toMatchObject([
+      { id: "sv105", store_quantity: 0 },
+    ]);
+    expect((await read("search=0088")).rows[0].id).toBe("sv105");
+    const picked = await json(
+      await webSellProducts(f.db, f.a, new URL(base + "?search=0088")),
+    );
+    expect(picked.rows[0].id).toBe("sv105");
+    expect(picked.has_more).toBe(true);
+    await expect(read("page=-1")).rejects.toMatchObject({ status: 400 });
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Hóa đơn trùng thời điểm, khách trùng tên và lọc ngày qua nhiều trang", async () => {
+  const f = setup();
+  try {
+    const add = f.sqlite.prepare(
+      "INSERT INTO customers(id,store_id,name,phone,updated_at) VALUES(?,'s1','Đặng Ánh',?,?)",
+    );
+    const invoice = f.sqlite.prepare(
+      "INSERT INTO documents(id,store_id,device_id,type,kind,code,issued_at,user_id,subtotal,discount,total,school_year,customer_id) VALUES(?,'s1','d1','HD','sale',?,?,'u1',100000,0,100000,'2026-2027',?)",
+    );
+    for (let i = 1; i <= 101; i++) {
+      add.run("c" + i, "090" + i, stamp);
+      invoice.run(
+        uid(i),
+        "HD-CN01-A2-20261115-" + String(i).padStart(3, "0"),
+        stamp,
+        "c" + i,
+      );
+    }
+    for (const list of [webCustomers, webInvoices]) {
+      const read = async (page: number) =>
+        json(
+          await list(
+            f.db,
+            f.a,
+            new URL(base + "?search=dang+anh&day=2026-11-15&page=" + page),
+          ),
+        );
+      const first = await read(1);
+      const tail = await read(2);
+      expect(first.rows).toHaveLength(100);
+      expect(first.has_more).toBe(true);
+      expect(tail.rows).toHaveLength(1);
+      expect(tail.has_more).toBe(false);
+      expect(
+        new Set([...first.rows, ...tail.rows].map((row) => row.id)).size,
+      ).toBe(101);
+    }
+    await expect(
+      webInvoices(f.db, f.a, new URL(base + "?day=2026-02-31")),
+    ).rejects.toMatchObject({ status: 400 });
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Gửi lại hồ sơ khách trả về đúng mã đã lưu, từ chối đổi người, nội dung hoặc loại thao tác", async () => {
+  const f = setup();
+  try {
+    const req = { request_id: uid(221), name: "Phụ huynh Đào", phone: "0907" };
+    const save = async (data: Record<string, unknown>, who = f.a) =>
+      json(await webCustomers(f.db, who, base, data));
+    const first = await save(req);
+    expect(first.request_id).toBe(req.request_id);
+    expect(await save(req)).toMatchObject({ id: first.id, repeated: true });
+    const edit = { ...req, request_id: uid(222), id: first.id, phone: "0908" };
+    await save(edit);
+    expect(await save(req)).toMatchObject({ id: first.id, repeated: true });
+    expect(await save(edit)).toMatchObject({ id: first.id, repeated: true });
+    expect(
+      count(f, "SELECT COUNT(*) n FROM customers WHERE phone='0908'"),
+    ).toBe(1);
+    expect(
+      count(f, "SELECT COUNT(*) n FROM customers WHERE phone='0907'"),
+    ).toBe(0);
+    for (const different of [
+      { ...req, phone: "0909" },
+      { ...req, id: first.id },
+    ]) {
+      await expect(save(different)).rejects.toMatchObject({
+        status: 409,
+        code: "IDEMPOTENCY_CONFLICT",
+      });
+    }
+    await expect(save(req, { ...f.a, user_id: "u2" })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(
+      save(req, { ...f.a, device_id: "another" }),
+    ).rejects.toMatchObject({ status: 409 });
   } finally {
     f.sqlite.close();
   }

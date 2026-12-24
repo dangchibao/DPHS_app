@@ -5,6 +5,7 @@ import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 
 /// Giữ hàng cho khách: tạo phiếu giữ, giao hàng (chuyển thành hóa đơn), giải phóng.
 class WebReservationsPage extends StatefulWidget {
@@ -21,34 +22,15 @@ class WebReservationsPage extends StatefulWidget {
   State<WebReservationsPage> createState() => _WebReservationsPageState();
 }
 
-class _WebReservationsPageState extends State<WebReservationsPage> {
-  late final client = OpsClient(widget.api);
-  List<Map<String, Object?>> rows = [];
-  bool busy = false;
-  String error = '';
-  String query = '';
-  bool activeOnly = false;
-
+class _WebReservationsPageState extends State<WebReservationsPage>
+    with WebResultList<WebReservationsPage> {
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  Future<void> load() async {
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await client.get('/web/reservations');
-      if (mounted) setState(() => rows = rowsOf(data));
-    } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
+  late final client = OpsClient(widget.api);
+  @override
+  String get endpoint => '/web/reservations';
+  bool activeOnly = false;
+  @override
+  Map<String, String> get filters => {if (activeOnly) 'active': '1'};
 
   Future<void> create() async {
     final saved = await showDialog<String>(
@@ -138,16 +120,7 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final shown = rows
-        .where(
-          (r) =>
-              (!activeOnly || r['state'] == 'active') &&
-              (DocumentRef.isNumberQuery(query)
-                  ? DocumentRef(r['code']).matchesNumber(query)
-                  : foldVi('${r['code']} ${r['customer_name']}')
-                        .contains(foldVi(query))),
-        )
-        .toList();
+    final shown = rows;
     return PageBody(
       children: [
         PageHeader(
@@ -163,23 +136,29 @@ class _WebReservationsPageState extends State<WebReservationsPage> {
           ],
         ),
         SearchBox(
-          hint: 'Tìm mã phiếu hoặc tên khách',
-          onChanged: (v) => setState(() => query = v.trim()),
+          controller: search,
+          hint: 'Tìm mã phiếu, tên khách hoặc điện thoại',
+          onChanged: searchChanged,
+          onSubmitted: (_) => load(),
         ),
         Align(
           alignment: Alignment.centerLeft,
           child: FilterChip(
             label: const Text('Đang giữ'),
             selected: activeOnly,
-            onSelected: (v) => setState(() => activeOnly = v),
+            onSelected: (v) {
+              activeOnly = v;
+              load();
+            },
           ),
         ),
+        pager,
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)
           EmptyState(
             icon: Icons.bookmark_border,
-            title: rows.isEmpty
+            title: !activeOnly && search.text.trim().isEmpty && page == 1
                 ? 'Chưa có phiếu giữ hàng'
                 : 'Không có phiếu phù hợp',
           )

@@ -6,6 +6,9 @@ import {
   counterActor,
   id as safeId,
   documentSearch,
+  pageOffset,
+  resultPage,
+  namePattern,
   nextCode,
   requireWeb,
   reservedQuantity,
@@ -367,14 +370,24 @@ export async function webReservations(
     .prepare(
       `SELECT d.id,d.code,d.issued_at,d.total,d.device_id=?4 own,c.name customer_name,c.phone customer_phone,
       json_extract(d.metadata_json,'$.expires_at') expires_at,${STATES} state
-      FROM documents d LEFT JOIN customers c ON c.id=d.customer_id
+      FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type='DH' AND d.kind='reservation'
-      AND (?3='' OR d.code LIKE ?5 ESCAPE '\\' OR (?3 IS NOT NULL AND (c.name LIKE ?5 ESCAPE '\\' OR c.phone LIKE ?5 ESCAPE '\\')))
-      ORDER BY d.issued_at DESC LIMIT 200`,
+      AND (?3='' OR d.code LIKE ?5 ESCAPE '\\' OR (?3 IS NOT NULL AND (c.name GLOB ?6 OR c.phone LIKE ?5 ESCAPE '\\')))
+      AND (?7=0 OR (${STATES})='active')
+      ORDER BY d.issued_at DESC, d.id DESC LIMIT 201 OFFSET ?8`,
     )
-    .bind(actor.store_id, nowIso, search.text, actor.device_id, search.pattern)
+    .bind(
+      actor.store_id,
+      nowIso,
+      search.text,
+      actor.device_id,
+      search.pattern,
+      namePattern(search.text ?? ""),
+      url.searchParams.get("active") === "1" ? 1 : 0,
+      pageOffset(url, 200),
+    )
     .all();
-  return Response.json({ rows: rows.results });
+  return Response.json(resultPage(rows.results, 200));
 }
 
 // ------------------------------------------------------------- may riêng
@@ -525,21 +538,35 @@ export async function webTailoring(
     });
   }
   const search = documentSearch(url);
+  const progress = url.searchParams.get("status") ?? "";
+  if (progress && !/^[0-3]$/.test(progress))
+    throw new ApiError(400, "Trạng thái đơn may không hợp lệ.");
+  const overdue = url.searchParams.get("late") === "1";
+  const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
   const rows = await db
     .prepare(
-      `SELECT d.id,d.code,d.issued_at,d.total,c.name customer_name,c.phone,json_extract(d.metadata_json,'$.tailoring.due_date') due_date,
+      `SELECT * FROM (SELECT d.id,d.code,d.issued_at,d.total,c.name customer_name,c.phone,json_extract(d.metadata_json,'$.tailoring.due_date') due_date,
       CASE WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_DELIVERED') THEN 3
         WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_READY') THEN 2
         WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_SEWING') THEN 1 ELSE 0 END status,
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) debt
       FROM documents d JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type='MR' AND d.kind='tailoring'
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')))
-      ORDER BY d.issued_at DESC LIMIT 300`,
+      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name GLOB ?4 OR c.phone LIKE ?3 ESCAPE '\\')))
+      ) WHERE (?5=-1 OR status=?5) AND (?6='' OR (status<>3 AND due_date<>'' AND due_date<?6))
+      ORDER BY issued_at DESC,id DESC LIMIT 301 OFFSET ?7`,
     )
-    .bind(actor.store_id, search.text, search.pattern)
+    .bind(
+      actor.store_id,
+      search.text,
+      search.pattern,
+      namePattern(search.text ?? ""),
+      progress ? Number(progress) : -1,
+      overdue ? today : "",
+      pageOffset(url, 300),
+    )
     .all();
-  return Response.json({ rows: rows.results });
+  return Response.json(resultPage(rows.results, 300));
 }
 
 async function createTailoring(

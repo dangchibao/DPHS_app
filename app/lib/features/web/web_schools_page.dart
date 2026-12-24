@@ -6,6 +6,7 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 
 const _levels = ['Mầm non', 'Tiểu học', 'THCS', 'THPT'];
 
@@ -18,47 +19,33 @@ class WebSchoolsPage extends StatefulWidget {
   State<WebSchoolsPage> createState() => _WebSchoolsPageState();
 }
 
-class _WebSchoolsPageState extends State<WebSchoolsPage> {
+class _WebSchoolsPageState extends State<WebSchoolsPage>
+    with WebResultList<WebSchoolsPage> {
+  @override
   late final client = OpsClient(widget.api);
-  final search = TextEditingController();
-  List<Map<String, Object?>> schools = [], classes = [], students = [];
-  String? schoolFilter;
-  bool busy = false;
-  String error = '';
-
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
+  String get endpoint => '/web/schools';
+  List<Map<String, Object?>> schools = [], classes = [];
+  List<Map<String, Object?>> get students => rows;
+  String? schoolFilter, classFilter;
   @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  Future<void> load() async {
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await client.get('/web/schools', {
-        'search': search.text.trim(),
-        'school_id': ?schoolFilter,
-      });
-      if (mounted) {
-        setState(() {
-          schools = rowsOf(data, 'schools');
-          classes = rowsOf(data, 'classes');
-          students = rowsOf(data, 'students');
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => busy = false);
+  Map<String, String> get filters => {
+    'school_id': ?schoolFilter,
+    'class_id': ?classFilter,
+  };
+  @override
+  void acceptRows(Map<String, Object?> data) {
+    schools = rowsOf(data, 'schools');
+    classes = rowsOf(data, 'classes');
+    rows = rowsOf(data, 'students');
+    if (schoolFilter != null && !schools.any((s) => s['id'] == schoolFilter)) {
+      schoolFilter = null;
+    }
+    if (classFilter != null &&
+        !classes.any(
+          (c) => c['id'] == classFilter && c['school_id'] == schoolFilter,
+        )) {
+      classFilter = null;
     }
   }
 
@@ -279,13 +266,14 @@ class _WebSchoolsPageState extends State<WebSchoolsPage> {
                     child: SearchBox(
                       controller: search,
                       hint: 'Tìm mã, tên học sinh, phụ huynh, SĐT',
-                      onChanged: (_) {},
+                      onChanged: searchChanged,
                       onSubmitted: (_) => load(),
                     ),
                   ),
                   SizedBox(
                     width: 240,
                     child: DropdownButtonFormField<String?>(
+                      key: ValueKey(schoolFilter),
                       initialValue: schoolFilter,
                       isExpanded: true,
                       decoration: const InputDecoration(
@@ -308,10 +296,43 @@ class _WebSchoolsPageState extends State<WebSchoolsPage> {
                       ],
                       onChanged: (v) {
                         schoolFilter = v;
+                        classFilter = null;
                         load();
                       },
                     ),
                   ),
+                  if (schoolFilter != null)
+                    SizedBox(
+                      width: 240,
+                      child: DropdownButtonFormField<String?>(
+                        key: ValueKey((schoolFilter, classFilter)),
+                        initialValue: classFilter,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Lọc theo lớp',
+                          isDense: true,
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Tất cả lớp'),
+                          ),
+                          for (final c in classes)
+                            if (c['school_id'] == schoolFilter)
+                              DropdownMenuItem<String?>(
+                                value: '${c['id']}',
+                                child: Text(
+                                  '${c['name']} · ${c['academic_year']}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                        ],
+                        onChanged: (v) {
+                          classFilter = v;
+                          load();
+                        },
+                      ),
+                    ),
                   OutlinedButton(
                     onPressed: busy ? null : load,
                     child: const Text('Tìm'),
@@ -319,7 +340,8 @@ class _WebSchoolsPageState extends State<WebSchoolsPage> {
                 ],
               ),
               const SizedBox(height: Gap.sm),
-              if (students.isEmpty && !busy)
+              pager,
+              if (students.isEmpty && !busy && error.isEmpty)
                 const EmptyState(
                   icon: Icons.person_outline,
                   title: 'Không có học sinh phù hợp',
@@ -338,11 +360,6 @@ class _WebSchoolsPageState extends State<WebSchoolsPage> {
                         '${s['phone']}',
                       ],
                   ],
-                ),
-              if (students.length >= 200)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('Chỉ hiện 200 học sinh đầu. Hãy tìm hoặc lọc.'),
                 ),
             ],
           ),

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
+import 'package:ngoc_thanh_pos/features/web/web_customers_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_schools_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_debts_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_invoices_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_ops_widgets.dart';
@@ -44,6 +46,252 @@ Future<void> _wide(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Lọc học sinh theo lớp và bỏ lớp khi đổi trường', (t) async {
+    await _wide(t);
+    final api = _FakeApi(
+      (path, body) => {
+        'schools': [
+          {'id': 's1', 'name': 'Trường QA', 'active': 1},
+        ],
+        'classes': [
+          {
+            'id': 'c1',
+            'name': '3A',
+            'school_id': 's1',
+            'school_name': 'Trường QA',
+            'academic_year': '2026-2027',
+            'active': 1,
+          },
+        ],
+        'students': [],
+      },
+    );
+    addTearDown(api.close);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebSchoolsPage(api: api, canEdit: false)),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> choose(String label, String value) async {
+      await t.tap(find.text(label).last);
+      await t.pumpAndSettle();
+      await t.tap(find.text(value).last);
+      await t.pumpAndSettle();
+    }
+
+    await choose('Tất cả trường', 'Trường QA');
+    await choose('Tất cả lớp', '3A · 2026-2027');
+    expect(Uri.parse(api.calls.last.$1).queryParameters, {
+      'school_id': 's1',
+      'class_id': 'c1',
+    });
+    await choose('Trường QA', 'Tất cả trường');
+    expect(Uri.parse(api.calls.last.$1).queryParameters, isEmpty);
+    expect(find.text('Tất cả lớp'), findsNothing);
+  });
+
+  for (final school in [true, false]) {
+    testWidgets(
+      'Tìm ${school ? "học sinh" : "khách"} giữ kết quả mới khi phản hồi cũ đến muộn',
+      (t) async {
+        await _wide(t);
+        final stale = Completer<Map<String, Object?>>();
+        Map<String, Object?> result(String name) => {
+          'schools': [],
+          'classes': [],
+          (school ? 'students' : 'rows'): [
+            {
+              'id': 'c1',
+              'name': name,
+              'phone': '090',
+              'active': 1,
+              'student_code': 'HS001',
+              'parent_name': 'Mẹ',
+              'school_name': 'Trường QA',
+              'class_name': 'Lớp 3',
+            },
+          ],
+        };
+        final api = _FakeApi((path, body) {
+          final keyword = Uri.parse(path).queryParameters['search'];
+          if (keyword == 'cu') return stale.future;
+          return result(keyword == 'moi' ? 'Kết quả mới' : 'Ban đầu');
+        });
+        addTearDown(api.close);
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: school
+                  ? WebSchoolsPage(api: api, canEdit: false)
+                  : WebCustomersPage(api: api, canCollect: true),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final field = find.byType(TextField).first;
+        for (final text in ['cu', 'moi']) {
+          await t.enterText(field, text);
+          await t.pump(const Duration(milliseconds: 400));
+          await t.pump();
+        }
+        expect(api.calls, hasLength(3));
+        expect(find.textContaining('Kết quả mới'), findsWidgets);
+        stale.complete(result('Kết quả cũ'));
+        await t.pumpAndSettle();
+        expect(find.textContaining('Kết quả cũ'), findsNothing);
+        expect(find.textContaining('Kết quả mới'), findsWidgets);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets(
+    'Kho lọc ở máy chủ, chuyển trang giữ bộ lọc và không hiện số liệu cũ khi lỗi',
+    (t) async {
+      await _wide(t);
+      final api = _FakeApi((path, body) {
+        final q = Uri.parse(path).queryParameters;
+        if (q['search'] == 'loi') throw StateError('Mất kết nối QA');
+        final next = q['page'] == '2';
+        return {
+          'rows': [
+            {
+              'id': 'v',
+              'sku': next ? 'SKU-2' : 'SKU-1',
+              'name': 'Áo',
+              'color': 'Xanh',
+              'size': 'M',
+              'store_quantity': 3,
+              'device_quantity': 3,
+              'reserved_quantity': 1,
+              'low_stock_threshold': 5,
+            },
+          ],
+          'has_more': !next,
+        };
+      });
+      addTearDown(api.close);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: WebStockPage(api: api, canWrite: true)),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Chỉ hàng sắp hết'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Trang tiếp'));
+      await t.pumpAndSettle();
+      expect(Uri.parse(api.calls.last.$1).queryParameters, {
+        'page': '2',
+        'low': '1',
+      });
+      expect(find.textContaining('SKU-2'), findsOneWidget);
+      await t.enterText(find.byType(TextField).first, 'loi');
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      expect(Uri.parse(api.calls.last.$1).queryParameters, {
+        'search': 'loi',
+        'low': '1',
+      });
+      expect(find.textContaining('SKU-2'), findsNothing);
+      expect(find.textContaining('Mất kết nối QA'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Màn hình 320 px hiển thị nợ lớn và gửi lại đúng một mã khách sau mất phản hồi',
+    (t) async {
+      await _wide(t);
+      t.view.physicalSize = const Size(320, 780);
+      final sent = <Map<String, Object?>>[];
+      final api = _FakeApi((path, body) {
+        if (body == null) {
+          return {
+            'rows': [
+              {
+                'id': 'old',
+                'name': 'Khách có công nợ dài',
+                'phone': '0909',
+                'debt': 999999999,
+              },
+            ],
+          };
+        }
+        sent.add(body);
+        if (sent.length == 1) throw TimeoutException('chờ');
+        return {'id': 'customer-1', 'request_id': body['request_id']};
+      });
+      addTearDown(api.close);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: WebCustomersPage(api: api, canCollect: true)),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Thu nợ'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.tap(find.text('Thêm khách'));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.widgetWithText(TextField, 'Tên khách hàng'),
+        'Khách QA',
+      );
+      await t.tap(find.text('Lưu khách hàng'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('tránh tạo trùng'), findsOneWidget);
+      await t.tap(find.text('Thử lưu lại'));
+      await t.pumpAndSettle();
+      expect(sent, hasLength(2));
+      expect(sent[0]['request_id'], isNotEmpty);
+      expect(sent[0], sent[1]);
+      expect(find.text('Đã lưu khách hàng.'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Quét mã vạch chính xác thắng các SKU trùng một phần', (t) async {
+    await _wide(t);
+    final api = _FakeApi(
+      (path, body) => {
+        'rows': [
+          for (final code in ['OTHER', '0008'])
+            {
+              'id': code,
+              'barcode': code,
+              'name': 'Áo',
+              'color': 'Xanh',
+              'size': 'M',
+              'price': 50000,
+              'sku': 'SKU-0008-$code',
+              'device_quantity': 2,
+              'reserved_quantity': 0,
+            },
+        ],
+      },
+    );
+    addTearDown(api.close);
+    final picked = <Object?>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ProductPicker(
+            client: OpsClient(api),
+            onPick: (row) => picked.add(row['id']),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), '0008');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(picked, ['0008']);
+    expect(find.text('Không có sản phẩm phù hợp.'), findsNothing);
+    expect(find.byKey(const ValueKey('size-0008')), findsOneWidget);
+    expect(find.textContaining('nhiều kết quả'), findsNothing);
+  });
+
   for (final transfer in [false, true]) {
     testWidgets(
       'Chọn bảng size ${transfer ? "chuyển kho" : "giữ hàng"} ở 390 px tôn trọng số đang giữ',
@@ -51,7 +299,7 @@ void main() {
         await _wide(t);
         t.view.physicalSize = const Size(390, 844);
         final api = _FakeApi((path, body) {
-          if (path.startsWith('/web/sell/products')) {
+          if (path.startsWith(transfer ? '/web/stock' : '/web/sell/products')) {
             return {
               'rows': [
                 for (final size in ['S', 'M', 'L'])
@@ -69,7 +317,7 @@ void main() {
               ],
             };
           }
-          if (path == '/web/transfers' && body == null) {
+          if (path == '/web/transfers?waiting=1' && body == null) {
             return {
               'targets': [
                 {

@@ -7,6 +7,8 @@ import {
   id,
   like,
   limitedSearch,
+  namePattern,
+  pageOffset,
   processed,
   requireWeb,
   submit,
@@ -98,15 +100,25 @@ export async function webSchools(
         JOIN schools s ON s.id=cl.school_id AND s.store_id=cl.store_id
         JOIN customers c ON c.id=st.customer_id AND c.store_id=st.store_id
         WHERE st.store_id=?1 AND (?2='' OR st.class_id=?2) AND (?3='' OR s.id=?3)
-        AND (?4='' OR st.student_code LIKE ?4 ESCAPE '\\' OR st.name LIKE ?4 ESCAPE '\\' OR c.name LIKE ?4 ESCAPE '\\' OR c.phone LIKE ?4 ESCAPE '\\')
-        ORDER BY s.name,cl.name,st.name LIMIT 200`,
+        AND (?4='' OR st.student_code LIKE ?4 ESCAPE '\\' OR st.name GLOB ?5 OR c.name GLOB ?5 OR c.phone LIKE ?4 ESCAPE '\\')
+        AND (?7=0 OR (st.active=1 AND cl.active=1 AND s.active=1))
+        ORDER BY s.name,cl.name,st.name,st.id LIMIT 201 OFFSET ?6`,
       )
-      .bind(actor.store_id, classId, schoolId, search ? like(search) : ""),
+      .bind(
+        actor.store_id,
+        classId,
+        schoolId,
+        search ? like(search) : "",
+        namePattern(search),
+        pageOffset(url, 200),
+        url.searchParams.get("active") === "1" ? 1 : 0,
+      ),
   ]);
   return Response.json({
     schools: schools.results,
     classes: classes.results,
-    students: students.results,
+    students: students.results.slice(0, 200),
+    has_more: students.results.length > 200,
   });
 }
 

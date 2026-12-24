@@ -8,6 +8,7 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 
 /// Đổi/trả hàng và hủy hóa đơn trên Web.
 class WebReturnsPage extends StatefulWidget {
@@ -18,51 +19,15 @@ class WebReturnsPage extends StatefulWidget {
   State<WebReturnsPage> createState() => _WebReturnsPageState();
 }
 
-class _WebReturnsPageState extends State<WebReturnsPage> {
+class _WebReturnsPageState extends State<WebReturnsPage>
+    with WebResultList<WebReturnsPage> {
+  @override
   late final client = OpsClient(widget.api);
-  final search = TextEditingController();
-  List<Map<String, Object?>> rows = [], history = [];
-  bool busy = false, showHistory = false;
-  String error = '';
-  int loadTicket = 0;
-
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
+  String get endpoint => '/web/returns';
+  bool showHistory = false;
   @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  Future<void> load() async {
-    final mine = ++loadTicket;
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final list = await client.get('/web/returns', {
-        'search': search.text.trim(),
-      });
-      if (!mounted || mine != loadTicket) return;
-      final past = await client.get('/web/returns', {'history': '1'});
-      if (!mounted || mine != loadTicket) return;
-      setState(() {
-        rows = rowsOf(list);
-        history = rowsOf(past);
-      });
-    } catch (e) {
-      if (mounted && mine == loadTicket) {
-        setState(() => error = friendlyError(e));
-      }
-    } finally {
-      if (mounted && mine == loadTicket) setState(() => busy = false);
-    }
-  }
+  Map<String, String> get filters => {if (showHistory) 'history': '1'};
 
   Future<void> open(String id, {bool voidMode = false}) async {
     final done = await showDialog<bool>(
@@ -94,35 +59,39 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
               ButtonSegment(value: true, label: Text('Lịch sử')),
             ],
             selected: {showHistory},
-            onSelectionChanged: (v) => setState(() => showHistory = v.single),
+            onSelectionChanged: (v) {
+              showHistory = v.single;
+              search.clear();
+              load();
+            },
           ),
         ],
       ),
-      if (!showHistory)
-        SectionCard(
-          child: Row(
-            children: [
-              Expanded(
-                child: SearchBox(
-                  controller: search,
-                  hint: 'Số phiếu, tên hoặc điện thoại',
-                  onChanged: (_) {},
-                  onSubmitted: (_) => load(),
-                ),
+      SectionCard(
+        child: Row(
+          children: [
+            Expanded(
+              child: SearchBox(
+                controller: search,
+                hint: 'Số phiếu, tên hoặc điện thoại',
+                onChanged: searchChanged,
+                onSubmitted: (_) => load(),
               ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: busy ? null : load,
-                child: const Text('Tìm'),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: busy ? null : load,
+              child: const Text('Tìm'),
+            ),
+          ],
         ),
+      ),
       const SizedBox(height: Gap.md),
+      pager,
       BusyBar(busy),
       if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-      if (!showHistory)
-        rows.isEmpty && !busy
+      if (!busy && error.isEmpty && !showHistory)
+        rows.isEmpty
             ? const EmptyState(
                 icon: Icons.assignment_return_outlined,
                 title: 'Không có hóa đơn nào còn hàng để trả',
@@ -153,8 +122,8 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
                   ],
                 ),
               )
-      else
-        history.isEmpty
+      else if (!busy && error.isEmpty)
+        rows.isEmpty
             ? const EmptyState(
                 icon: Icons.history,
                 title: 'Chưa có phiếu đổi trả',
@@ -171,7 +140,7 @@ class _WebReturnsPageState extends State<WebReturnsPage> {
                 ],
                 rightAligned: const {4},
                 rows: [
-                  for (final h in history)
+                  for (final h in rows)
                     [
                       DocumentRef(h['code']).summary,
                       DocumentRef(h['original_code']).summary,

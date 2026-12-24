@@ -95,6 +95,21 @@ it("Web quản lý trường/lớp/học sinh và bán theo học sinh hoặc c�
       }),
     ).rejects.toMatchObject({ status: 409, code: "STUDENT_CODE" });
     const dir = await json(await webSchools(f.db, f.a, base));
+    for (const term of ["be an", "me an"]) {
+      const filtered = await json(
+        await webSchools(
+          f.db,
+          f.a,
+          new URL(base + "?search=" + encodeURIComponent(term) + "&active=1"),
+        ),
+      );
+      expect(filtered.students).toHaveLength(1);
+      expect(filtered.has_more).toBe(false);
+    }
+    expect(
+      (await json(await webSchools(f.db, f.a, new URL(base + "?page=2"))))
+        .students,
+    ).toHaveLength(0);
     const logs = f.sqlite
       .prepare(
         "SELECT action,entity_type,entity_id,changes_json FROM audit_logs WHERE store_id='s1' AND user_id='u1' AND action IN ('SCHOOL_SAVE','CLASS_SAVE','STUDENT_SAVE') ORDER BY rowid",

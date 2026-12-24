@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
-import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_debts_page.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 
 /// Danh sách khách hàng: tìm, thêm, sửa và thu nợ nhanh.
 class WebCustomersPage extends StatefulWidget {
@@ -20,113 +21,19 @@ class WebCustomersPage extends StatefulWidget {
   State<WebCustomersPage> createState() => _WebCustomersPageState();
 }
 
-class _WebCustomersPageState extends State<WebCustomersPage> {
+class _WebCustomersPageState extends State<WebCustomersPage>
+    with WebResultList<WebCustomersPage> {
+  @override
   late final client = OpsClient(widget.api);
-  final search = TextEditingController();
-  List<Map<String, Object?>> rows = [];
-  bool busy = false;
-  String error = '';
-
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  Future<void> load() async {
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await client.get('/web/customers', {
-        'search': search.text.trim(),
-      });
-      if (mounted) setState(() => rows = rowsOf(data));
-    } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
+  String get endpoint => '/web/customers';
 
   Future<void> edit([Map<String, Object?>? row]) async {
-    final name = TextEditingController(
-          text: row == null ? '' : '${row['name']}',
-        ),
-        phone = TextEditingController(
-          text: row == null ? '' : '${row['phone']}',
-        );
-    var saving = false;
-    var problem = '';
     final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setLocal) => OpsDialog(
-          title: row == null ? 'Thêm khách hàng' : 'Sửa khách hàng',
-          width: 420,
-          busy: saving,
-          error: problem,
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(context, false),
-              child: const Text('Hủy'),
-            ),
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      if (name.text.trim().isEmpty) {
-                        setLocal(() => problem = 'Nhập tên khách hàng.');
-                        return;
-                      }
-                      setLocal(() {
-                        saving = true;
-                        problem = '';
-                      });
-                      try {
-                        await client.post('/web/customers', {
-                          if (row != null) 'id': row['id'],
-                          'name': name.text.trim(),
-                          'phone': phone.text.trim(),
-                        });
-                        if (context.mounted) Navigator.pop(context, true);
-                      } catch (e) {
-                        setLocal(() {
-                          saving = false;
-                          problem = friendlyError(e);
-                        });
-                      }
-                    },
-              child: const Text('Lưu khách hàng'),
-            ),
-          ],
-          child: Column(
-            children: [
-              TextField(
-                controller: name,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Tên khách hàng'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: phone,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Số điện thoại'),
-              ),
-            ],
-          ),
-        ),
-      ),
+      barrierDismissible: false,
+      builder: (_) => _CustomerEditor(client: client, row: row),
     );
-    name.dispose();
-    phone.dispose();
     if (saved == true && mounted) {
       toast(context, 'Đã lưu khách hàng.');
       load();
@@ -154,7 +61,7 @@ class _WebCustomersPageState extends State<WebCustomersPage> {
               child: SearchBox(
                 controller: search,
                 hint: 'Tìm theo tên hoặc số điện thoại',
-                onChanged: (_) {},
+                onChanged: searchChanged,
                 onSubmitted: (_) => load(),
               ),
             ),
@@ -167,12 +74,15 @@ class _WebCustomersPageState extends State<WebCustomersPage> {
         ),
       ),
       const SizedBox(height: Gap.md),
+      pager,
       BusyBar(busy),
       if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
       if (rows.isEmpty && !busy && error.isEmpty)
         EmptyState(
           icon: Icons.people_outline,
-          title: 'Chưa có khách hàng',
+          title: search.text.trim().isEmpty && page == 1
+              ? 'Chưa có khách hàng'
+              : 'Không có khách phù hợp',
           message: 'Khách được thêm tự động khi bán hàng hoặc thêm tại đây.',
           action: FilledButton(
             onPressed: () => edit(),
@@ -186,11 +96,11 @@ class _WebCustomersPageState extends State<WebCustomersPage> {
             children: [
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0) const Divider(height: 1),
-                ListTile(
+                OperationRow(
                   title: Text('${rows[i]['name']}'),
                   subtitle: Text('${rows[i]['phone']}'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  trailing: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (intOf(rows[i]['debt']) > 0) ...[
                         StatusPill(
@@ -224,5 +134,97 @@ class _WebCustomersPageState extends State<WebCustomersPage> {
           ),
         ),
     ],
+  );
+}
+
+class _CustomerEditor extends StatefulWidget {
+  const _CustomerEditor({required this.client, this.row});
+  final OpsClient client;
+  final Map<String, Object?>? row;
+  @override
+  State<_CustomerEditor> createState() => _CustomerEditorState();
+}
+
+class _CustomerEditorState extends State<_CustomerEditor> {
+  late final name = TextEditingController(text: widget.row?['name'] as String?);
+  late final phone = TextEditingController(
+    text: widget.row?['phone'] as String?,
+  );
+  final pending = PendingSubmission(WebOperation.customer);
+  final requestId = const Uuid().v7();
+  bool saving = false;
+  String error = '';
+
+  @override
+  void dispose() {
+    name.dispose();
+    phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (saving || pending.conflict) return;
+    if (name.text.trim().isEmpty) {
+      setState(() => error = 'Nhập tên khách hàng.');
+      return;
+    }
+    setState(() {
+      saving = true;
+      error = '';
+    });
+    try {
+      await pending.post(widget.client, {
+        'request_id': requestId,
+        if (widget.row != null) 'id': widget.row!['id'],
+        'name': name.text.trim(),
+        'phone': phone.text.trim(),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          saving = false;
+          error = pending.message(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: widget.row == null ? 'Thêm khách hàng' : 'Sửa khách hàng',
+    width: 420,
+    busy: saving,
+    error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : save,
+    retryLabel: 'Thử lưu lại',
+    actions: [
+      TextButton(
+        onPressed: saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: saving ? null : save,
+        child: const Text('Lưu khách hàng'),
+      ),
+    ],
+    child: Column(
+      children: [
+        TextField(
+          controller: name,
+          enabled: !saving,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Tên khách hàng'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: phone,
+          enabled: !saving,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Số điện thoại'),
+        ),
+      ],
+    ),
   );
 }

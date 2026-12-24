@@ -36,7 +36,8 @@ class WebTransfersPage extends StatefulWidget {
 class _WebTransfersPageState extends State<WebTransfersPage> {
   late final client = OpsClient(widget.api);
   List<Map<String, Object?>> targets = [], outgoing = [], incoming = [];
-  bool busy = false;
+  bool busy = false, moreSent = false, moreInbox = false;
+  int sentPage = 1, inboxPage = 1;
   String error = '';
 
   @override
@@ -45,15 +46,24 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
     load();
   }
 
-  Future<void> load() async {
+  Future<void> load({int sent = 1, int inbox = 1}) async {
+    if (busy) return;
     setState(() {
       busy = true;
       error = '';
     });
     try {
-      final data = await client.get('/web/transfers');
+      final data = await client.get('/web/transfers', {
+        'waiting': '1',
+        if (sent > 1) 'sent_page': '$sent',
+        if (inbox > 1) 'inbox_page': '$inbox',
+      });
       if (mounted) {
         setState(() {
+          sentPage = sent;
+          inboxPage = inbox;
+          moreSent = data['more_outgoing'] == true;
+          moreInbox = data['more_incoming'] == true;
           targets = rowsOf(data, 'targets');
           outgoing = rowsOf(data, 'outgoing');
           incoming = rowsOf(data, 'incoming');
@@ -116,8 +126,16 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
             'Chưa có cửa hàng hoặc máy nhận nào được duyệt ở chi nhánh khác.',
             tone: Tone.warning,
           ),
+        ResultPager(
+          page: inboxPage,
+          more: moreInbox,
+          busy: busy,
+          onPage: (p) => load(inbox: p, sent: sentPage),
+        ),
         SectionCard(
-          title: 'Hàng gửi tới quầy, chờ nhận (${waiting.length})',
+          title: moreInbox || inboxPage > 1
+              ? 'Hàng gửi tới quầy, chờ nhận'
+              : 'Hàng gửi tới quầy, chờ nhận (${waiting.length})',
           child: waiting.isEmpty
               ? const EmptyState(
                   icon: Icons.inbox_outlined,
@@ -142,6 +160,12 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
                 ),
         ),
         const SizedBox(height: Gap.md),
+        ResultPager(
+          page: sentPage,
+          more: moreSent,
+          busy: busy,
+          onPage: (p) => load(inbox: inboxPage, sent: p),
+        ),
         SectionCard(
           title: 'Phiếu đã gửi',
           child: outgoing.isEmpty
@@ -357,6 +381,7 @@ class _SendDialogState extends State<_SendDialog> {
         const SizedBox(height: 8),
         ProductPicker(
           client: widget.client,
+          path: '/web/stock',
           mode: SizePickMode.transfer,
           inCart: {for (final l in lines) "${l.row['id']}": 1},
           onScanning: (v) => setState(() => scanning = v),

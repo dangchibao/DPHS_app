@@ -65,7 +65,49 @@ String dayText(Object? iso) {
   return '${two(t.day)}/${two(t.month)}/${t.year} ${two(t.hour)}:${two(t.minute)}';
 }
 
-/// Gọi các endpoint nghiệp vụ Web. GET khi không có [body], POST khi có.
+/// Chuyển trang kết quả, giữ bộ lọc hiện tại.
+class ResultPager extends StatelessWidget {
+  const ResultPager({
+    super.key,
+    required this.page,
+    required this.more,
+    required this.busy,
+    required this.onPage,
+  });
+  final int page;
+  final bool more, busy;
+  final ValueChanged<int> onPage;
+
+  @override
+  Widget build(BuildContext context) {
+    if (page <= 1 && !more) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          IconButton(
+            tooltip: 'Trang đầu',
+            onPressed: busy || page <= 1 ? null : () => onPage(1),
+            icon: const Icon(Icons.first_page),
+          ),
+          IconButton(
+            tooltip: 'Trang trước',
+            onPressed: busy || page <= 1 ? null : () => onPage(page - 1),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text('Trang $page'),
+          IconButton(
+            tooltip: 'Trang tiếp',
+            onPressed: busy || !more ? null : () => onPage(page + 1),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class OpsClient {
   const OpsClient(this.api);
   final CloudApi api;
@@ -208,7 +250,9 @@ class _ProductPickerState extends State<ProductPicker> {
   List<Map<String, Object?>> rows = [];
   bool busy = false;
   String error = '';
-  int ticket = 0;
+  int ticket = 0, page = 1;
+  bool more = false;
+  String listedSearch = '';
 
   @override
   void initState() {
@@ -223,16 +267,26 @@ class _ProductPickerState extends State<ProductPicker> {
     super.dispose();
   }
 
-  Future<void> load() async {
-    final mine = ++ticket, text = search.text.trim();
+  Future<void> load({int target = 1, String? query}) async {
+    final mine = ++ticket, text = query ?? search.text.trim();
     setState(() {
       busy = true;
+      rows = [];
+      page = target;
+      more = false;
       error = '';
     });
     try {
-      final data = await widget.client.get(widget.path, {'search': text});
+      final data = await widget.client.get(widget.path, {
+        'search': text,
+        if (target > 1) 'page': '$target',
+      });
       if (!mounted || mine != ticket) return;
-      setState(() => rows = sortByNameVi(rowsOf(data)));
+      setState(() {
+        listedSearch = text;
+        rows = sortByNameVi(rowsOf(data));
+        more = data['has_more'] == true;
+      });
     } catch (e) {
       if (mounted && mine == ticket) setState(() => error = friendlyError(e));
     } finally {
@@ -248,6 +302,7 @@ class _ProductPickerState extends State<ProductPicker> {
     }
     final list = groups.values.toList();
     return ListView.separated(
+      key: ValueKey((page, listedSearch)),
       shrinkWrap: true,
       itemCount: list.length,
       separatorBuilder: (_, _) => const Divider(height: 1),
@@ -378,8 +433,16 @@ class _ProductPickerState extends State<ProductPicker> {
         final data = await widget.client.get(widget.path, {'search': code});
         if (!mounted) return;
         final found = sortByNameVi(rowsOf(data));
-        if (found.length == 1) {
-          final row = found.single;
+        final exact = found.where((row) => row['barcode'] == code).toList();
+        final matched = found.length == 1 || exact.length == 1;
+        if (mine == ticket && (!matched || rows.isEmpty)) {
+          rows = found;
+          listedSearch = code;
+          page = 1;
+          more = data['has_more'] == true;
+        }
+        if (matched) {
+          final row = exact.isEmpty ? found.single : exact.single;
           final free =
               intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
           if (widget.mode != SizePickMode.single && free <= 0) {
@@ -391,7 +454,6 @@ class _ProductPickerState extends State<ProductPicker> {
           error = found.isEmpty
               ? 'Không tìm thấy mã $code.'
               : 'Mã $code có nhiều kết quả. Chọn đúng size và màu.';
-          if (mine == ticket) rows = found;
         }
       } catch (e) {
         if (mounted) error = '$code · ${friendlyError(e)}';
@@ -438,6 +500,11 @@ class _ProductPickerState extends State<ProductPicker> {
           onChanged: (_) {
             ticket++;
             timer?.cancel();
+            setState(() {
+              // Giữ trang đang xem trong khi chờ Enter từ máy quét.
+              error = '';
+              busy = true;
+            });
             timer = Timer(const Duration(milliseconds: 350), load);
           },
           onEditingComplete: () {},
@@ -445,10 +512,16 @@ class _ProductPickerState extends State<ProductPicker> {
         ),
       ),
       BusyBar(busy || pending > 0),
+      ResultPager(
+        page: page,
+        more: more,
+        busy: busy || pending > 0,
+        onPage: (p) => load(target: p, query: listedSearch),
+      ),
       if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
       ConstrainedBox(
         constraints: BoxConstraints(maxHeight: widget.maxHeight),
-        child: rows.isEmpty && !busy
+        child: rows.isEmpty && !busy && pending == 0
             ? const Padding(
                 padding: EdgeInsets.all(16),
                 child: Text(
@@ -800,6 +873,7 @@ class AdaptiveFormFields extends StatelessWidget {
 
 /// Chỉ các thao tác có mã yêu cầu và hỗ trợ gửi lại cùng nội dung.
 enum WebOperation {
+  customer('/web/customers'),
   sale('/web/sell/checkout'),
   stock('/web/stock'),
   send('/web/transfers'),
@@ -812,6 +886,13 @@ enum WebOperation {
 
   bool confirmed(Map<String, Object?> body, Map<String, Object?> result) {
     final code = result['code'];
+    if (this == customer) {
+      final id = result['id'];
+      return id is String &&
+          id.isNotEmpty &&
+          result['request_id'] == body['request_id'] &&
+          (body['id'] == null || id == body['id']);
+    }
     if (this == stock) return result['ok'] == true;
     if (code is! String || code.trim().isEmpty) return false;
     if (this == send || this == receive) {
@@ -873,6 +954,11 @@ class PendingSubmission {
 
   String message(Object e) {
     if (!pending) return friendlyError(e);
+    if (operation == WebOperation.customer) {
+      return conflict
+          ? 'Mã lưu đã dùng. Kiểm tra danh sách khách trước khi thêm lại.'
+          : 'Chưa xác nhận được thay đổi. Thử lại để tránh tạo trùng khách hàng.';
+    }
     if (conflict) {
       return 'Mã phiếu đã dùng. Đối chiếu chứng từ trước khi tạo phiếu khác.';
     }

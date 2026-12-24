@@ -2,11 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 
 /// Kho hàng: xem tồn cửa hàng/quầy trình duyệt, nhập hàng và điều chỉnh kho.
 class WebStockPage extends StatefulWidget {
@@ -17,47 +17,18 @@ class WebStockPage extends StatefulWidget {
   State<WebStockPage> createState() => _WebStockPageState();
 }
 
-class _WebStockPageState extends State<WebStockPage> {
+class _WebStockPageState extends State<WebStockPage>
+    with WebResultList<WebStockPage> {
+  @override
   late final client = OpsClient(widget.api);
-  final search = TextEditingController();
-  List<Map<String, Object?>> rows = [];
-  bool busy = false, lowOnly = false;
-  String error = '';
-
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
+  String get endpoint => '/web/stock';
+  bool lowOnly = false;
   @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  int _latest = 0;
-  Future<void> load() async {
-    final ticket = ++_latest;
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await client.get('/web/stock', {
-        'search': search.text.trim(),
-      });
-      if (mounted && ticket == _latest) {
-        setState(() => rows = sortByNameVi(rowsOf(data)));
-      }
-    } catch (e) {
-      if (mounted && ticket == _latest) {
-        setState(() => error = friendlyError(e));
-      }
-    } finally {
-      if (mounted && ticket == _latest) setState(() => busy = false);
-    }
-  }
+  Map<String, String> get filters => {if (lowOnly) 'low': '1'};
+  @override
+  void acceptRows(Map<String, Object?> data) =>
+      rows = sortByNameVi(rowsOf(data));
 
   Future<void> record(String kind) async {
     final saved = await showDialog<bool>(
@@ -106,7 +77,7 @@ class _WebStockPageState extends State<WebStockPage> {
         ),
         if (lowCount > 0)
           InlineMessage(
-            '$lowCount mặt hàng sắp hết hoặc đã hết.',
+            '$lowCount mặt hàng trên trang này sắp hết hoặc đã hết.',
             tone: Tone.warning,
           ),
         SectionCard(
@@ -120,7 +91,7 @@ class _WebStockPageState extends State<WebStockPage> {
                 child: SearchBox(
                   controller: search,
                   hint: 'Tìm theo tên, mã, size, màu',
-                  onChanged: (_) {},
+                  onChanged: searchChanged,
                   onSubmitted: (_) => load(),
                 ),
               ),
@@ -131,12 +102,16 @@ class _WebStockPageState extends State<WebStockPage> {
               FilterChip(
                 label: const Text('Chỉ hàng sắp hết'),
                 selected: lowOnly,
-                onSelected: (v) => setState(() => lowOnly = v),
+                onSelected: (v) {
+                  lowOnly = v;
+                  load();
+                },
               ),
             ],
           ),
         ),
         const SizedBox(height: Gap.md),
+        pager,
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)

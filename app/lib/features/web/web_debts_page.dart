@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
@@ -9,6 +7,7 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 
 /// Công nợ khách hàng: xem ai còn nợ, thu tiền theo từng hóa đơn.
 class WebDebtsPage extends StatefulWidget {
@@ -18,64 +17,15 @@ class WebDebtsPage extends StatefulWidget {
   State<WebDebtsPage> createState() => _WebDebtsPageState();
 }
 
-class _WebDebtsPageState extends State<WebDebtsPage> {
+class _WebDebtsPageState extends State<WebDebtsPage>
+    with WebResultList<WebDebtsPage> {
+  @override
   late final client = OpsClient(widget.api);
-  List<Map<String, Object?>> rows = [];
-  bool busy = false;
-  String error = '', filter = '';
-  bool lateOnly = false, hasMore = false;
-  Timer? debounce;
-  int ticket = 0;
-
   @override
-  void dispose() {
-    debounce?.cancel();
-    super.dispose();
-  }
-
-  void search(String value) {
-    filter = value.trim();
-    ticket++;
-    debounce?.cancel();
-    setState(() {
-      rows = [];
-      busy = true;
-      hasMore = false;
-      error = '';
-    });
-    debounce = Timer(const Duration(milliseconds: 300), load);
-  }
-
+  String get endpoint => '/web/debts';
+  bool lateOnly = false;
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  Future<void> load() async {
-    debounce?.cancel();
-    final mine = ++ticket;
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await client.get('/web/debts', {
-        if (filter.isNotEmpty) 'search': filter,
-        if (lateOnly) 'late': '1',
-      });
-      if (mounted && mine == ticket) {
-        setState(() {
-          rows = rowsOf(data);
-          hasMore = data['has_more'] == true;
-        });
-      }
-    } catch (e) {
-      if (mounted && mine == ticket) setState(() => error = friendlyError(e));
-    } finally {
-      if (mounted && mine == ticket) setState(() => busy = false);
-    }
-  }
+  Map<String, String> get filters => {if (lateOnly) 'late': '1'};
 
   @override
   Widget build(BuildContext context) {
@@ -108,7 +58,7 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
               value: vnd(total),
               icon: Icons.account_balance_wallet_outlined,
               tone: Tone.warning,
-              hint: '${shown.length} khách',
+              hint: '${shown.length} khách trên trang này',
             ),
           ],
         ),
@@ -116,7 +66,8 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
         SectionCard(
           child: SearchBox(
             hint: 'Tìm theo tên hoặc số điện thoại',
-            onChanged: search,
+            controller: search,
+            onChanged: searchChanged,
             onSubmitted: (_) => load(),
           ),
         ),
@@ -128,22 +79,17 @@ class _WebDebtsPageState extends State<WebDebtsPage> {
             selected: lateOnly,
             onSelected: (v) {
               lateOnly = v;
-              rows = [];
-              hasMore = false;
               load();
             },
           ),
         ),
-        if (hasMore)
-          const InlineMessage(
-            'Đang hiện 200 khách có dư nợ cao nhất trong kết quả. Nhập thêm tên hoặc số điện thoại để tìm chính xác.',
-          ),
+        pager,
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)
           EmptyState(
             icon: Icons.check_circle_outline,
-            title: filter.isEmpty && !lateOnly
+            title: search.text.trim().isEmpty && !lateOnly
                 ? 'Không có khách nào còn nợ'
                 : 'Không có khách phù hợp',
           )

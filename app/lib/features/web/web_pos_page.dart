@@ -14,6 +14,7 @@ import 'web_cart_cache.dart';
 import 'web_combos_page.dart';
 import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 import 'web_sizes_page.dart';
 import 'web_status.dart';
 
@@ -1700,7 +1701,7 @@ class _WebPosPageState extends State<WebPosPage> {
   );
 }
 
-/// Chọn học sinh theo mã, tên, phụ huynh hoặc số điện thoại.
+/// Tra các trang hóa đơn của khách để chọn đơn mua lại.
 class _PurchaseHistory extends StatefulWidget {
   const _PurchaseHistory({
     required this.client,
@@ -1717,6 +1718,8 @@ class _PurchaseHistory extends StatefulWidget {
 
 class _PurchaseHistoryState extends State<_PurchaseHistory> {
   List<Map<String, Object?>> docs = [];
+  int page = 1;
+  bool more = false;
   String error = '';
   bool busy = false;
   @override
@@ -1725,7 +1728,7 @@ class _PurchaseHistoryState extends State<_PurchaseHistory> {
     load();
   }
 
-  Future<void> load([String? reorder]) async {
+  Future<void> load([String? reorder, int target = 1]) async {
     if (busy) return;
     setState(() {
       busy = true;
@@ -1735,11 +1738,14 @@ class _PurchaseHistoryState extends State<_PurchaseHistory> {
       final data = await widget.client.get('/web/invoices', {
         'customer_id': widget.id,
         'reorder_id': ?reorder,
+        if (reorder == null && target > 1) 'page': '$target',
       });
       if (!mounted) return;
       final rows = rowsOf(data);
       if (reorder == null) {
         docs = rows;
+        page = target;
+        more = data['has_more'] == true;
       } else {
         final missing = rows
             .where(
@@ -1783,7 +1789,12 @@ class _PurchaseHistoryState extends State<_PurchaseHistory> {
         ),
         if (docs.isEmpty && !busy && error.isEmpty)
           const Text('Chưa có hóa đơn.'),
-        if (docs.length == 100) const Text('100 chứng từ gần nhất'),
+        ResultPager(
+          page: page,
+          more: more,
+          busy: busy,
+          onPage: (p) => load(null, p),
+        ),
         for (final d in docs)
           OperationRow(
             title: Text("${d['code']}"),
@@ -1813,46 +1824,20 @@ class _StudentPicker extends StatefulWidget {
   State<_StudentPicker> createState() => _StudentPickerState();
 }
 
-class _StudentPickerState extends State<_StudentPicker> {
-  final search = TextEditingController();
-  List<Map<String, Object?>> rows = [];
-  bool busy = false;
-  String error = '';
-
+class _StudentPickerState extends State<_StudentPicker>
+    with WebResultList<_StudentPicker> {
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
+  OpsClient get client => widget.client;
   @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  Future<void> load() async {
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await widget.client.get('/web/schools', {
-        'search': search.text.trim(),
-      });
-      if (mounted) {
-        setState(
-          () => rows = [
-            for (final r in rowsOf(data, 'students'))
-              if (r['active'] == 1) r,
-          ],
-        );
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+  String get endpoint => '/web/schools';
+  @override
+  Map<String, String> get filters => {'active': '1'};
+  @override
+  void acceptRows(Map<String, Object?> data) {
+    rows = [
+      for (final row in rowsOf(data, 'students'))
+        if (row['active'] == 1) row,
+    ];
   }
 
   @override
@@ -1872,11 +1857,11 @@ class _StudentPickerState extends State<_StudentPicker> {
       children: [
         SearchBox(
           controller: search,
-          hint: 'Mã, tên học sinh, phụ huynh, SĐT (Enter để tìm)',
-          onChanged: (_) {},
+          hint: 'Mã, tên học sinh, phụ huynh, SĐT',
+          onChanged: searchChanged,
           onSubmitted: (_) => load(),
         ),
-        BusyBar(busy),
+        pager,
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),
           child: rows.isEmpty && !busy

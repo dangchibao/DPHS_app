@@ -13,6 +13,9 @@ import {
   counterActor,
   id as safeId,
   documentSearch,
+  pageOffset,
+  resultPage,
+  namePattern,
   nextCode,
   requireWeb,
   reservedQuantity,
@@ -140,6 +143,7 @@ export async function webReturns(
       lines: lines.map((l) => ({ ...l, remaining: l.quantity - l.returned })),
     });
   }
+  const search = documentSearch(url);
   if (url.searchParams.get("history")) {
     const rows = await db
       .prepare(
@@ -147,13 +151,21 @@ export async function webReturns(
         json_extract(d.metadata_json,'$.reason') reason,json_extract(d.metadata_json,'$.void_original') void_original,
         json_extract(d.metadata_json,'$.refund') refund,json_extract(d.metadata_json,'$.received') received
         FROM documents d LEFT JOIN documents o ON o.store_id=d.store_id AND o.id=d.original_id LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
-        WHERE d.store_id=? AND d.type='DT' ORDER BY d.issued_at DESC LIMIT 200`,
+        WHERE d.store_id=?1 AND d.type='DT'
+        AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR o.code LIKE ?3 ESCAPE '\\' OR
+             (?2 IS NOT NULL AND (c.name GLOB ?4 OR c.phone LIKE ?3 ESCAPE '\\')))
+        ORDER BY d.issued_at DESC,d.id DESC LIMIT 201 OFFSET ?5`,
       )
-      .bind(actor.store_id)
+      .bind(
+        actor.store_id,
+        search.text,
+        search.pattern,
+        namePattern(search.text ?? ""),
+        pageOffset(url, 200),
+      )
       .all();
-    return Response.json({ rows: rows.results });
+    return Response.json(resultPage(rows.results, 200));
   }
-  const search = documentSearch(url);
   const rows = await db
     .prepare(
       `SELECT d.id,d.code,d.type,d.kind,d.issued_at,d.total,COALESCE(c.name,json_extract(d.metadata_json,'$.customer_name'),'') customer_name
@@ -161,12 +173,18 @@ export async function webReturns(
       WHERE d.store_id=?1 AND ((d.type='HD' AND d.kind='sale') OR (d.type='DT' AND d.kind IN ('return','exchange')))
       AND ${NOT_CANCELLED}
       AND EXISTS(SELECT 1 FROM invoice_lines l WHERE l.store_id=d.store_id AND l.document_id=d.id AND l.quantity>COALESCE((SELECT SUM(quantity) FROM return_lines r WHERE r.store_id=l.store_id AND r.original_line_id=l.id),0))
-      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name LIKE ?3 ESCAPE '\\' OR c.phone LIKE ?3 ESCAPE '\\')))
-      ORDER BY d.issued_at DESC LIMIT 100`,
+      AND (?2='' OR d.code LIKE ?3 ESCAPE '\\' OR (?2 IS NOT NULL AND (c.name GLOB ?4 OR c.phone LIKE ?3 ESCAPE '\\')))
+      ORDER BY d.issued_at DESC,d.id DESC LIMIT 101 OFFSET ?5`,
     )
-    .bind(actor.store_id, search.text, search.pattern)
+    .bind(
+      actor.store_id,
+      search.text,
+      search.pattern,
+      namePattern(search.text ?? ""),
+      pageOffset(url, 100),
+    )
     .all();
-  return Response.json({ rows: rows.results });
+  return Response.json(resultPage(rows.results, 100));
 }
 
 async function createReturn(

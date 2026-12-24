@@ -8,6 +8,7 @@ import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_debts_page.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 
 const _measurements = <String, String>{
   'chest': 'Ngực (cm)',
@@ -47,49 +48,19 @@ class WebTailoringPage extends StatefulWidget {
   State<WebTailoringPage> createState() => _WebTailoringPageState();
 }
 
-class _WebTailoringPageState extends State<WebTailoringPage> {
+class _WebTailoringPageState extends State<WebTailoringPage>
+    with WebResultList<WebTailoringPage> {
+  @override
   late final client = OpsClient(widget.api);
-  final search = TextEditingController();
-  List<Map<String, Object?>> rows = [];
-  bool busy = false;
-  String error = '';
+  @override
+  String get endpoint => '/web/tailoring';
   int? status;
   bool lateOnly = false;
-  int _loadVersion = 0;
-
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  Future<void> load() async {
-    final ticket = ++_loadVersion;
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await client.get('/web/tailoring', {
-        'search': search.text.trim(),
-      });
-      if (mounted && ticket == _loadVersion) {
-        setState(() => rows = rowsOf(data));
-      }
-    } catch (e) {
-      if (mounted && ticket == _loadVersion) {
-        setState(() => error = friendlyError(e));
-      }
-    } finally {
-      if (mounted && ticket == _loadVersion) setState(() => busy = false);
-    }
-  }
+  Map<String, String> get filters => {
+    if (status != null) 'status': '$status',
+    if (lateOnly) 'late': '1',
+  };
 
   Future<void> create() async {
     final done = await showDialog<Map<String, Object?>>(
@@ -159,7 +130,7 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
                 child: SearchBox(
                   controller: search,
                   hint: 'Số đơn, tên hoặc điện thoại',
-                  onChanged: (_) {},
+                  onChanged: searchChanged,
                   onSubmitted: (_) => load(),
                 ),
               ),
@@ -170,24 +141,27 @@ class _WebTailoringPageState extends State<WebTailoringPage> {
               FilterChip(
                 label: const Text('Quá hẹn'),
                 selected: lateOnly,
-                onSelected: (v) => setState(() {
+                onSelected: (v) {
                   lateOnly = v;
                   status = null;
-                }),
+                  load();
+                },
               ),
               for (var i = 0; i < _steps.length; i++)
                 FilterChip(
                   label: Text(_steps[i]),
                   selected: status == i,
-                  onSelected: (v) => setState(() {
+                  onSelected: (v) {
                     status = v ? i : null;
                     lateOnly = false;
-                  }),
+                    load();
+                  },
                 ),
             ],
           ),
         ),
         const SizedBox(height: Gap.md),
+        pager,
         BusyBar(busy),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         if (shown.isEmpty && !busy && error.isEmpty)

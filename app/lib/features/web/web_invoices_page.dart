@@ -7,6 +7,7 @@ import '../../core/ui/widgets.dart';
 import 'web_debts_page.dart';
 import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
+import 'web_result_list.dart';
 import 'web_returns_page.dart';
 
 /// Danh sách hóa đơn, xem chi tiết, thu nợ, đổi trả và hủy.
@@ -24,48 +25,17 @@ class WebInvoicesPage extends StatefulWidget {
   State<WebInvoicesPage> createState() => _WebInvoicesPageState();
 }
 
-class _WebInvoicesPageState extends State<WebInvoicesPage> {
+class _WebInvoicesPageState extends State<WebInvoicesPage>
+    with WebResultList<WebInvoicesPage> {
+  @override
   late final client = OpsClient(widget.api);
-  final search = TextEditingController();
-  List<Map<String, Object?>> rows = [];
-  bool busy = false;
-  String error = '';
+  @override
+  String get endpoint => '/web/invoices';
   DateTime? day;
-  int ticket = 0;
-
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  Future<void> load() async {
-    final request = ++ticket;
-    setState(() {
-      rows = [];
-      busy = true;
-      error = '';
-    });
-    try {
-      final data = await client.get('/web/invoices', {
-        'search': search.text.trim(),
-        if (day != null) 'day': day!.toIso8601String().substring(0, 10),
-      });
-      if (mounted && ticket == request) setState(() => rows = rowsOf(data));
-    } catch (e) {
-      if (mounted && ticket == request) {
-        setState(() => error = friendlyError(e));
-      }
-    } finally {
-      if (mounted && ticket == request) setState(() => busy = false);
-    }
-  }
+  Map<String, String> get filters => {
+    if (day != null) 'day': day!.toIso8601String().substring(0, 10),
+  };
 
   Future<void> pickDay() async {
     final picked = await showDatePicker(
@@ -143,7 +113,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
               child: SearchBox(
                 controller: search,
                 hint: 'Số phiếu, tên hoặc điện thoại',
-                onChanged: (_) {},
+                onChanged: searchChanged,
                 onSubmitted: (_) => load(),
               ),
             ),
@@ -174,10 +144,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage> {
       const SizedBox(height: Gap.md),
       BusyBar(busy),
       if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-      if (rows.length == 100)
-        const InlineMessage(
-          'Đang hiện 100 kết quả gần nhất. Chọn ngày hoặc nhập mã đầy đủ để tìm chính xác.',
-        ),
+      pager,
       if (rows.isEmpty && !busy && error.isEmpty)
         const EmptyState(
           icon: Icons.receipt_long_outlined,

@@ -121,6 +121,9 @@ it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhậ
     const inbox = await json(await webTransfers(f.db, f.b, base));
     expect(inbox.incoming).toHaveLength(1);
     const offer = inbox.incoming[0];
+    const pending = () =>
+      webTransfers(f.db, f.b, new URL(base + "?waiting=1")).then(json);
+    expect((await pending()).incoming).toMatchObject([{ id: offer.id }]);
     const receive = (id: string, counts: object, reason = "Thiếu 1 áo") =>
       webTransfers(f.db, f.b, base, {
         action: "receive",
@@ -141,6 +144,7 @@ it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhậ
     // Nhận thiếu 1 (3/4): kho quầy nhận chỉ tăng 3, ghi lý do chênh lệch.
     const got = await receive(uid(4), { v1: 3 });
     expect(got.code).toMatch(/^CK-CN02-WEBCN02-/);
+    expect((await pending()).incoming).toHaveLength(0);
     expect(quantity(f, "s2")).toBe(3);
     // Gửi lại cùng mã không nhận thêm; mã khác cho phiếu đã nhận bị chặn.
     expect(await receive(uid(4), { v1: 3 })).toMatchObject({ repeated: true });

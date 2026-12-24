@@ -505,6 +505,9 @@ it("Web giữ hàng: trừ tồn khả dụng, giao hàng thành hóa đơn, gi�
     });
     const list = await json(await webReservations(f.db, f.a, base));
     expect(list.rows[0]).toMatchObject({ state: "active", own: 1 });
+    const openHolds = () =>
+      webReservations(f.db, f.a, new URL(base + "?active=1")).then(json);
+    expect((await openHolds()).rows).toHaveLength(1);
     const invoice = await json(
       await webCheckout(f.db, f.a, {
         id: uid(22),
@@ -625,6 +628,12 @@ it("Web nhận đặt may riêng với tiền cọc, thu nợ và đi qua các b
       });
     const list = await json(await webTailoring(f.db, f.a, base));
     expect(list.rows[0]).toMatchObject({ status: 3, debt: 0 });
+    const filtered = (q: string) =>
+      webTailoring(f.db, f.a, new URL(base + "?" + q)).then(json);
+    expect((await filtered("status=3")).rows).toHaveLength(1);
+    expect((await filtered("status=1")).rows).toHaveLength(0);
+    expect((await filtered("late=1")).rows).toHaveLength(0);
+    expect((await filtered("page=2")).rows).toHaveLength(0);
     const rules = await json(
       await webTailoring(f.db, f.a, new URL(`${base}?rules=1`)),
     );
