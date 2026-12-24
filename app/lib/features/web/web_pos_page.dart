@@ -10,41 +10,14 @@ import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import '../settings/bank_account.dart';
 import '../settings/bank_account_page.dart' show BankTransferDetails;
+import 'web_cart_cache.dart';
 import 'web_combos_page.dart';
 import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
 import 'web_sizes_page.dart';
 import 'web_status.dart';
 
-class _CartLine {
-  _CartLine(this.row, this.quantity);
-  final Map<String, Object?> row;
-  int quantity;
-  String get variantId => '${row['id']}';
-  int get price => intOf(row['price']);
-  int get free =>
-      intOf(row['device_quantity']) - intOf(row['reserved_quantity']);
-}
-
-// Giỏ tạm chỉ thuộc phiên bán hiện tại. Không lưu thông tin khách trên máy,
-// không đặt giữ tồn và không cất đơn chưa rõ kết quả thanh toán.
-typedef _Draft = ({
-  String id,
-  String label,
-  List<_CartLine> lines,
-  List<ComboChoice> combos,
-  CustomerChoice customer,
-  String mode,
-  Map<String, Object?>? student,
-  String? school,
-  String? priceList,
-  String? promotion,
-  String voucher,
-  String discount,
-  String method,
-  String received,
-  bool touched,
-});
+part 'web_pos_drafts.dart';
 
 /// Bán hàng tại quầy trên Web: chọn hàng, khách, giảm giá, thu tiền, in hóa đơn.
 /// Nếu có [reservationId] thì đây là giao hàng đã giữ cho khách.
@@ -52,11 +25,13 @@ class WebPosPage extends StatefulWidget {
   const WebPosPage({
     super.key,
     required this.api,
+    this.cache,
     this.reservationId,
     this.onDelivered,
     this.onCheckoutState,
   });
   final CloudApi api;
+  final WebCartCache? cache;
   final String? reservationId;
   final VoidCallback? onDelivered;
   final void Function({required bool sending, required bool uncertain})?
@@ -89,6 +64,8 @@ class _WebPosPageState extends State<WebPosPage> {
     cartChanged();
   });
   int draftNumber = 0;
+  bool saveFailed = false;
+  String cartNotice = '';
   final customer = CustomerChoice();
   final discount = TextEditingController();
   final received = TextEditingController();
@@ -127,7 +104,11 @@ class _WebPosPageState extends State<WebPosPage> {
   void initState() {
     super.initState();
     loadRules();
-    if (widget.reservationId != null) loadReservation();
+    if (widget.reservationId != null) {
+      loadReservation();
+    } else {
+      restoreCarts();
+    }
   }
 
   @override
@@ -292,8 +273,9 @@ class _WebPosPageState extends State<WebPosPage> {
   }
 
   bool get schoolSale => saleMode != 'retail';
-  bool get schoolReady =>
-      saleMode == 'student' ? student != null : schoolId != null;
+  bool get schoolReady => saleMode == 'student'
+      ? student != null
+      : schools.any((s) => s['id'] == schoolId);
   String? get activeSchoolId =>
       saleMode == 'student' ? '${student?['school_id']}' : schoolId;
 
@@ -353,7 +335,20 @@ class _WebPosPageState extends State<WebPosPage> {
         });
         if (mounted && mine == quoteTicket) {
           setState(() {
-            quote = Map<String, Object?>.from(data['quote'] as Map);
+            final next = Map<String, Object?>.from(data['quote'] as Map);
+            final variants = {
+              for (final row in rowsOf(next, 'variants')) row['id']: row,
+            };
+            for (final line in cart) {
+              final current = variants[line.variantId];
+              if (current == null) continue;
+              if (line.price != intOf(current['price'])) {
+                cartNotice =
+                    'Giá đã thay đổi. Kiểm tra lại số tiền trước khi thu.';
+              }
+              line.row.addAll(current);
+            }
+            quote = next;
             syncReceived();
           });
         }
@@ -413,6 +408,7 @@ class _WebPosPageState extends State<WebPosPage> {
     scheduleQuote();
     if (cart.isEmpty) receivedTouched = false;
     syncReceived();
+    saveCarts();
   }
 
   void add(Map<String, Object?> row) {
@@ -519,6 +515,8 @@ class _WebPosPageState extends State<WebPosPage> {
     setState(() {
       busy = true;
       error = '';
+      // Ghi nguyên bản gửi trước khi gọi mạng, kể cả lần thử đầu tiên.
+      saveCarts(pending: body);
     });
     try {
       final result = await client.post('/web/sell/checkout', body);
@@ -526,6 +524,8 @@ class _WebPosPageState extends State<WebPosPage> {
         throw const FormatException('Hóa đơn không khớp.');
       }
       if (!mounted) return;
+      // F5 ở màn in cũng không được mở lại giỏ vừa thu tiền.
+      saveCarts(omitCurrent: true);
       widget.onCheckoutState?.call(sending: true, uncertain: false);
       await showDialog<void>(
         context: context,
@@ -612,6 +612,7 @@ class _WebPosPageState extends State<WebPosPage> {
               e.code != 'IDEMPOTENCY_CONFLICT' &&
               e.code != 'INVALID_RESPONSE') {
             retryBody = null;
+            saveCarts();
             error = friendlyError(e);
             if (e.code == 'PRICE_CHANGED') {
               pickerKey = UniqueKey();
@@ -639,6 +640,7 @@ class _WebPosPageState extends State<WebPosPage> {
   }
 
   void resetSale() {
+    cartNotice = '';
     previousLines = null;
     previousCombos = [];
     cart.clear();
@@ -666,18 +668,127 @@ class _WebPosPageState extends State<WebPosPage> {
     pickerKey = UniqueKey();
   }
 
+  bool get hasCurrent =>
+      cart.isNotEmpty ||
+      !customer.isEmpty ||
+      customer.phone.isNotEmpty ||
+      schoolSale ||
+      discount.text.isNotEmpty ||
+      receivedTouched ||
+      priceListId != null ||
+      promotionId != null ||
+      voucher.text.isNotEmpty;
+
+  _Draft snapshot([String label = '']) => (
+    id: requestId,
+    label: label,
+    lines: List.of(cart),
+    combos: List.of(comboGroups),
+    customer: CustomerChoice(
+      id: customer.id,
+      name: customer.name,
+      phone: customer.phone,
+      debt: customer.debt,
+    ),
+    mode: saleMode,
+    student: student,
+    school: schoolId,
+    priceList: priceListId,
+    promotion: promotionId,
+    voucher: voucher.text,
+    discount: discount.text,
+    method: method,
+    received: received.text,
+    touched: receivedTouched,
+  );
+
+  void saveCarts({bool omitCurrent = false, Map<String, Object?>? pending}) {
+    final cache = widget.cache;
+    if (cache == null || widget.reservationId != null) return;
+    final include = !omitCurrent && hasCurrent;
+    saveFailed = !cache.save(
+      !include && drafts.isEmpty
+          ? null
+          : {
+              'number': draftNumber,
+              'drafts': [for (final draft in drafts) _encodeDraft(draft)],
+              if (include) 'current': _encodeDraft(snapshot()),
+              if (include && pending != null) ...{
+                'pending': pending,
+                'quote': quote,
+              },
+            },
+    );
+  }
+
+  void loadDraft(_Draft target) {
+    requestId = target.id;
+    cart.addAll(target.lines);
+    comboGroups.addAll(target.combos);
+    customer
+      ..id = target.customer.id
+      ..name = target.customer.name
+      ..phone = target.customer.phone
+      ..debt = target.customer.debt;
+    saleMode = target.mode;
+    student = target.student;
+    schoolId = target.school;
+    priceListId = target.priceList;
+    promotionId = target.promotion;
+    voucher.text = target.voucher;
+    discount.text = target.discount;
+    method = target.method;
+    received.text = target.received;
+    receivedTouched = target.touched;
+    showCart = true;
+    refreshPrice = true;
+  }
+
+  void restoreCarts() {
+    final cache = widget.cache;
+    if (cache == null) return;
+    try {
+      if (cache.restoreFailed) throw const FormatException();
+      final data = cache.takeInitial();
+      if (data == null) return;
+      final current = data['current'] as Map<String, Object?>?;
+      final pending = data['pending'] as Map<String, Object?>?;
+      draftNumber = data['number'] as int;
+      drafts.addAll(rowsOf(data, 'drafts').map(_decodeDraft));
+      if (current != null) loadDraft(_decodeDraft(current));
+      if (pending != null) {
+        if (pending['id'] != requestId || cart.isEmpty) {
+          throw const FormatException();
+        }
+        retryBody = pending;
+        quote = data['quote'] as Map<String, Object?>?;
+        refreshPrice = false;
+        error = 'Hóa đơn chưa xác nhận. Đừng thu tiền lần nữa. Kiểm tra Hóa đơn hoặc thử lại cùng đơn.';
+        widget.onCheckoutState?.call(sending: false, uncertain: true);
+        return;
+      }
+      if (current != null) {
+        // Báo giá có kiểm tra tồn. Không tự gửi thanh toán khi khôi phục.
+        scheduleQuote();
+        syncReceived();
+      }
+      cartNotice = current == null
+          ? 'Đã khôi phục ${drafts.length} giỏ tạm.'
+          : 'Đã khôi phục giỏ. Kiểm tra lại số lượng và tiền trước khi thu.';
+    } catch (_) {
+      drafts.clear();
+      resetSale();
+      cache.save(null);
+      cartNotice =
+          'Không mở được giỏ cũ. Nếu vừa thu tiền, hãy đối chiếu Hóa đơn.';
+    }
+  }
+
   void switchCart([_Draft? target]) {
     if (locked || scanning || widget.reservationId != null) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      if (cart.isNotEmpty ||
-          !customer.isEmpty ||
-          customer.phone.isNotEmpty ||
-          schoolSale ||
-          discount.text.isNotEmpty ||
-          receivedTouched ||
-          priceListId != null ||
-          promotionId != null) {
+      if (hasCurrent) {
         final name = switch (saleMode) {
           'student' => student?['name'],
           'school' =>
@@ -687,54 +798,16 @@ class _WebPosPageState extends State<WebPosPage> {
         final label = name == null || '$name'.trim().isEmpty
             ? 'Khách lẻ'
             : '$name';
-        drafts.add((
-          id: requestId,
-          label: 'Giỏ ${++draftNumber} · $label · $units món',
-          lines: List.of(cart),
-          combos: List.of(comboGroups),
-          customer: CustomerChoice(
-            id: customer.id,
-            name: customer.name,
-            phone: customer.phone,
-            debt: customer.debt,
-          ),
-          mode: saleMode,
-          student: student,
-          school: schoolId,
-          priceList: priceListId,
-          promotion: promotionId,
-          voucher: voucher.text,
-          discount: discount.text,
-          method: method,
-          received: received.text,
-          touched: receivedTouched,
-        ));
+        drafts.add(snapshot('Giỏ ${++draftNumber} · $label · $units món'));
       }
       resetSale();
-      if (target == null) return;
-      drafts.remove(target);
-      requestId = target.id;
-      cart.addAll(target.lines);
-      comboGroups.addAll(target.combos);
-      customer
-        ..id = target.customer.id
-        ..name = target.customer.name
-        ..phone = target.customer.phone
-        ..debt = target.customer.debt;
-      saleMode = target.mode;
-      student = target.student;
-      schoolId = target.school;
-      priceListId = target.priceList;
-      promotionId = target.promotion;
-      voucher.text = target.voucher;
-      discount.text = target.discount;
-      method = target.method;
-      received.text = target.received;
-      receivedTouched = target.touched;
-      showCart = true;
-      // Giá và tồn có thể đã đổi trong khi bán cho khách khác.
-      refreshPrice = true;
-      cartChanged();
+      if (target == null) {
+        saveCarts();
+      } else {
+        drafts.remove(target);
+        loadDraft(target);
+        cartChanged();
+      }
     });
   }
 
@@ -770,7 +843,10 @@ class _WebPosPageState extends State<WebPosPage> {
           danger: true,
         ) &&
         mounted) {
-      setState(resetSale);
+      setState(() {
+        resetSale();
+        saveCarts();
+      });
     }
   }
 
@@ -782,7 +858,12 @@ class _WebPosPageState extends State<WebPosPage> {
   List<Widget> _rulesUi() {
     final lists = rulesOf('price_list').where(ruleVisible).toList(),
         promos = rulesOf('promotion').where(ruleVisible).toList();
-    if (lists.isEmpty && promos.isEmpty) return const [];
+    if (lists.isEmpty &&
+        promos.isEmpty &&
+        priceListId == null &&
+        promotionId == null) {
+      return const [];
+    }
     final promo = promos.where((r) => r['id'] == promotionId).firstOrNull;
     final needsVoucher = promo?['needs_voucher'] == true;
     DropdownButtonFormField<String?> pick(
@@ -800,6 +881,12 @@ class _WebPosPageState extends State<WebPosPage> {
           value: null,
           child: Text('Không áp dụng'),
         ),
+        if (value != null && !items.any((r) => r['id'] == value))
+          DropdownMenuItem<String?>(
+            value: value,
+            enabled: false,
+            child: const Text('Chưa tải được ưu đãi'),
+          ),
         for (final r in items)
           DropdownMenuItem<String?>(
             value: '${r['id']}',
@@ -815,10 +902,10 @@ class _WebPosPageState extends State<WebPosPage> {
     );
     return [
       const SizedBox(height: 12),
-      if (lists.isNotEmpty)
+      if (lists.isNotEmpty || priceListId != null)
         pick('Bảng giá', lists, priceListId, (v) => priceListId = v),
       if (lists.isNotEmpty && promos.isNotEmpty) const SizedBox(height: 12),
-      if (promos.isNotEmpty)
+      if (promos.isNotEmpty || promotionId != null)
         pick('Khuyến mãi', promos, promotionId, (v) {
           promotionId = v;
           voucher.clear();
@@ -900,7 +987,7 @@ class _WebPosPageState extends State<WebPosPage> {
             onPressed: locked ? null : widget.onDelivered,
             child: const Text('Quay lại'),
           )
-        : cart.isEmpty
+        : !hasCurrent
         ? null
         : TextButton(
             onPressed: locked || scanning ? null : clearSale,
@@ -930,9 +1017,19 @@ class _WebPosPageState extends State<WebPosPage> {
               if (drafts.isNotEmpty) draftMenu(),
             ],
           ),
+        if (cartNotice.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: InlineMessage(
+              cartNotice,
+              onClose: () => setState(() => cartNotice = ''),
+            ),
+          ),
         if (drafts.isNotEmpty)
-          const Text(
-            'Giỏ tạm không giữ hàng và sẽ mất khi tải lại trang hoặc đăng xuất.',
+          Text(
+            widget.cache == null || saveFailed
+                ? 'Giỏ tạm chỉ còn trong bộ nhớ. Đừng tải lại trang.'
+                : 'Giỏ tạm không giữ hàng. Tải lại cùng tab vẫn còn giỏ nếu phiên còn hiệu lực.',
             style: TextStyle(color: AppColors.muted, fontSize: 13),
           ),
         if (cart.isEmpty)
@@ -1041,7 +1138,7 @@ class _WebPosPageState extends State<WebPosPage> {
           ),
         const SizedBox(height: 12),
         if (widget.reservationId == null &&
-            schools.isNotEmpty &&
+            (schools.isNotEmpty || schoolSale) &&
             (showSchools || schoolSale)) ...[
           Wrap(
             spacing: 6,
@@ -1084,12 +1181,19 @@ class _WebPosPageState extends State<WebPosPage> {
           )
         else if (saleMode == 'school')
           DropdownButtonFormField<String>(
+            key: ValueKey('school-$requestId-$schoolId'),
             initialValue: schoolId,
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Trường (công nợ ghi vào trường)',
             ),
             items: [
+              if (schoolId != null && !schools.any((s) => s['id'] == schoolId))
+                DropdownMenuItem(
+                  value: schoolId,
+                  enabled: false,
+                  child: const Text('Chưa tải được trường đã chọn'),
+                ),
               for (final s in schools)
                 DropdownMenuItem(
                   value: '${s['id']}',
@@ -1189,6 +1293,7 @@ class _WebPosPageState extends State<WebPosPage> {
             method = v ?? 'cash';
             receivedTouched = false;
             syncReceived();
+            saveCarts();
             error = '';
           }),
         ),
@@ -1204,6 +1309,7 @@ class _WebPosPageState extends State<WebPosPage> {
                 label: method == 'cash' ? 'Khách đưa' : 'Đã nhận',
                 onChanged: (_) => setState(() {
                   receivedTouched = true;
+                  saveCarts();
                   error = '';
                 }),
               ),
@@ -1215,6 +1321,7 @@ class _WebPosPageState extends State<WebPosPage> {
                   : () => setState(() {
                       receivedTouched = false;
                       syncReceived();
+                      saveCarts();
                       error = '';
                     }),
               child: const Text('Vừa đủ'),
@@ -1236,6 +1343,7 @@ class _WebPosPageState extends State<WebPosPage> {
                   onPressed: () => setState(() {
                     receivedTouched = true;
                     received.text = groupedVnd(cash);
+                    saveCarts();
                     error = '';
                   }),
                   child: Text(groupedVnd(cash)),
@@ -1307,6 +1415,14 @@ class _WebPosPageState extends State<WebPosPage> {
               if (debt > 0) KeyValue('Còn nợ', vnd(debt), bold: true),
               const SizedBox(height: 8),
             ],
+            if (saveFailed)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Không lưu được giỏ trong tab. Đừng tải lại trang.',
+                  style: TextStyle(color: AppColors.warning),
+                ),
+              ),
             if (message.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -1439,7 +1555,11 @@ class _WebPosPageState extends State<WebPosPage> {
         ],
       );
       return WebWorkGuard(
-        active: locked || drafts.isNotEmpty || cart.isNotEmpty || scanning,
+        active:
+            locked ||
+            scanning ||
+            ((widget.cache == null || saveFailed || delivery) &&
+                (drafts.isNotEmpty || hasCurrent)),
         child: CallbackShortcuts(
           bindings: {
             if (!locked && !delivery)

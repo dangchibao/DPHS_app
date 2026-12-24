@@ -7,7 +7,7 @@
 - Nếu vừa thu tiền, giữ nguyên tab. Chưa thấy xác nhận thì không thu lần hai. Vào Hóa đơn để đối chiếu rồi bấm Về giỏ. Nút Thử lại cùng đơn gửi lại mã và nội dung ban đầu. Nếu đăng xuất hoặc bị đóng phiên khi hóa đơn còn chờ, cần kiểm tra chứng từ trước khi bán tiếp.
 - Khi nhập hoặc điều chỉnh kho, gửi hoặc nhận chuyển kho, giữ hàng và nhận may, hệ thống giữ bản gửi đầu trong bộ nhớ khi hết thời gian chờ, máy chủ bận hoặc phản hồi thiếu. Biểu mẫu bị khóa và cho thử lại cùng phiếu. Nếu mã đã dùng cho nội dung khác, cần đối chiếu. Nút Đóng yêu cầu xác nhận trước khi bỏ phiếu đang chờ. Quy tắc đóng này cũng áp dụng cho thu nợ và đổi trả.
 - Hóa đơn và đơn may phải khớp mã, tổng, tiền thu, tiền thừa và dư nợ. Chỉ xác nhận phiếu chuyển đi khi máy chủ báo đã gửi. API giữ hàng đối chiếu người gửi, trình duyệt và nội dung gốc. Với phiếu giữ của phiên bản cũ thiếu thông tin đối chiếu, việc gửi lại cùng mã bị từ chối. Phiếu đã lập vẫn giữ nguyên.
-- Khi còn giỏ hàng hoặc giao dịch chờ, ứng dụng tạm ẩn nút tải lại phiên bản mới và yêu cầu trình duyệt cảnh báo khi rời trang. Trình duyệt có thể không hiện cảnh báo, nhất là khi hệ điều hành đóng ứng dụng. Nếu tải lại, đóng tab, đăng xuất hoặc phiên kết thúc, giỏ và khả năng thử lại sẽ mất. Web không lưu giao dịch ngoại tuyến hay tự gửi lại.
+- Khi có giao dịch chờ, đang quét mã hoặc không lưu được giỏ, ứng dụng tạm ẩn nút tải lại phiên bản mới và yêu cầu trình duyệt cảnh báo khi rời trang. Trình duyệt có thể không hiện cảnh báo, nhất là khi hệ điều hành đóng ứng dụng. Bản mới [khôi phục giỏ bán lẻ sau khi tải lại](web-cart-restore-20261224.md) nếu cùng tab và khôi phục được phiên. Giữ nguyên tab đối với phiếu giao hàng giữ và các biểu mẫu khác. Web không tự gửi lại giao dịch.
 
 ## Hướng dẫn ngay trong ứng dụng
 

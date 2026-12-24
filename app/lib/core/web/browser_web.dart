@@ -42,3 +42,17 @@ void Function() warnBeforeLeave() {
     );
   };
 }
+
+String? readTabValue(String key) {
+  final tab = _window['sessionStorage'] as JSObject;
+  return tab.callMethod<JSString?>('getItem'.toJS, key.toJS)?.toDart;
+}
+
+void writeTabValue(String key, String? value) {
+  final tab = _window['sessionStorage'] as JSObject;
+  if (value == null) {
+    tab.callMethod('removeItem'.toJS, key.toJS);
+  } else {
+    tab.callMethod('setItem'.toJS, key.toJS, value.toJS);
+  }
+}

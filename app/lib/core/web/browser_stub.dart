@@ -8,3 +8,7 @@ void Function() listenConnectivity(void Function(bool online) onChange) =>
 void reloadPage() {}
 
 void Function() warnBeforeLeave() => () {};
+
+String? readTabValue(String key) => null;
+void writeTabValue(String key, String? value) =>
+    throw UnsupportedError('Chỉ lưu giỏ trên Web.');

@@ -7,7 +7,7 @@ Thu ngân vào Bán hàng ngay sau đăng nhập. Nhân viên kho vào Kho hàng
 1. Tìm hoặc quét hàng. Chọn size trong nhóm sản phẩm và màu. Số còn bán đã trừ hàng giữ và số trong giỏ. Size khác giá hiển thị giá riêng.
 2. Dùng Gợi ý size khi cần tư vấn. Chọn Ưu đãi để mở giảm giá, bảng giá và khuyến mãi. Bán theo trường chỉ hiện khi có trường đang dùng.
 3. Chọn mệnh giá hoặc Vừa đủ. Đối chiếu Phải thu và Trả lại khách rồi mới thanh toán. Nếu mất phản hồi, giữ tab và dùng Thử lại cùng đơn.
-4. Dùng Cất giỏ để bán cho khách tiếp theo. Trong Giỏ tạm, chọn giỏ cần mở. Giỏ đang nhập được cất và giỏ mở lại phải nhận báo giá mới. Giỏ tạm chỉ ở bộ nhớ tab, không giữ tồn và mất khi tải lại hoặc đăng xuất. Không cất phiếu giao hàng giữ hoặc đơn đang chờ xác nhận.
+4. Dùng Cất giỏ để bán cho khách tiếp theo. Trong Giỏ tạm, chọn giỏ cần mở. Giỏ đang nhập được cất và giỏ mở lại phải nhận báo giá mới. Giỏ tạm không giữ tồn. Bản mới [tự khôi phục khi tải lại trong cùng tab và phiên](web-cart-restore-20261224.md). Đăng xuất sẽ xóa giỏ. Không cất phiếu giao hàng giữ hoặc đơn đang chờ xác nhận.
 5. Chọn khách có sẵn, mở Lịch sử mua để xem tối đa 100 chứng từ gần nhất. Chỉ mua lại hóa đơn còn hiệu lực vào giỏ trống. Đơn mới lấy mặt hàng và số lượng gốc, kiểm tồn và tính lại giá. Kiểm tra số lượng nếu khách từng trả hàng. Thanh toán và ưu đãi cũ không được sao chép. Nút hoàn tác khôi phục lần thay đổi mặt hàng gần nhất trước khi phát hành.
 
 ## Kho và công nợ

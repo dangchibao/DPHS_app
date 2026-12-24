@@ -119,7 +119,9 @@ class _WebWorkspaceState extends State<WebWorkspace>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final first = priorities(buildPages()).firstOrNull;
-    selected = first?.id ?? _Tab.home;
+    selected = widget.session.carts?.hasSaved == true
+        ? _Tab.sales
+        : first?.id ?? _Tab.home;
     retailOpened = selected == _Tab.sales;
   }
 
@@ -210,6 +212,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
           () => WebPosPage(
             api: s.api,
             key: retailKey,
+            cache: s.carts,
             onCheckoutState: checkoutState,
           ),
         ),

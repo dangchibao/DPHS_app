@@ -106,6 +106,11 @@ it("Web bán với bảng giá, khuyến mãi và mã giảm giá", async () => 
     );
     // 2 × 80.000 = 160.000, giảm 10% = 16.000.
     expect(quote.quote).toMatchObject({ subtotal: 160000, total: 144000 });
+    expect(quote.quote.variants).toMatchObject([
+      { id: "v1", price: 100000, reserved_quantity: 0 },
+    ]);
+    expect(quote.quote.variants[0].device_quantity).toBeGreaterThanOrEqual(2);
+    expect(quote.quote.variants[0]).not.toHaveProperty("cost");
     const sale = await sell(f, 41, {
       items,
       price_list_id: "pl",

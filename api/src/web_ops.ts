@@ -761,6 +761,16 @@ async function checkoutOnce(
   if (body.quote === true)
     return Response.json({
       quote: {
+        // Xuất đúng dữ liệu công khai của biến thể, không trả giá vốn.
+        variants: lines.map(({ v }, i) => ({
+          id: v.id,
+          name: v.name,
+          size: v.size,
+          color: v.color,
+          price: v.price,
+          device_quantity: v.device_quantity,
+          reserved_quantity: reservedNow[i],
+        })),
         regular: pricing.regularSubtotal,
         subtotal: pricing.amount,
         promotion_discount: promoDiscount,

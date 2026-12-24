@@ -420,7 +420,16 @@ it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đ�
       /^__Host-dphs_restore=[a-f0-9]{64}; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Strict$/,
     );
     const cookie = setCookie.split(";")[0];
-    const auth = (await first.json()) as { token: string; expires_at: string };
+    const auth = (await first.json()) as {
+      token: string;
+      expires_at: string;
+      cart_key: string;
+    };
+    expect(auth.cart_key).toMatch(/^[a-f0-9]{64}$/);
+    expect(auth.cart_key).not.toBe(auth.token);
+    expect(cookie.includes(auth.cart_key)).toBe(false);
+    expect(first.headers.get("Cache-Control")).toContain("no-store");
+    expect((await send("/auth/me", undefined, auth.cart_key)).status).toBe(401);
     // Cookie không phải token API và không dùng được làm Bearer.
     expect(cookie.includes(auth.token)).toBe(false);
     expect(
@@ -430,11 +439,14 @@ it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đ�
     expect((await restore(cookie, "https://evil.test")).status).toBe(403);
     const restored = await restore(cookie, "https://web.test");
     expect(restored.status).toBe(200);
+    expect(restored.headers.get("Cache-Control")).toContain("no-store");
     const next = (await restored.json()) as {
+      cart_key: string;
       token: string;
       expires_at: string;
       user: { role: string };
     };
+    expect(next.cart_key).toBe(auth.cart_key);
     expect(next.token).not.toBe(auth.token);
     expect(next.expires_at).toBe(auth.expires_at);
     expect((await send("/auth/me", undefined, next.token)).status).toBe(200);
@@ -447,6 +459,9 @@ it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đ�
     // Đăng nhập lại; đổi quyền/khóa tài khoản thu hồi khôi phục.
     const again = await send("/auth/web/login", login);
     const cookie2 = (again.headers.get("Set-Cookie") ?? "").split(";")[0];
+    expect(((await again.json()) as { cart_key: string }).cart_key).not.toBe(
+      auth.cart_key,
+    );
     expect((await restore(cookie2)).status).toBe(200);
     sqlite.exec("UPDATE sessions SET revoked=1 WHERE user_id='u1'");
     expect((await restore(cookie2)).status).toBe(401);

@@ -2,6 +2,7 @@ import {
   ApiError,
   checkPermission,
   constantEqual,
+  hex,
   passwordHash,
   randomToken,
   sha256,
@@ -408,6 +409,7 @@ export async function login(
       token,
       ...(web
         ? {
+            cart_key: await webCartKey(restoreSecret),
             store: await env.DB.prepare(
               "SELECT id,code,name FROM stores WHERE id=?",
             )
@@ -512,6 +514,22 @@ async function webPlace(
   return { storeId: store.id, deviceId: id, role: store.role };
 }
 
+// Chỉ cấp khóa giỏ cho phiên Web. Đổi bearer khi F5 vẫn đọc được giỏ,
+// đăng nhập mới có cookie khác. Không lưu khóa vào D1 hay trình duyệt.
+async function webCartKey(secret: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return hex(
+    await crypto.subtle.sign("HMAC", key, encoder.encode("dphs:web-cart:v1")),
+  );
+}
+
 export const restoreCookieName = "__Host-dphs_restore";
 
 /** Cookie HttpOnly/Secure/SameSite=Strict: script trong trang không đọc được. */
@@ -587,6 +605,7 @@ export async function restoreWeb(
     .run();
   return Response.json({
     token,
+    cart_key: await webCartKey(secret),
     expires_at: row.expires_at,
     user: {
       id: row.user_id,

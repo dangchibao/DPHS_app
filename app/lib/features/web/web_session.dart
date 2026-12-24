@@ -4,15 +4,18 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/sync/cloud_api.dart';
 import '../../core/auth/permissions.dart';
+import 'web_cart_cache.dart';
 
 /// Không mở SQLite, không lưu token/lease hoặc tự đăng nhập lại khi mất mạng.
 class WebSession extends ChangeNotifier {
-  WebSession(this.api, {DateTime Function()? clock})
+  WebSession(this.api, {DateTime Function()? clock, this.cartTab})
     : clock = clock ?? DateTime.now {
     api.onUnauthorized = () =>
         invalidate('Phiên online hết hạn hoặc đã bị thu hồi.');
   }
   final CloudApi api;
+  final CartTab? cartTab;
+  WebCartCache? carts;
   final DateTime Function() clock;
   Map<String, Object?>? user;
   String? storeId, storeName, deviceId, message;
@@ -32,7 +35,7 @@ class WebSession extends ChangeNotifier {
       permissionsByRole[Role.values.byName(user!['role'] as String)]!.contains(
         permission,
       );
-  void accept(Map<String, Object?> response) {
+  void accept(Map<String, Object?> response, {bool restoring = false}) {
     _networkFailures = 0;
     user = Map<String, Object?>.from(response['user'] as Map);
     storeId = response['store_id'] as String;
@@ -40,6 +43,32 @@ class WebSession extends ChangeNotifier {
     storeName = store is Map ? store['name'] as String? : null;
     deviceId = response['device_id'] as String;
     expiresAt = DateTime.parse(response['expires_at'] as String);
+    carts?.close(clear: true);
+    carts = null;
+    if (kIsWeb || cartTab != null) {
+      final tab = cartTab ?? const CartTab();
+      if (can(Permission.sell)) {
+        carts = WebCartCache(
+          tab: tab,
+          key: response['cart_key'],
+          scope: [
+            api.baseUrl,
+            storeId!,
+            deviceId!,
+            user!['id'] as String,
+            user!['role'] as String,
+            expiresAt!.toUtc().toIso8601String(),
+          ],
+          restoring: restoring,
+        );
+      } else {
+        try {
+          tab.write(null);
+        } catch (_) {
+          // Trình duyệt có thể chặn bộ nhớ.
+        }
+      }
+    }
     message = null;
     checkoutUnconfirmed = false;
     _timer?.cancel();
@@ -80,6 +109,8 @@ class WebSession extends ChangeNotifier {
   }
 
   void invalidate(String reason) {
+    carts?.close(clear: true);
+    carts = null;
     _timer?.cancel();
     api.token = null;
     api.currentUserId = null;
@@ -107,6 +138,7 @@ class WebSession extends ChangeNotifier {
 
   @override
   void dispose() {
+    carts?.close(clear: false);
     _timer?.cancel();
     api.onUnauthorized = null;
     super.dispose();
