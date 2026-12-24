@@ -288,7 +288,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const InlineMessage(
-          'Đơn may đã nhận giữ nguyên số tiền cũ; thay đổi chỉ áp dụng cho đơn mới.',
+          'Thay đổi chỉ áp dụng cho đơn mới. Đơn đã nhận giữ nguyên số tiền cũ.',
         ),
         const SizedBox(height: 8),
         TextField(
@@ -307,75 +307,52 @@ class _RuleEditorState extends State<_RuleEditor> {
         ),
         for (final r in rates)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 150,
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey(r),
-                    initialValue: r.field,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Số đo'),
-                    items: [
-                      for (final e in measurementLabels.entries)
-                        DropdownMenuItem(value: e.key, child: Text(e.value)),
-                    ],
-                    onChanged: busy
-                        ? null
-                        : (v) => setState(() => r.field = v ?? r.field),
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: TextField(
-                      controller: r.threshold,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
+            key: ObjectKey(r),
+            padding: const EdgeInsets.only(top: 14),
+            child: AdaptiveFormFields(
+              fields: [
+                DropdownButtonFormField<String>(
+                  initialValue: r.field,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Số đo'),
+                  items: [
+                    for (final e in measurementLabels.entries)
+                      DropdownMenuItem(
+                        value: e.key,
+                        child: Text(e.value, overflow: TextOverflow.ellipsis),
                       ),
-                      decoration: InputDecoration(
-                        labelText: 'Vượt mức (${_unit(r.field)})',
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: TextField(
-                      controller: r.step,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: 'Mỗi bậc (${_unit(r.field)})',
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: MoneyField(
-                      controller: r.amount,
-                      label: 'Thu thêm',
-                      helper: '',
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Bỏ mức',
-                  onPressed: busy
+                  ],
+                  onChanged: busy
                       ? null
-                      : () => setState(() {
-                          rates.remove(r);
-                          r.dispose();
-                        }),
-                  icon: const Icon(Icons.close),
+                      : (v) => setState(() => r.field = v ?? r.field),
                 ),
+                for (final input in [
+                  (r.threshold, 'Vượt mức'),
+                  (r.step, 'Mỗi bậc'),
+                ])
+                  TextField(
+                    controller: input.$1,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: '${input.$2} (${_unit(r.field)})',
+                    ),
+                  ),
+                MoneyField(controller: r.amount, label: 'Thu thêm', helper: ''),
               ],
+              action: IconButton(
+                tooltip: 'Bỏ mức',
+                icon: const Icon(Icons.close),
+                onPressed: busy
+                    ? null
+                    : () {
+                        setState(() => rates.remove(r));
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          r.dispose();
+                        });
+                      },
+              ),
             ),
           ),
         Align(
@@ -405,40 +382,32 @@ class _RuleEditorState extends State<_RuleEditor> {
         ),
         for (final o in options)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: TextField(
-                    controller: o.label,
-                    maxLength: 200,
-                    decoration: const InputDecoration(
-                      labelText: 'Yêu cầu',
-                      counterText: '',
-                    ),
+            key: ObjectKey(o),
+            padding: const EdgeInsets.only(top: 14),
+            child: AdaptiveFormFields(
+              fields: [
+                TextField(
+                  controller: o.label,
+                  maxLength: 200,
+                  decoration: const InputDecoration(
+                    labelText: 'Yêu cầu',
+                    counterText: '',
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: MoneyField(
-                    controller: o.amount,
-                    label: 'Thu thêm',
-                    helper: '',
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Bỏ yêu cầu',
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          options.remove(o);
-                          o.dispose();
-                        }),
-                  icon: const Icon(Icons.close),
-                ),
+                MoneyField(controller: o.amount, label: 'Thu thêm', helper: ''),
               ],
+              action: IconButton(
+                tooltip: 'Bỏ yêu cầu',
+                icon: const Icon(Icons.close),
+                onPressed: busy
+                    ? null
+                    : () {
+                        setState(() => options.remove(o));
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          o.dispose();
+                        });
+                      },
+              ),
             ),
           ),
         Align(

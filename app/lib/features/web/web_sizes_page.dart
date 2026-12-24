@@ -164,39 +164,28 @@ class _WebSizesPageState extends State<WebSizesPage> {
                   }),
                 ),
                 const SizedBox(height: Gap.sm),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: height,
+                AdaptiveFormFields(
+                  fields: [
+                    for (final entry in [
+                      (height, 'Chiều cao (cm)'),
+                      (weight, 'Cân nặng (kg)'),
+                    ])
+                      TextField(
+                        controller: entry.$1,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        decoration: const InputDecoration(
-                          labelText: 'Chiều cao (cm)',
-                        ),
+                        decoration: InputDecoration(labelText: entry.$2),
+                        onChanged: (_) {
+                          if (advice != null) setState(() => advice = null);
+                        },
                         onSubmitted: (_) => suggest(),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: weight,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Cân nặng (kg)',
-                        ),
-                        onSubmitted: (_) => suggest(),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    FilledButton(
-                      onPressed: rule == null ? null : suggest,
-                      child: const Text('Gợi ý'),
-                    ),
                   ],
+                  action: FilledButton(
+                    onPressed: rule == null ? null : suggest,
+                    child: const Text('Gợi ý'),
+                  ),
                 ),
                 if (advice != null)
                   Padding(
@@ -368,15 +357,10 @@ class _SizeEditorState extends State<_SizeEditor> {
     }
   }
 
-  Widget numberField(TextEditingController c, String label) => Expanded(
-    child: Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: TextField(
-        controller: c,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(labelText: label),
-      ),
-    ),
+  Widget numberField(TextEditingController c, String label) => TextField(
+    controller: c,
+    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+    decoration: InputDecoration(labelText: label),
   );
 
   @override
@@ -422,35 +406,35 @@ class _SizeEditorState extends State<_SizeEditor> {
         ),
         for (final b in bands)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 80,
-                  child: TextField(
-                    controller: b.size,
-                    maxLength: 30,
-                    decoration: const InputDecoration(
-                      labelText: 'Size',
-                      counterText: '',
-                    ),
+            key: ObjectKey(b),
+            padding: const EdgeInsets.only(top: 14),
+            child: AdaptiveFormFields(
+              fields: [
+                TextField(
+                  controller: b.size,
+                  maxLength: 30,
+                  decoration: const InputDecoration(
+                    labelText: 'Size',
+                    counterText: '',
                   ),
                 ),
                 numberField(b.fields['height_min']!, 'Cao từ'),
                 numberField(b.fields['height_max']!, 'Cao đến'),
                 numberField(b.fields['weight_min']!, 'Nặng từ'),
                 numberField(b.fields['weight_max']!, 'Nặng đến'),
-                IconButton(
-                  tooltip: 'Bỏ dòng',
-                  onPressed: busy || bands.length == 1
-                      ? null
-                      : () => setState(() {
-                          bands.remove(b);
-                          b.dispose();
-                        }),
-                  icon: const Icon(Icons.close),
-                ),
               ],
+              action: IconButton(
+                tooltip: 'Bỏ dòng',
+                onPressed: busy || bands.length == 1
+                    ? null
+                    : () {
+                        setState(() => bands.remove(b));
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          b.dispose();
+                        });
+                      },
+                icon: const Icon(Icons.close),
+              ),
             ),
           ),
         Align(

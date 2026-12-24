@@ -18,11 +18,13 @@ Tìm công nợ theo tên có dấu, không dấu hoặc số điện thoại tr
 
 ## Kiểm chứng
 
-- Flutter 3.50.3, analyze không có cảnh báo, 80/80 kiểm thử Web. Đã kiểm tra các kích thước 320–1440 px bằng widget, có ca bật bàn phím và phóng chữ.
+- Flutter 3.50.3, analyze không có cảnh báo, 83/83 kiểm thử Web. Đã kiểm tra các kích thước 320–1440 px bằng widget, có ca bật bàn phím và phóng chữ.
+- Bảng size ở 320 px xóa gợi ý cũ khi sửa số đo. Ca thử nhập 156,5 cm và 45,5 kg cho kết quả M và L ở ranh giới hai size. Đổi sang 46 kg chỉ còn L sau khi bấm Gợi ý.
+- Biểu mẫu phụ thu ở 390 px gửi đúng ngưỡng 80,5 cm, bậc 1,5 cm và hai yêu cầu riêng. Với số đo 82,1 cm, phí cơ bản 35.000 đ, hai bậc 5.000 đ và hai yêu cầu 15.000 đ và 10.000 đ, phụ thu là 70.000 đ mỗi áo. Hai áo giá gốc 125.000 đ mỗi chiếc có tổng 390.000 đ. Bỏ thêu tên giảm còn 360.000 đ. Cả ba ca trên dùng API giả lập trong kiểm thử widget.
 - TypeScript và 216/216 kiểm thử API đạt. Kiểm khách thứ 201, tên trùng, ký tự đặc biệt, hàng ngừng bán và phân tách cửa hàng. Wrangler build dry-run đạt. Prettier đạt khi tự nhận kiểu xuống dòng trên Windows. Lệnh lint mặc định báo 113 tệp xuống dòng CRLF có sẵn.
 - Dữ liệu giả trên máy cục bộ. Hai tab bán áo M đồng thời, hóa đơn #005 và #006 mỗi đơn 125.000 đ, trả lại 75.000 đ và 375.000 đ. Quầy còn 27 thay vì 29. Đã thử F5, cất và mở giỏ, xem giỏ và hoàn tác ở khung nhìn 390 px.
 - Phiếu chuyển #002 gửi 4 váy, nhận 3. Màn hình yêu cầu lý do, phiếu rời danh sách chờ. Đọc lại cơ sở dữ liệu QA khớp số lượng và lý do. Phiếu may #001 tổng 400.000 đ, đã cọc 150.000 đ, thu thêm 250.000 đ, dư nợ về 0.
-- Đã xem trước điều chỉnh hai size trái chiều trên trình duyệt. Chưa ghi phiếu này. Sau khi thu gọn bảng kho, ca widget kiểm cột tình trạng và nhập hai size đã đạt. Chưa nghiệm thu thiết bị thật, dữ liệu thật hoặc dịch vụ trực tuyến.
+- Trên bản Web mới, đã ghi một phiếu điều chỉnh áo sơ mi nam tại cửa hàng QA 2. Bảng kho hiện S từ 8 xuống 7, L từ 8 lên 9, M và XL giữ nguyên 8. Cột tình trạng hiển thị đầy đủ. Kiểm thử widget nhập hai size và chặn giảm quá tồn đã đạt. Chưa nghiệm thu thiết bị thật, dữ liệu thật hoặc dịch vụ trực tuyến.
 
 ## Bản dùng thử
 

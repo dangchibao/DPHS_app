@@ -772,6 +772,46 @@ class OperationRow extends StatelessWidget {
   );
 }
 
+/// Tách các ô số đo thành nhiều dòng khi màn hình không đủ chỗ.
+class AdaptiveFormFields extends StatelessWidget {
+  const AdaptiveFormFields({
+    super.key,
+    required this.fields,
+    required this.action,
+  });
+  final List<Widget> fields;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, box) {
+      const gap = 10.0;
+      final width = box.maxWidth;
+      if (width >= fields.length * 138 + 92) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final field in fields) ...[
+              Expanded(child: field),
+              const SizedBox(width: gap),
+            ],
+            action,
+          ],
+        );
+      }
+      final fieldWidth = width >= 300 ? (width - gap) / 2 : width;
+      return Wrap(
+        spacing: gap,
+        runSpacing: 12,
+        children: [
+          for (final field in fields) SizedBox(width: fieldWidth, child: field),
+          action,
+        ],
+      );
+    },
+  );
+}
+
 /// Hộp thoại công việc có thanh lỗi, nút chính bị khóa khi đang gửi.
 class OpsDialog extends StatelessWidget {
   const OpsDialog({

@@ -24,7 +24,7 @@ const _steps = ['Mới nhận', 'Đang may', 'May xong', 'Đã giao khách'];
 /// Số đo nhập dạng 85,5 → 855 (mm) hoặc 40 kg → 40000 (g).
 int? _unit(String text, String field) {
   final v = double.tryParse(text.trim().replaceAll(',', '.'));
-  if (v == null || v <= 0) return null;
+  if (v == null || !v.isFinite || v <= 0 || v > 100000) return null;
   return (v * (field == 'weight' ? 1000 : 10)).round();
 }
 
@@ -494,7 +494,7 @@ class _TailorDialogState extends State<_TailorDialog> {
       rules = rowsOf(data);
       rule = rules.firstOrNull;
       if (rules.isEmpty) {
-        error = 'Chưa có bảng phụ thu may. Chủ cửa hàng tạo ở menu Kinh doanh › Phụ thu may trước.';
+        error = 'Chưa có bảng phụ thu may. Chủ cửa hàng tạo ở Cài đặt › Phụ thu may trước.';
       }
     } catch (e) {
       error = friendlyError(e);
@@ -791,6 +791,7 @@ class _TailorDialogState extends State<_TailorDialog> {
                           width: width,
                           child: MoneyField(
                             controller: deposit,
+                            groupDigits: true,
                             label: 'Tiền cọc / đã thu',
                             onChanged: (_) => setState(() {}),
                           ),

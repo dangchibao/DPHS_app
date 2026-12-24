@@ -9,12 +9,13 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 Đã hoàn thành đợt cải thiện thao tác Web PWA (LEVEL 3). Xem [kết quả và cách thử](docs/phases/web-counter-ux-20261224.md).
 - Đăng nhập mở trang theo quyền, menu nhóm có thể thu gọn. Quầy chọn size, tính tiền nhanh, cất giỏ, mua lại, tư vấn size và hoàn tác.
 - Kho nhập nhiều size và chọn chiều điều chỉnh. API tìm công nợ trước giới hạn, lọc quá hạn và tra hóa đơn theo tên không dấu.
+- Bảng size và phụ thu may tự xếp trường trên màn hình hẹp. Đổi số đo xóa gợi ý cũ. Đã kiểm phụ thu theo bậc và nhiều yêu cầu trên từng sản phẩm.
 - Chỉ chạy QA local. Thư mục thử riêng trên máy phát triển là `artifacts/qa-counter`. Không dùng tài khoản thật, không đưa tài khoản QA vào Git.
 - Ba tệp sinh tự động trong app/windows/flutter có trạng thái M từ đầu phiên do xuống dòng, không có diff nội dung và không thuộc đợt này.
 
 ## 3. Làm tiếp ngay
 1. Kiểm tra trên thiết bị thật và máy quét, máy in khi có thiết bị QA. Chưa nghiệm thu Safari và cài PWA trên điện thoại thật.
-2. Rà thêm ca gợi ý với bảng size đang hoạt động và phụ thu may có nhiều tùy chọn. Tránh chạy lặp các ca đã ghi trong báo cáo.
+2. Kiểm tra bàn phím số, nhập số đo thập phân và phụ thu nhiều yêu cầu khi dùng điện thoại thật. Các ca widget đã đạt, xem báo cáo.
 3. Kiểm tra bản sao lưu ngoài máy. Cần cho phép riêng trước khi triển khai. Khi triển khai phải cập nhật API cùng giao diện.
 
 ## 4. Đã chốt, đừng làm lại
@@ -29,10 +30,10 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 |---|---|
 | Workers | TypeScript đạt, 216/216 kiểm thử, build dry-run đạt |
 | Định dạng API | Prettier đạt với --end-of-line auto trên Windows. Lệnh mặc định báo 113 tệp CRLF |
-| Flutter | analyze sạch, 80/80 kiểm thử web_*test.dart. Chưa chạy toàn bộ native |
+| Flutter | analyze sạch, 83/83 kiểm thử web_*test.dart. Chưa chạy toàn bộ native |
 | Web release | Đã dựng và kiểm 77 tệp trong ZIP preview, không kèm Worker hoặc dữ liệu |
 | QA trình duyệt | Hai tab bán cùng size, cất và mở giỏ, 390 px, nhận thiếu 3/4, tất toán đơn may có cọc |
-| Chưa kiểm trên trình duyệt | Ghi phiếu điều chỉnh nhiều size sau lần sửa cuối. Widget đã kiểm nhập nhiều size và giảm quá tồn |
+| Kho trên bản Web mới | Đã ghi phiếu QA 2 giảm S từ 8 xuống 7 và tăng L từ 8 lên 9. Widget đã kiểm nhập nhiều size và chặn giảm quá tồn |
 
 ## 6. Mốc code
 Khớp khi commit mới nhất có sửa `HANDOFF.md` và `git status --short` trống. Lịch sử cũ: [bản lưu](docs/phases/handoff-lich-su-20261215.md), [tiến độ](docs/phases/progress.md) (dài, chỉ tìm đúng phần cần).

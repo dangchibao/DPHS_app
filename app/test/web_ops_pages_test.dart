@@ -12,6 +12,8 @@ import 'package:ngoc_thanh_pos/features/web/web_returns_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_stock_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_transfers_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_tailoring_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_sizes_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_tailoring_rules_page.dart';
 
 class _FakeApi extends CloudApi {
   _FakeApi(this.handler) : super('https://fixture.test');
@@ -41,6 +43,119 @@ Future<void> _wide(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'Bảng size mobile dùng đúng đơn vị và bỏ gợi ý cũ khi sửa số đo',
+    (t) async {
+      await _wide(t);
+      t.view.physicalSize = const Size(320, 800);
+      final api = _FakeApi(
+        (path, body) => {
+          'rows': [
+            {'id': 'unused', 'name': 'Cũ', 'active': 0, 'bands': []},
+            {
+              'id': 'school',
+              'name': 'Đồng phục',
+              'active': 1,
+              'bands': [
+                {
+                  'size': 'M',
+                  'height_min': 1450,
+                  'height_max': 1565,
+                  'weight_min': 38000,
+                  'weight_max': 45500,
+                },
+                {
+                  'size': 'L',
+                  'height_min': 1565,
+                  'height_max': 1650,
+                  'weight_min': 45500,
+                  'weight_max': 55000,
+                },
+              ],
+            },
+          ],
+        },
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: WebSizesPage(api: api, canEdit: false)),
+        ),
+      );
+      await t.pumpAndSettle();
+      final h = find.widgetWithText(TextField, 'Chiều cao (cm)'),
+          w = find.widgetWithText(TextField, 'Cân nặng (kg)');
+      await t.enterText(h, '156,5');
+      await t.enterText(w, '45,5');
+      await t.tap(find.text('Gợi ý'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('M, L'), findsOneWidget);
+      await t.enterText(w, '46');
+      await t.pumpAndSettle();
+      expect(find.textContaining('M, L'), findsNothing);
+      await t.tap(find.text('Gợi ý'));
+      await t.pumpAndSettle();
+      expect(find.text('Gợi ý size: L'), findsOneWidget);
+      expect(api.calls.where((c) => c.$2 != null), isEmpty);
+    },
+  );
+
+  testWidgets('Tạo bảng phụ thu 390 px giữ ngưỡng, bậc và hai tùy chọn riêng', (
+    t,
+  ) async {
+    await _wide(t);
+    t.view.physicalSize = const Size(390, 844);
+    final api = _FakeApi((path, body) => {'rows': []});
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebTailoringRulesPage(api: api, canEdit: true)),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final button = find.text(label);
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> enter(String label, String value) async {
+      final field = find.widgetWithText(TextField, label).last;
+      await t.ensureVisible(field);
+      await t.pumpAndSettle();
+      await t.enterText(field, value);
+      await t.pumpAndSettle();
+    }
+
+    await tap('Thêm bảng phụ thu');
+    await enter('Tên bảng phụ thu', 'QA');
+    await enter('Phí may cơ bản mỗi sản phẩm', '35000');
+    await tap('Thêm mức số đo');
+    await enter('Vượt mức (cm)', '80,5');
+    await enter('Mỗi bậc (cm)', '1,5');
+    await enter('Thu thêm', '5000');
+    for (final x in [('Thêu tên', '15000'), ('Túi áo', '10000')]) {
+      await tap('Thêm yêu cầu');
+      await enter('Yêu cầu', x.$1);
+      await enter('Thu thêm', x.$2);
+    }
+    expect(
+      t.getSize(find.widgetWithText(TextField, 'Thu thêm').last).width,
+      greaterThan(120),
+    );
+    await tap('Lưu');
+    final saved =
+        api.calls.where((c) => c.$2 != null).single.$2!['config'] as Map;
+    expect(saved['base_fee'], 35000);
+    expect(saved['rates'], {
+      'chest': {'threshold': 805, 'step': 15, 'amount': 5000},
+    });
+    expect((saved['options'] as Map).values.toList(), [
+      {'label': 'Thêu tên', 'amount': 15000},
+      {'label': 'Túi áo', 'amount': 10000},
+    ]);
+  });
+
   testWidgets('Điều chỉnh kho trừ phần giữ và xem trước số còn bán', (t) async {
     await _wide(t);
     final api = _FakeApi(
@@ -161,6 +276,76 @@ void main() {
     expect(find.textContaining('M/Trắng · Nhận 2/3 (thiếu 1)'), findsOneWidget);
     expect(find.textContaining('Lan · Rách bao'), findsOneWidget);
   });
+  testWidgets(
+    'Đơn may cộng hai tùy chọn và làm tròn bậc phụ thu theo từng sản phẩm',
+    (t) async {
+      await _wide(t);
+      final api = _FakeApi(
+        (path, body) => {
+          'rows': path.contains('rules')
+              ? [
+                  {
+                    'id': 'rule',
+                    'name': 'May QA',
+                    'config': {
+                      'base_fee': 35000,
+                      'rates': {
+                        'chest': {'threshold': 805, 'step': 15, 'amount': 5000},
+                      },
+                      'options': {
+                        'logo': {'label': 'Thêu tên', 'amount': 15000},
+                        'pocket': {'label': 'Túi áo', 'amount': 10000},
+                      },
+                    },
+                  },
+                ]
+              : path.startsWith('/web/sell/products')
+              ? [
+                  {
+                    'id': 'v',
+                    'name': 'Mẫu áo',
+                    'size': 'M',
+                    'color': 'Trắng',
+                    'sku': 'QA-M',
+                    'price': 125000,
+                    'device_quantity': 10,
+                  },
+                ]
+              : [],
+        },
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WebTailoringPage(api: api, canSell: true, canCollect: true),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await t.ensureVisible(finder);
+        await t.pumpAndSettle();
+        await t.tap(finder);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.text('Nhận đơn may'));
+      await tap(find.textContaining('Mẫu áo · M/Trắng'));
+      final chest = find.widgetWithText(TextField, 'Ngực (cm)');
+      await t.ensureVisible(chest);
+      await t.enterText(chest, '82,1');
+      await t.pumpAndSettle();
+      await tap(find.textContaining('Thêu tên (+'));
+      await tap(find.textContaining('Túi áo (+'));
+      expect(find.textContaining('phụ thu 70.000 đ'), findsOneWidget);
+      await tap(find.byIcon(Icons.add_circle_outline));
+      expect(find.text('390.000 đ'), findsWidgets);
+      await tap(find.textContaining('Thêu tên (+'));
+      expect(find.text('360.000 đ'), findsWidgets);
+      expect(api.calls.where((c) => c.$2 != null), isEmpty);
+    },
+  );
+
   testWidgets('May riêng báo tiền trả lại và khóa chuyển khoản dư', (t) async {
     await _wide(t);
     final api = _FakeApi(
