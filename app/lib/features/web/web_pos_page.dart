@@ -1888,6 +1888,7 @@ class _StudentPickerState extends State<_StudentPicker>
                 )
               : ListView(
                   shrinkWrap: true,
+                  primary: false,
                   children: [
                     for (final r in rows)
                       ListTile(

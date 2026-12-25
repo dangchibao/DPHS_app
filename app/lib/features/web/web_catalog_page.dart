@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -324,6 +325,18 @@ String sizeSku(String base, String size) {
   return '${base.replaceFirst(RegExp(r'[-\s]+$'), '')}-$suffix';
 }
 
+/// Mã vạch nội bộ 13 số có số kiểm tra, đầu 2 dành cho cửa hàng tự dùng. Chỉ
+/// gồm chữ số nên bộ gõ tiếng Việt không làm sai khi quét.
+String internalBarcode() {
+  final random = Random.secure();
+  final digits = [2, for (var i = 0; i < 11; i++) random.nextInt(10)];
+  var sum = 0;
+  for (var i = 0; i < digits.length; i++) {
+    sum += digits[i] * (i.isEven ? 1 : 3);
+  }
+  return '${digits.join()}${(10 - sum % 10) % 10}';
+}
+
 class _CatalogEditor extends StatefulWidget {
   const _CatalogEditor({
     required this.client,
@@ -351,7 +364,7 @@ class _CatalogEditorState extends State<_CatalogEditor> {
       widget.row?['product_id'] as String? ?? const Uuid().v7();
   late final creating = widget.row == null || widget.newVariant;
   late bool active = creating || widget.row?['active'] != 0;
-  bool busy = false;
+  bool busy = false, makeBarcodes = true;
   String error = '';
   static const _prices = {'cost', 'price'};
   static const labels = {
@@ -500,7 +513,9 @@ class _CatalogEditorState extends State<_CatalogEditor> {
               'sku': v.sku,
               'size': v.size,
               for (final key in ['color', 'unit']) key: input[key],
-              'barcode': many || input['barcode']!.isEmpty
+              'barcode': many
+                  ? (makeBarcodes ? internalBarcode() : null)
+                  : input['barcode']!.isEmpty
                   ? null
                   : input['barcode'],
               'cost': numbers['cost'],
@@ -580,17 +595,31 @@ class _CatalogEditorState extends State<_CatalogEditor> {
       keyboardType: key == 'low_stock_threshold'
           ? TextInputType.number
           : TextInputType.text,
-      onChanged: creating && (key == 'size' || key == 'sku')
+      onChanged: creating && (key == 'size' || key == 'sku') || key == 'barcode'
           ? (_) => setState(() {})
           : null,
       decoration: InputDecoration(
         labelText: labels[key],
+        // Chỉ gợi ý khi còn trống để không thay mã đã in trên tem.
+        suffixIcon: key == 'barcode' && !many && fields[key]!.text.isEmpty
+            ? IconButton(
+                tooltip: 'Tạo mã vạch',
+                icon: const Icon(Icons.qr_code_2),
+                onPressed: busy
+                    ? null
+                    : () =>
+                          setState(() => fields[key]!.text = internalBarcode()),
+              )
+            : null,
         helperMaxLines: 2,
         helperText: switch (key) {
           'size' when creating => 'Nhiều size cách nhau bằng dấu phẩy: S, M, L',
           'sku' when widget.newVariant => 'Mã đang có: ${widget.row!['sku']}',
           'sku' when creating => 'Mã hàng riêng, in trên tem',
-          'barcode' when many => 'Thêm mã vạch cho từng size sau khi lưu',
+          'barcode' when many =>
+            makeBarcodes
+                ? 'Mỗi size có một mã riêng'
+                : 'Thêm mã vạch cho từng size sau khi lưu',
           _ => null,
         },
       ),
@@ -684,6 +713,14 @@ class _CatalogEditorState extends State<_CatalogEditor> {
               child: InlineMessage(
                 'Sẽ tạo ${sizes.length} size cùng giá: ${[for (final s in sizes) '$s (${sizeSku(sku, s)})'].join(', ')}.',
               ),
+            ),
+          if (many)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Tự tạo mã vạch cho từng size'),
+              subtitle: const Text('Để in tem ngay sau khi lưu'),
+              value: makeBarcodes,
+              onChanged: busy ? null : (v) => setState(() => makeBarcodes = v),
             ),
           _group('Giá và cảnh báo', const [
             ['price', 'cost'],

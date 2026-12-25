@@ -510,7 +510,15 @@ void main() {
       expect(variants.map((v) => v['sku']), ['AO-L', 'AO-XL', 'AO-23TUOI']);
       expect(variants.map((v) => v['id']).toSet(), hasLength(3));
       expect(variants.every((v) => v['color'] == 'Trắng'), isTrue);
-      expect(variants.every((v) => v['barcode'] == null), isTrue);
+      final barcodes = variants.map((v) => '${v['barcode']}').toSet();
+      expect(barcodes, hasLength(3));
+      for (final code in barcodes) {
+        expect(code, matches(r'^2\d{12}$'));
+        final sum = [
+          for (var i = 0; i < 13; i++) int.parse(code[i]) * (i.isEven ? 1 : 3),
+        ].reduce((a, b) => a + b);
+        expect(sum % 10, 0);
+      }
       expect(gets.last.queryParameters['search'], 'Áo sơ mi');
       expect(gets.last.queryParameters.containsKey('cursor'), isFalse);
       await tester.tap(find.text('Thêm size/màu'));
@@ -521,6 +529,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('bị trùng'), findsOneWidget);
       expect(posts, hasLength(1));
+      // Mã vạch để trống có nút tạo; đã có mã thì không cho thay nhầm.
+      await type(tester, 'Size', 'S');
+      await tester.tap(find.byTooltip('Tạo mã vạch'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Tạo mã vạch'), findsNothing);
+      await type(tester, 'Size', 'S, XS');
+      await tester.ensureVisible(find.text('Tự tạo mã vạch cho từng size'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tự tạo mã vạch cho từng size'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lưu 2 size'));
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final r in posts.last['records'] as List)
+            if (r['table'] == 'product_variants') r['row']['barcode'],
+        ],
+        [null, null],
+      );
       expect(tester.takeException(), isNull);
     },
   );

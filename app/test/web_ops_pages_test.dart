@@ -148,7 +148,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('size-v1')));
     await t.pumpAndSettle();
-    expect(find.textContaining('Nhập mã vạch'), findsOneWidget);
+    expect(find.textContaining('chưa có mã vạch'), findsOneWidget);
     await t.scrollUntilVisible(
       find.text('Xem trước'),
       180,
@@ -166,11 +166,69 @@ void main() {
           .onPressed,
       isNull,
     );
-    await t.ensureVisible(find.text('Đổi mặt hàng'));
+    await t.scrollUntilVisible(
+      find.byTooltip('Bỏ dòng'),
+      -120,
+      scrollable: find.byType(Scrollable).first,
+    );
     await t.pumpAndSettle();
-    await t.tap(find.text('Đổi mặt hàng'));
+    await t.tap(find.byTooltip('Bỏ dòng'));
     await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('size-v1')), findsOneWidget);
+    expect(find.textContaining('chưa có mã vạch'), findsNothing);
+    expect(
+      t.widget<OutlinedButton>(find.byKey(const ValueKey('size-v1'))).onPressed,
+      isNotNull,
+    );
+    expect(t.takeException(), isNull);
+  });
+  testWidgets('Chọn nhiều size, đặt số tem theo tồn và chặn quá 500 tem', (
+    t,
+  ) async {
+    await _wide(t);
+    t.view.physicalSize = const Size(1280, 1600);
+    final api = _FakeApi(
+      (path, body) => {
+        'rows': [
+          for (final (id, stock) in [('S', 12), ('M', 0), ('L', 495)])
+            {
+              'id': id,
+              'product_id': 'p1',
+              'name': 'Áo sơ mi',
+              'color': 'Trắng',
+              'size': id,
+              'sku': 'AO-$id',
+              'barcode': '200000000000$stock',
+              'price': 100000,
+              'device_quantity': stock,
+            },
+        ],
+      },
+    );
+    addTearDown(api.close);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebLabelsPage(api: api)),
+      ),
+    );
+    await t.pumpAndSettle();
+    for (final id in ['S', 'M', 'L']) {
+      await t.tap(find.byKey(ValueKey('size-$id')));
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Đã chọn 3 size · 3 tem'), findsOneWidget);
+    await t.tap(find.text('Số bản theo tồn quầy'));
+    await t.pumpAndSettle();
+    expect(find.text('Đã chọn 3 size · 508 tem'), findsOneWidget);
+    expect(find.textContaining('tối đa 500 tem'), findsOneWidget);
+    Finder preview() => find.ancestor(
+      of: find.text('Xem trước'),
+      matching: find.bySubtype<FilledButton>(),
+    );
+    expect(t.widget<FilledButton>(preview()).onPressed, isNull);
+    await t.tap(find.byTooltip('Bỏ dòng').last);
+    await t.pumpAndSettle();
+    expect(find.text('Đã chọn 2 size · 13 tem'), findsOneWidget);
+    expect(t.widget<FilledButton>(preview()).onPressed, isNotNull);
     expect(t.takeException(), isNull);
   });
   testWidgets('Sửa khổ tem sau lỗi bỏ thông báo cũ và cho nhập lại', (t) async {
@@ -199,12 +257,12 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('size-tem')));
     await t.pumpAndSettle();
-    final copies = find.widgetWithText(TextField, 'Số bản');
-    await t.enterText(copies, '0');
+    final width = find.widgetWithText(TextField, 'Rộng (mm)');
+    await t.enterText(width, '10');
     await t.tap(find.text('Xem trước'));
     await t.pumpAndSettle();
     expect(find.textContaining('1–500 bản'), findsOneWidget);
-    await t.enterText(copies, '2');
+    await t.enterText(width, '40');
     await t.pumpAndSettle();
     expect(find.textContaining('1–500 bản'), findsNothing);
     expect(find.text('In'), findsNothing);

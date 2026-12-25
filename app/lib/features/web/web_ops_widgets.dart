@@ -237,9 +237,13 @@ class ProductPicker extends StatefulWidget {
     this.inCart = const {},
     this.mode = SizePickMode.single,
     this.path = '/web/sell/products',
+    this.onScan,
   });
   final OpsClient client;
   final ValueChanged<Map<String, Object?>> onPick;
+
+  /// Quét mã hoặc bấm Enter đúng một mặt hàng. Không đặt thì như [onPick].
+  final ValueChanged<Map<String, Object?>>? onScan;
   final String hint, path;
   final double maxHeight;
   final ValueChanged<bool>? onScanning;
@@ -310,6 +314,8 @@ class _ProductPickerState extends State<ProductPicker> {
     return ListView.separated(
       key: ValueKey((page, listedSearch)),
       shrinkWrap: true,
+      // Danh sách ngắn nhường thao tác vuốt cho trang hoặc hộp thoại bên ngoài.
+      primary: false,
       itemCount: list.length,
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (_, i) {
@@ -457,7 +463,7 @@ class _ProductPickerState extends State<ProductPicker> {
           if (widget.mode != SizePickMode.single && free <= 0) {
             error = "$code · Size ${row['size']} đã hết hàng tại quầy.";
           } else {
-            widget.onPick(row);
+            (widget.onScan ?? widget.onPick)(row);
           }
         } else {
           error = found.isEmpty
@@ -940,8 +946,10 @@ class KeyValue extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 3),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
+      // Phần trống nằm giữa để số tiền luôn sát mép phải, dễ dò theo cột.
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Expanded(
+        Flexible(
           child: Text(label, style: const TextStyle(color: AppColors.muted)),
         ),
         const SizedBox(width: 12),

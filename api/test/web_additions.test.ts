@@ -92,6 +92,52 @@ it("Thẻ kho của một size ghi đủ nhập, bán, điều chỉnh và số 
   }
 });
 
+it("Kiểm kê chỉ ghi khi số trên sổ vẫn đúng như lúc đếm, gửi lại không ghi hai lần", async () => {
+  const f = setup();
+  try {
+    await receipt(f, 1, 8);
+    const count = (n: number, quantity: number, expected: unknown) =>
+      webStock(f.db, f.a, base, {
+        id: uid(n),
+        kind: "adjustment",
+        reason: "Kiểm kê 25/12",
+        lines: [{ variant_id: "v1", quantity, expected }],
+      });
+    await webReservations(f.db, f.a, base, {
+      id: uid(2),
+      hours: 24,
+      customer_name: "Khách giữ",
+      items: [{ variant_id: "v1", quantity: 2 }],
+    });
+    // Quầy bán một cái trong lúc người khác đang đếm.
+    await webCheckout(f.db, f.a, {
+      id: uid(3),
+      items: [{ variant_id: "v1", quantity: 1 }],
+      received: 100000,
+    });
+    await expect(count(4, -2, 8)).rejects.toMatchObject({
+      status: 409,
+      code: "STOCK_CHANGED",
+    });
+    await expect(count(4, -2, "8")).rejects.toMatchObject({ status: 400 });
+    const card = async () =>
+      (await json(await webStock(f.db, f.a, new URL(`${base}?history=v1`))))
+        .variant;
+    expect(await card()).toMatchObject({
+      device_quantity: 7,
+      reserved_quantity: 2,
+    });
+    await count(4, -1, 7);
+    expect(await json(await count(4, -1, 7))).toMatchObject({ repeated: true });
+    expect(await card()).toMatchObject({
+      store_quantity: 6,
+      device_quantity: 6,
+    });
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 it("Khách gõ lại đúng tên và số điện thoại dùng hồ sơ cũ, không tách công nợ", async () => {
   const f = setup();
   try {

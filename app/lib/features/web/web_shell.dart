@@ -28,6 +28,7 @@ import 'web_payroll_page.dart';
 import 'web_reservations_page.dart';
 import 'web_returns_page.dart';
 import 'web_session.dart';
+import 'web_shift_page.dart';
 import 'web_stock_page.dart';
 import 'web_attendance_page.dart';
 import 'web_backup_page.dart';
@@ -45,6 +46,7 @@ enum _Tab {
   home('Tổng quan'),
   sales('Bán hàng'),
   invoices('Hóa đơn'),
+  shift('Tiền trong ca'),
   customers('Khách hàng'),
   holds('Giữ hàng'),
   returns('Đổi trả'),
@@ -239,6 +241,18 @@ class _WebWorkspaceState extends State<WebWorkspace>
           ),
         ),
       ],
+      if (s.can(Permission.sell) || s.can(Permission.collect))
+        _Page(
+          'Bán hàng',
+          Icons.payments_outlined,
+          _Tab.shift,
+          'Tiền đã thu trong ngày, đếm két',
+          () => WebShiftPage(
+            api: s.api,
+            storeId: s.storeId!,
+            canViewAll: s.can(Permission.reports),
+          ),
+        ),
       if (s.can(Permission.reserve))
         _Page(
           'Bán hàng',
@@ -446,7 +460,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Hàng hóa',
           Icons.qr_code_2_outlined,
           _Tab.labels,
-          'Tem giá, mã vạch cho từng mặt hàng',
+          'Tem giá, mã vạch cho một hoặc nhiều size',
           () => WebLabelsPage(api: s.api),
         ),
       if (s.can(Permission.configure))

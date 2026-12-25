@@ -6,10 +6,18 @@ import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
-import '../catalog/barcode_labels.dart' show barcodeLabelsPdf;
+import '../catalog/barcode_labels.dart' show barcodeSheetPdf;
 import 'web_ops_widgets.dart';
 
-/// In tem mã vạch (PDF) cho một mặt hàng: chọn hàng, khổ tem, số bản.
+class _Label {
+  _Label(this.row);
+  final Map<String, Object?> row;
+  int copies = 1;
+  String get barcode => '${row['barcode'] ?? ''}'.trim();
+  int get stock => intOf(row['device_quantity']);
+}
+
+/// In tem mã vạch (PDF): chọn một hoặc nhiều size, số bản từng size, khổ tem.
 class WebLabelsPage extends StatefulWidget {
   const WebLabelsPage({super.key, required this.api});
   final CloudApi api;
@@ -18,21 +26,33 @@ class WebLabelsPage extends StatefulWidget {
 }
 
 class _WebLabelsPageState extends State<WebLabelsPage> {
+  static const maxLabels = 500;
   late final client = OpsClient(widget.api);
   final width = TextEditingController(text: '50'),
-      height = TextEditingController(text: '30'),
-      copies = TextEditingController(text: '1');
-  Map<String, Object?>? selected;
+      height = TextEditingController(text: '30');
+  final labels = <_Label>[];
   Uint8List? bytes;
   String error = '';
   bool busy = false;
+  int get total => labels.fold(0, (n, l) => n + l.copies);
 
   @override
   void dispose() {
     width.dispose();
     height.dispose();
-    copies.dispose();
     super.dispose();
+  }
+
+  /// Đổi mặt hàng, số bản hoặc khổ tem thì bản xem trước cũ không còn đúng.
+  void change(void Function() apply) => setState(() {
+    apply();
+    bytes = null;
+    error = '';
+  });
+
+  void pick(Map<String, Object?> row) {
+    if (busy || labels.any((l) => l.row['id'] == row['id'])) return;
+    change(() => labels.add(_Label(row)));
   }
 
   Future<void> generate() async {
@@ -41,19 +61,14 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
       error = '';
     });
     try {
-      final item = selected;
-      if (item == null) throw ArgumentError('Chọn mặt hàng cần in tem.');
+      if (labels.isEmpty) throw ArgumentError('Chọn mặt hàng cần in tem.');
       final w = double.tryParse(width.text.replaceAll(',', '.')),
-          h = double.tryParse(height.text.replaceAll(',', '.')),
-          n = int.tryParse(copies.text);
-      if (w == null || h == null || n == null) {
-        throw ArgumentError('Nhập khổ tem và số bản hợp lệ.');
-      }
-      final result = await barcodeLabelsPdf(
-        item,
+          h = double.tryParse(height.text.replaceAll(',', '.'));
+      if (w == null || h == null) throw ArgumentError('Nhập khổ tem hợp lệ.');
+      final result = await barcodeSheetPdf(
+        [for (final l in labels) (l.row, l.copies)],
         widthMm: w,
         heightMm: h,
-        copies: n,
       );
       if (mounted) setState(() => bytes = result);
     } catch (e) {
@@ -70,54 +85,99 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final item = selected;
     // Bản xem trước và lệnh in phải dùng đúng PDF lúc người bán bấm nút.
     final preview = bytes;
-    final noBarcode = item != null && '${item['barcode'] ?? ''}'.trim().isEmpty;
+    final noBarcode = labels.any((l) => l.barcode.isEmpty);
+    final tooMany = total > maxLabels;
     return PageBody(
       children: [
         const PageHeader(
           title: 'In tem mã vạch',
-          subtitle: 'Chọn mặt hàng, khổ tem rồi xem trước. In bằng máy in tem hoặc lưu PDF.',
+          subtitle: 'Chọn một hoặc nhiều size, số bản và khổ tem rồi xem trước. In bằng máy in tem hoặc lưu PDF.',
         ),
         SectionCard(
           title: 'Mặt hàng',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (item == null)
-                ProductPicker(
-                  client: client,
-                  path: '/web/stock',
-                  hint: 'Tìm tên, mã hàng hoặc quét mã vạch',
-                  maxHeight: 240,
-                  onPick: (p) => setState(() {
-                    selected = p;
-                    bytes = null;
-                    error = '';
-                  }),
-                )
-              else
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${item['name']}'),
-                  subtitle: Text(
-                    'Size ${item['size']} · ${item['color']} · ${vnd(intOf(item['price']))} · ${noBarcode ? 'Chưa có mã vạch' : item['barcode']}',
-                  ),
-                  trailing: TextButton(
-                    onPressed: busy
-                        ? null
-                        : () => setState(() {
-                            selected = null;
-                            bytes = null;
-                            error = '';
-                          }),
-                    child: const Text('Đổi mặt hàng'),
-                  ),
+              ProductPicker(
+                client: client,
+                path: '/web/stock',
+                hint: 'Tìm tên, mã hàng hoặc quét mã vạch',
+                maxHeight: 240,
+                inCart: {for (final l in labels) '${l.row['id']}': 1},
+                onPick: pick,
+              ),
+              if (labels.isNotEmpty) ...[
+                const Divider(),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Đã chọn ${labels.length} size · $total tem',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    TextButton(
+                      onPressed: busy || labels.every((l) => l.stock <= 0)
+                          ? null
+                          : () => change(() {
+                              for (final l in labels) {
+                                if (l.stock > 0) l.copies = l.stock;
+                              }
+                            }),
+                      child: const Text('Số bản theo tồn quầy'),
+                    ),
+                    TextButton(
+                      onPressed: busy ? null : () => change(labels.clear),
+                      child: const Text('Bỏ hết'),
+                    ),
+                  ],
                 ),
+                for (final l in labels)
+                  OperationRow(
+                    key: ObjectKey(l),
+                    title: Text(
+                      '${l.row['name']} · ${l.row['size']}/${l.row['color']}',
+                    ),
+                    subtitle: Text(
+                      '${vnd(intOf(l.row['price']))} · ${l.barcode.isEmpty ? 'Chưa có mã vạch' : l.barcode}',
+                      style: l.barcode.isEmpty
+                          ? const TextStyle(color: AppColors.danger)
+                          : null,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        QuantityStepper(
+                          name:
+                              '${l.row['name']} · ${l.row['size']}/${l.row['color']}',
+                          value: l.copies,
+                          max: maxLabels,
+                          onChanged: (v) {
+                            if (!busy) change(() => l.copies = v);
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Bỏ dòng',
+                          onPressed: busy
+                              ? null
+                              : () => change(() => labels.remove(l)),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
               if (noBarcode)
                 const InlineMessage(
-                  'Mặt hàng này chưa có mã vạch. Nhập mã vạch ở trang Sản phẩm rồi quay lại in tem.',
+                  'Có mặt hàng chưa có mã vạch. Bấm Tạo mã vạch khi sửa hàng ở trang Sản phẩm, hoặc bỏ dòng đó.',
+                  tone: Tone.warning,
+                ),
+              if (tooMany)
+                const InlineMessage(
+                  'Mỗi lần in tối đa $maxLabels tem. Giảm số bản hoặc in thành nhiều lần.',
                   tone: Tone.warning,
                 ),
             ],
@@ -131,28 +191,23 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
             runSpacing: 12,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              for (final e in [
-                (width, 'Rộng (mm)'),
-                (height, 'Cao (mm)'),
-                (copies, 'Số bản'),
-              ])
+              for (final e in [(width, 'Rộng (mm)'), (height, 'Cao (mm)')])
                 SizedBox(
                   width: 130,
                   child: TextField(
                     controller: e.$1,
                     enabled: !busy,
-                    onChanged: (_) => setState(() {
-                      bytes = null;
-                      error = '';
-                    }),
-                    keyboardType: TextInputType.numberWithOptions(
-                      decimal: e.$1 != copies,
+                    onChanged: (_) => change(() {}),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
                     ),
                     decoration: InputDecoration(labelText: e.$2),
                   ),
                 ),
               FilledButton.icon(
-                onPressed: busy || item == null || noBarcode ? null : generate,
+                onPressed: busy || labels.isEmpty || noBarcode || tooMany
+                    ? null
+                    : generate,
                 icon: const Icon(Icons.preview_outlined),
                 label: Text(busy ? 'Đang tạo…' : 'Xem trước'),
               ),

@@ -1495,7 +1495,8 @@ export async function webStock(
       nowIso = new Date().toISOString(),
       seen = new Set<string>(),
       records: SyncRecord[] = [];
-    const checks = [];
+    const checks = [],
+      expected: (number | null)[] = [];
     for (const raw of body.lines as Record<string, unknown>[]) {
       const variant = id(raw.variant_id, "Sản phẩm"),
         quantity = raw.quantity;
@@ -1510,6 +1511,10 @@ export async function webStock(
         (kind === "receipt" && quantity < 0)
       )
         throw new ApiError(400, "Số lượng không hợp lệ.");
+      // Kiểm kê gửi kèm số tồn đang thấy lúc đếm để không cộng dồn nhầm.
+      if (raw.expected != null && !Number.isSafeInteger(raw.expected))
+        throw new ApiError(400, "Số tồn lúc kiểm kê không hợp lệ.");
+      expected.push((raw.expected as number | undefined) ?? null);
       checks.push(
         db
           .prepare(
@@ -1569,6 +1574,12 @@ export async function webStock(
     found.forEach((r, i) => {
       const row = r.results?.[0] as { device_quantity: number } | undefined;
       if (!row) throw new ApiError(404, "Không tìm thấy sản phẩm.");
+      if (expected[i] !== null && expected[i] !== row.device_quantity)
+        throw new ApiError(
+          409,
+          "Tồn kho vừa thay đổi trong lúc kiểm kê. Xem lại số trên sổ rồi lưu lại.",
+          "STOCK_CHANGED",
+        );
       const q = records[i].row.quantity as number;
       if (q < 0 && row.device_quantity + q < 0)
         throw new ApiError(
@@ -1632,10 +1643,18 @@ async function stockHistory(
       .prepare(
         `SELECT v.id,v.sku,v.barcode,v.size,v.color,v.unit,p.name,
         COALESCE((SELECT quantity FROM stock_balances WHERE store_id=?1 AND variant_id=v.id),0) store_quantity,
-        COALESCE((SELECT quantity FROM device_stock_allocations WHERE store_id=?1 AND device_id=?3 AND variant_id=v.id),0) device_quantity
+        COALESCE((SELECT quantity FROM device_stock_allocations WHERE store_id=?1 AND device_id=?3 AND variant_id=v.id),0) device_quantity,
+        (SELECT COALESCE(SUM(r.quantity),0) FROM reservation_lines r
+          WHERE r.store_id=?1 AND r.device_id=?3 AND r.variant_id=v.id AND r.expires_at>?4
+          AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=r.store_id AND e.document_id=r.document_id)) reserved_quantity
         FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.id=?2`,
       )
-      .bind(actor.store_id, variantId, actor.device_id),
+      .bind(
+        actor.store_id,
+        variantId,
+        actor.device_id,
+        new Date().toISOString(),
+      ),
     db
       .prepare(
         `SELECT m.id,m.created_at,m.kind,m.quantity,m.balance,m.reason,m.device_id=?3 own,

@@ -24,6 +24,30 @@ void main() {
         copies: 2,
       );
       expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+      int pages(List<int> pdf) =>
+          RegExp(r'/Type\s*/Page\b')
+              .allMatches(String.fromCharCodes(pdf))
+              .length;
+      expect(pages(bytes), 2);
+      final sheet = await barcodeSheetPdf(
+        [
+          (variant, 2),
+          ({...variant, 'size': 'L', 'barcode': '2000000000008'}, 3),
+        ],
+        widthMm: 50,
+        heightMm: 30,
+      );
+      expect(pages(sheet), 5);
+      for (final items in [
+        <(Map<String, Object?>, int)>[],
+        [(variant, 300), (variant, 201)],
+        [(variant, 1), (variant, 0)],
+      ]) {
+        await expectLater(
+          barcodeSheetPdf(items, widthMm: 50, heightMm: 30),
+          throwsArgumentError,
+        );
+      }
       await expectLater(
         barcodeLabelsPdf(variant, widthMm: 50, heightMm: 30, copies: 501),
         throwsArgumentError,

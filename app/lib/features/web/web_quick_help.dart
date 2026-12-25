@@ -28,6 +28,12 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Mở đúng hóa đơn và kiểm tra giờ bán, các món và số tiền đã thu.',
       'Chọn In / PDF nếu cần đưa lại hóa đơn cho khách.',
     ],
+    _Tab.shift => [
+      'Chọn ngày cần đối chiếu. Số liệu tính theo giờ Việt Nam.',
+      if (can(Permission.reports)) 'Chọn Cả cửa hàng khi nhiều người dùng chung một két, hoặc Tôi thu để xem riêng phần của mình.',
+      'Nhập Tiền đầu ca và Tiền đếm được để biết két khớp, thừa hay thiếu. Hai số này không ghi vào sổ.',
+      'Nếu lệch, dò từng khoản trong bảng theo giờ, hình thức và số tiền.',
+    ],
     _Tab.customers => [
       'Tìm theo số điện thoại trước khi thêm khách để tránh tạo trùng.',
       'Đối chiếu tên và số điện thoại của khách.',
@@ -60,7 +66,9 @@ List<String> _instructions(_Tab page, WebSession session) {
           ? [
               'Tìm mã hoặc tên hàng, đối chiếu đúng size và màu. Cột Còn bán đã trừ phần đang giữ ở quầy.',
               'Khi nhận hàng mới, chọn Nhập hàng và nhập số lượng từng size trên cùng một phiếu.',
-              'Khi kiểm kê lệch, chọn Điều chỉnh kho. Chọn Tăng kho hoặc Giảm kho, nhập số dương và ghi lý do.',
+              'Khi đếm lại hàng, chọn Kiểm kê, quét hoặc chọn từng size rồi nhập số đếm được. Chỉ dòng lệch được ghi vào sổ kho.',
+              'Khi hàng hỏng hoặc mất, chọn Điều chỉnh kho. Chọn Tăng kho hoặc Giảm kho, nhập số dương và ghi lý do.',
+              'Bấm vào một mặt hàng để xem thẻ kho: từng lần nhập, bán, trả, chuyển và số tồn sau đó.',
             ]
           : [
               'Chọn cửa hàng cần xem, tìm theo tên hoặc mã sản phẩm.',
@@ -96,7 +104,8 @@ List<String> _instructions(_Tab page, WebSession session) {
     ],
     _Tab.catalog => [
       'Tìm tên hoặc quét mã để kiểm tra sản phẩm đã có chưa.',
-      'Dùng Thêm size/màu khi chỉ bổ sung một biến thể. Kiểm tra SKU, mã vạch, giá bán và giá vốn.',
+      'Dùng Thêm size/màu để bổ sung cho hàng đã có. Nhiều size cùng giá thì nhập S, M, L để tạo một lần, mỗi size có mã riêng.',
+      'Hàng chưa có mã vạch thì bấm Tạo mã vạch. Kiểm tra SKU, giá bán và giá vốn.',
       'Ghi lý do và lưu sản phẩm. Hàng mới về cần nhập số lượng tại Kho hàng.',
     ],
     _Tab.employees => [
@@ -143,8 +152,9 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Thêm từng yêu cầu riêng và mức phí. Kiểm tra tổng phụ thu trên đơn may.',
     ],
     _Tab.labels => [
-      'Chọn đúng mặt hàng, size và màu. Kiểm tra mã vạch.',
-      'Chọn khổ tem và số bản. Xem trước, in thử một tem rồi mới in cả loạt.',
+      'Chọn một hoặc nhiều size. Kiểm tra màu, giá và mã vạch ở từng dòng.',
+      'Bấm vào số để nhập số bản, hoặc chọn Số bản theo tồn quầy. Mỗi lần in tối đa 500 tem.',
+      'Chọn khổ tem rồi xem trước. In thử một tem rồi mới in cả loạt.',
       'Có thể chọn Lưu PDF để in sau.',
     ],
     _Tab.bank => [

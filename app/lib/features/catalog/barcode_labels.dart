@@ -13,19 +13,31 @@ Future<Uint8List> barcodeLabelsPdf(
   required double widthMm,
   required double heightMm,
   required int copies,
+}) =>
+    barcodeSheetPdf([(variant, copies)], widthMm: widthMm, heightMm: heightMm);
+
+/// Tem của nhiều mặt hàng trong một tệp, mỗi mục là mặt hàng và số bản.
+Future<Uint8List> barcodeSheetPdf(
+  List<(Map<String, Object?>, int)> items, {
+  required double widthMm,
+  required double heightMm,
 }) async {
-  final barcode = (variant['barcode'] as String? ?? '').trim();
+  String code(Map<String, Object?> variant) =>
+      (variant['barcode'] as String? ?? '').trim();
+  final total = items.fold(0, (n, item) => n + item.$2);
   if (!widthMm.isFinite ||
       !heightMm.isFinite ||
       widthMm < 30 ||
       widthMm > 150 ||
       heightMm < 20 ||
       heightMm > 100 ||
-      copies < 1 ||
-      copies > 500 ||
-      barcode.isEmpty ||
-      barcode.length > 80 ||
-      !RegExp(r'^[\x20-\x7E]+$').hasMatch(barcode)) {
+      total < 1 ||
+      total > 500 ||
+      items.any(
+        (item) =>
+            item.$2 < 1 ||
+            !RegExp(r'^[\x20-\x7E]{1,80}$').hasMatch(code(item.$1)),
+      )) {
     throw ArgumentError(
       'Tem cần mã vạch ASCII 1–80 ký tự, khổ 30–150 × 20–100 mm, 1–500 bản.',
     );
@@ -49,44 +61,47 @@ Future<Uint8List> barcodeLabelsPdf(
     symbol: 'đ',
     decimalDigits: 0,
   );
-  for (var i = 0; i < copies; i++) {
-    document.addPage(
-      pw.Page(
-        pageFormat: format,
-        build: (_) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-          children: [
-            pw.FittedBox(
-              child: pw.Text(
-                '${variant['name']}',
-                style: pw.TextStyle(
-                  fontWeight: pw.FontWeight.bold,
-                  fontSize: 9,
+  for (final (variant, copies) in items) {
+    final barcode = code(variant);
+    for (var i = 0; i < copies; i++) {
+      document.addPage(
+        pw.Page(
+          pageFormat: format,
+          build: (_) => pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              pw.FittedBox(
+                child: pw.Text(
+                  '${variant['name']}',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 9,
+                  ),
                 ),
               ),
-            ),
-            pw.FittedBox(
-              child: pw.Text(
-                'Size ${variant['size']} · ${variant['color']} · ${money.format(variant['sale_price'] ?? variant['price'])}',
-                style: const pw.TextStyle(fontSize: 8),
+              pw.FittedBox(
+                child: pw.Text(
+                  'Size ${variant['size']} · ${variant['color']} · ${money.format(variant['sale_price'] ?? variant['price'])}',
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
               ),
-            ),
-            pw.SizedBox(height: 2),
-            pw.Expanded(
-              child: pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: barcode,
-                drawText: false,
+              pw.SizedBox(height: 2),
+              pw.Expanded(
+                child: pw.BarcodeWidget(
+                  barcode: pw.Barcode.code128(),
+                  data: barcode,
+                  drawText: false,
+                ),
               ),
-            ),
-            pw.SizedBox(height: 2),
-            pw.Center(
-              child: pw.Text(barcode, style: const pw.TextStyle(fontSize: 7)),
-            ),
-          ],
+              pw.SizedBox(height: 2),
+              pw.Center(
+                child: pw.Text(barcode, style: const pw.TextStyle(fontSize: 7)),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    }
   }
   return document.save();
 }

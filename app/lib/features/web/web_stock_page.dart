@@ -2,11 +2,14 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/format.dart';
+import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
 import 'web_result_list.dart';
+import 'web_shift_page.dart' show vnToday;
 
 /// Kho hàng: xem tồn cửa hàng/quầy trình duyệt, nhập hàng và điều chỉnh kho.
 class WebStockPage extends StatefulWidget {
@@ -38,13 +41,19 @@ class _WebStockPageState extends State<WebStockPage>
     );
     if (!mounted || saved == false) return;
     if (saved == true) {
-      toast(
-        context,
-        kind == 'receipt' ? 'Đã nhập hàng.' : 'Đã điều chỉnh kho.',
-      );
+      toast(context, switch (kind) {
+        'receipt' => 'Đã nhập hàng.',
+        'count' => 'Đã lưu kiểm kê.',
+        _ => 'Đã điều chỉnh kho.',
+      });
     }
     await refreshPage();
   }
+
+  void openCard(Map<String, Object?> row) => showDialog<void>(
+    context: context,
+    builder: (_) => _StockCardDialog(client: client, row: row),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -59,14 +68,18 @@ class _WebStockPageState extends State<WebStockPage>
       children: [
         PageHeader(
           title: 'Kho hàng',
-          subtitle:
-              'Có thể bán trên Web = tại quầy Web trừ hàng đang giữ tại quầy.',
+          subtitle: 'Có thể bán trên Web = tại quầy Web trừ hàng đang giữ tại quầy. Bấm vào mặt hàng để xem thẻ kho.',
           actions: [
             if (widget.canWrite) ...[
               FilledButton.icon(
                 onPressed: busy ? null : () => record('receipt'),
                 icon: const Icon(Icons.move_to_inbox_outlined),
                 label: const Text('Nhập hàng'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy ? null : () => record('count'),
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Kiểm kê'),
               ),
               OutlinedButton.icon(
                 onPressed: busy ? null : () => record('adjustment'),
@@ -131,6 +144,7 @@ class _WebStockPageState extends State<WebStockPage>
               'Tình trạng',
             ],
             rightAligned: const {1, 2, 3, 4},
+            onRowTap: (i) => openCard(shown[i]),
             rows: [
               for (final r in shown)
                 [
@@ -171,16 +185,177 @@ class _WebStockPageState extends State<WebStockPage>
   }
 }
 
-class _Line {
-  _Line(this.row);
-  bool decrease = false;
+const _movements = {
+  'receipt': 'Nhập hàng',
+  'adjustment': 'Điều chỉnh',
+  'sale': 'Bán hàng',
+  'return': 'Khách trả',
+  'transfer_out': 'Chuyển đi',
+  'transfer_in': 'Nhận chuyển',
+};
+
+/// Thẻ kho của một size: từng lần nhập, bán, trả, chuyển và số tồn sau đó.
+class _StockCardDialog extends StatefulWidget {
+  const _StockCardDialog({required this.client, required this.row});
+  final OpsClient client;
   final Map<String, Object?> row;
-  final controller = TextEditingController(text: '1');
+  @override
+  State<_StockCardDialog> createState() => _StockCardDialogState();
+}
+
+class _StockCardDialogState extends State<_StockCardDialog> {
+  Map<String, Object?>? data;
+  bool busy = false;
+  String error = '';
+  int page = 1, wanted = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    load(1);
+  }
+
+  Future<void> load(int target) async {
+    setState(() {
+      busy = true;
+      error = '';
+      wanted = target;
+    });
+    try {
+      final result = await widget.client.get('/web/stock', {
+        'history': '${widget.row['id']}',
+        if (target > 1) 'page': '$target',
+      });
+      if ((result['variant'] as Map)['id'] != widget.row['id']) {
+        throw const FormatException();
+      }
+      data = result;
+      page = target;
+    } catch (e) {
+      error = friendlyError(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final result = data;
+    final variant = result == null
+        ? widget.row
+        : Map<String, Object?>.from(result['variant'] as Map);
+    final rows = result == null ? const [] : rowsOf(result);
+    final held = intOf(variant['reserved_quantity']);
+    return OpsDialog(
+      title:
+          'Thẻ kho · ${widget.row['name']} · ${widget.row['size']}/${widget.row['color']}',
+      width: 820,
+      busy: busy,
+      error: error,
+      actions: [
+        if (error.isNotEmpty)
+          FilledButton(
+            onPressed: busy ? null : () => load(wanted),
+            child: const Text('Thử lại'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Đóng'),
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          KeyValue('Mã hàng', '${variant['sku']}'),
+          KeyValue('Tồn cửa hàng', '${intOf(variant['store_quantity'])}'),
+          KeyValue(
+            'Tại quầy Web',
+            '${intOf(variant['device_quantity'])}${held > 0 ? ' (đang giữ $held)' : ''}',
+          ),
+          const SizedBox(height: 8),
+          if (result != null) ...[
+            ResultPager(
+              page: page,
+              more: result['has_more'] == true,
+              busy: busy,
+              onPage: load,
+            ),
+            if (rows.isEmpty)
+              const EmptyState(
+                icon: Icons.history,
+                title: 'Chưa có lần nhập hoặc bán nào',
+              )
+            else
+              AppTable(
+                columns: const [
+                  'Thao tác',
+                  'Thay đổi',
+                  'Tồn sau đó',
+                  'Thời gian',
+                  'Chi tiết',
+                ],
+                rightAligned: const {1, 2},
+                rows: [
+                  for (final r in rows)
+                    [
+                      _movements[r['kind']] ?? 'Khác',
+                      '${intOf(r['quantity']) > 0 ? '+' : ''}${intOf(r['quantity'])}',
+                      '${intOf(r['balance'])}',
+                      dayText(r['created_at']),
+                      [
+                        r['document_code'] == null
+                            ? '${r['reason'] ?? ''}'
+                            : DocumentRef(r['document_code']).title,
+                        '${r['user_name'] ?? ''}',
+                        if (r['own'] != 1) '${r['device_name'] ?? 'Máy khác'}',
+                      ].where((e) => e.isNotEmpty).join(' · '),
+                    ],
+                ],
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Máy chủ nhận tối đa ngần này dòng trong một phiếu kho.
+const _maxLines = 50;
+
+class _Line {
+  _Line(this.row, {this.counting = false, String text = '1'})
+    : controller = TextEditingController(text: text);
+
+  /// Kiểm kê: ô số là số đếm được, phần thay đổi là chênh lệch so với sổ.
+  final bool counting;
+  bool decrease = false;
+  Map<String, Object?> row;
+  final TextEditingController controller;
+  int? get typed => int.tryParse(controller.text);
   int get current => intOf(row['device_quantity']);
   int get held => intOf(row['reserved_quantity']);
   int get available => current + quantity - held;
-  int get quantity =>
-      (decrease ? -1 : 1) * (int.tryParse(controller.text) ?? 0);
+  int get quantity => counting
+      ? (typed ?? current) - current
+      : (decrease ? -1 : 1) * (typed ?? 0);
+
+  String get status {
+    if (!counting) {
+      return 'Quầy từ $current thành ${current + quantity}\nĐang giữ $held · Còn bán $available';
+    }
+    final elsewhere = intOf(row['store_quantity']) - current;
+    return [
+      'Trên sổ $current${held > 0 ? ', gồm $held đang giữ' : ''}',
+      if (elsewhere > 0) 'Máy khác có $elsewhere, không đếm ở đây',
+      typed == null
+          ? 'Chưa nhập số đếm'
+          : quantity == 0
+          ? 'Khớp với sổ'
+          : quantity > 0
+          ? 'Thừa $quantity'
+          : 'Thiếu ${-quantity}',
+    ].join('\n');
+  }
 }
 
 class _StockDialog extends StatefulWidget {
@@ -198,11 +373,63 @@ class _StockDialogState extends State<_StockDialog> {
   final submission = PendingSubmission(WebOperation.stock);
   bool busy = false, scanning = false;
   String error = '';
+  bool get counting => widget.kind == 'count';
+  int get changedLines => lines.where((l) => l.quantity != 0).length;
 
   @override
   void initState() {
     super.initState();
     if (widget.kind == 'receipt') reason.text = 'Nhập hàng';
+    if (counting) reason.text = 'Kiểm kê ${formatDate(vnToday())}';
+  }
+
+  /// Chọn size trong danh sách. Kiểm kê để trống ô đếm để không ghi nhầm.
+  void pick(Map<String, Object?> row, {bool scanned = false}) {
+    // Phiếu đã gửi đi thì mã quét thêm không còn nằm trong phiếu đó.
+    if (busy) return;
+    final existing = lines.where((l) => l.row['id'] == row['id']).firstOrNull;
+    if (existing != null) {
+      // Quét liên tiếp cùng một mã khi kiểm kê là đếm thêm một cái.
+      if (counting && scanned) {
+        setState(() {
+          existing.controller.text = '${(existing.typed ?? 0) + 1}';
+          error = '';
+        });
+      }
+      return;
+    }
+    if (lines.length >= _maxLines) {
+      setState(
+        () => error =
+            'Mỗi phiếu tối đa $_maxLines dòng. Lưu phiếu này rồi lập phiếu tiếp.',
+      );
+      return;
+    }
+    setState(() {
+      error = '';
+      final line = _Line(
+        row,
+        counting: counting,
+        text: counting && !scanned ? '' : '1',
+      );
+      counting ? lines.insert(0, line) : lines.add(line);
+    });
+  }
+
+  /// Tồn đã đổi trong lúc đếm: lấy lại số trên sổ, giữ nguyên số đã đếm. Đủ mọi
+  /// dòng mới thay, để số đang xem luôn là số dùng để tính chênh lệch.
+  Future<void> refreshLines() async {
+    final counted = [...lines];
+    final fresh = await Future.wait([
+      for (final l in counted)
+        widget.client.get('/web/stock', {'history': '${l.row['id']}'}),
+    ]);
+    for (final (i, data) in fresh.indexed) {
+      counted[i].row = {
+        ...counted[i].row,
+        ...Map<String, Object?>.from(data['variant'] as Map),
+      };
+    }
   }
 
   @override
@@ -224,6 +451,10 @@ class _StockDialogState extends State<_StockDialog> {
       setState(() => error = 'Nhập lý do.');
       return;
     }
+    if (counting && lines.any((l) => l.typed == null)) {
+      setState(() => error = 'Nhập số đếm được cho từng dòng.');
+      return;
+    }
     if (lines.any(
       (l) =>
           l.quantity.abs() > 1000000 ||
@@ -236,11 +467,13 @@ class _StockDialogState extends State<_StockDialog> {
     }
     if (lines.any((l) => l.quantity < 0 && l.available < 0)) {
       setState(
-        () => error = 'Không thể giảm quá số hàng còn bán được tại quầy.',
+        () => error = counting
+            ? 'Số đếm ít hơn số đang giữ cho khách. Giải phóng phiếu giữ hàng trước rồi lưu lại.'
+            : 'Không thể giảm quá số hàng còn bán được tại quầy.',
       );
       return;
     }
-    if (lines.any((l) => l.quantity == 0)) {
+    if (!counting && lines.any((l) => l.quantity == 0)) {
       setState(() => error = 'Số lượng không được bằng 0.');
       return;
     }
@@ -251,15 +484,27 @@ class _StockDialogState extends State<_StockDialog> {
     try {
       await submission.post(widget.client, {
         'id': requestId,
-        'kind': widget.kind,
+        'kind': counting ? 'adjustment' : widget.kind,
         'reason': reason.text.trim(),
         'lines': [
           for (final l in lines)
-            {'variant_id': '${l.row['id']}', 'quantity': l.quantity},
+            if (!counting || l.quantity != 0)
+              {
+                'variant_id': '${l.row['id']}',
+                'quantity': l.quantity,
+                if (counting) 'expected': l.current,
+              },
         ],
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
+      if (e is CloudError && e.code == 'STOCK_CHANGED') {
+        try {
+          await refreshLines();
+        } catch (_) {
+          // Giữ số cũ; lần lưu sau máy chủ vẫn kiểm tra lại.
+        }
+      }
       if (mounted) {
         setState(() {
           busy = false;
@@ -273,7 +518,11 @@ class _StockDialogState extends State<_StockDialog> {
   Widget build(BuildContext context) {
     final receipt = widget.kind == 'receipt';
     return OpsDialog(
-      title: receipt ? 'Nhập hàng vào quầy trình duyệt' : 'Điều chỉnh kho quầy',
+      title: receipt
+          ? 'Nhập hàng vào quầy trình duyệt'
+          : counting
+          ? 'Kiểm kê kho quầy'
+          : 'Điều chỉnh kho quầy',
       width: 640,
       busy: busy,
       unconfirmed: submission.pending,
@@ -285,8 +534,16 @@ class _StockDialogState extends State<_StockDialog> {
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: busy || scanning ? null : save,
-          child: Text(receipt ? 'Xác nhận nhập hàng' : 'Xác nhận điều chỉnh'),
+          onPressed: busy || scanning || (counting && changedLines == 0)
+              ? null
+              : save,
+          child: Text(
+            receipt
+                ? 'Xác nhận nhập hàng'
+                : counting
+                ? 'Lưu $changedLines dòng lệch'
+                : 'Xác nhận điều chỉnh',
+          ),
         ),
       ],
       child: IgnorePointer(
@@ -297,6 +554,8 @@ class _StockDialogState extends State<_StockDialog> {
             InlineMessage(
               receipt
                   ? 'Hàng nhập được cộng vào tồn cửa hàng và vào quầy trình duyệt để bán ngay trên Web.'
+                  : counting
+                  ? 'Quét từng cái để đếm, hoặc chọn size rồi nhập số đếm được. Đếm cả hàng đang giữ cho khách. Chỉ dòng lệch được ghi vào sổ kho.'
                   : 'Chọn tăng hoặc giảm cho từng size rồi nhập số lượng. Không thể giảm phần hàng đang giữ.',
             ),
             ProductPicker(
@@ -305,15 +564,18 @@ class _StockDialogState extends State<_StockDialog> {
               onScanning: (v) => setState(() => scanning = v),
               inCart: {for (final l in lines) "${l.row['id']}": 1},
               maxHeight: 200,
-              hint: 'Tìm sản phẩm cần ${receipt ? 'nhập' : 'điều chỉnh'}',
-              onPick: (r) {
-                if (lines.any((l) => l.row['id'] == r['id'])) return;
-                setState(() => lines.add(_Line(r)));
-              },
+              hint:
+                  'Tìm sản phẩm cần ${receipt
+                      ? 'nhập'
+                      : counting
+                      ? 'đếm'
+                      : 'điều chỉnh'}',
+              onPick: pick,
+              onScan: (r) => pick(r, scanned: true),
             ),
             const SizedBox(height: 8),
             for (final l in lines) ...[
-              if (!receipt)
+              if (!receipt && !counting)
                 Wrap(
                   spacing: 8,
                   children: [
@@ -335,7 +597,7 @@ class _StockDialogState extends State<_StockDialog> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${l.row['name']} · ${l.row['size']}/${l.row['color']}\nQuầy từ ${l.current} thành ${l.current + l.quantity}\nĐang giữ ${l.held} · Còn bán ${l.available}',
+                        '${l.row['name']} · ${l.row['size']}/${l.row['color']}\n${l.status}',
                         style: l.available < 0
                             ? TextStyle(
                                 color: Theme.of(context).colorScheme.error,
@@ -357,8 +619,8 @@ class _StockDialogState extends State<_StockDialog> {
                           ),
                         ],
                         onChanged: (_) => setState(() => error = ''),
-                        decoration: const InputDecoration(
-                          labelText: 'Số lượng',
+                        decoration: InputDecoration(
+                          labelText: counting ? 'Đếm được' : 'Số lượng',
                           isDense: true,
                         ),
                       ),
