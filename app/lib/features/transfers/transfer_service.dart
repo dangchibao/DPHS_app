@@ -33,7 +33,7 @@ extension Transfers on LocalService {
     require(Permission.stock);
     return db.rows(
       """SELECT d.*,EXISTS(SELECT 1 FROM transfer_events e WHERE e.store_id=d.store_id AND e.document_id=d.id) AS dispatched,
-      x.receipt_code,x.counts_json AS received_counts,x.reason AS receipt_reason,x.receiver_name,x.created_at AS received_at,
+      x.receipt_code,x.counts_json AS received_counts,x.reason AS receipt_reason,x.receiver_name,x.created_at AS received_at,COALESCE(x.received_store_id=d.store_id,0) AS cancelled,
       (SELECT json_group_array(json_object('variant_id',l.variant_id,'name',l.name,'size',l.size,'color',l.color,'unit',l.unit,'quantity',l.quantity)) FROM invoice_lines l WHERE l.store_id=d.store_id AND l.document_id=d.id) AS items_json
       FROM documents d LEFT JOIN transfer_deliveries x ON x.store_id=d.store_id AND x.document_id=d.id
       WHERE d.store_id=? AND d.type='CK' AND d.kind='transfer_out' ORDER BY d.issued_at DESC LIMIT 300""",

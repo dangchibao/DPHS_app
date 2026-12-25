@@ -1115,6 +1115,7 @@ enum WebOperation {
   stock('/web/stock'),
   send('/web/transfers'),
   receive('/web/transfers'),
+  cancelTransfer('/web/transfers'),
   hold('/web/reservations'),
   release('/web/reservations'),
   advance('/web/tailoring'),
@@ -1146,6 +1147,11 @@ enum WebOperation {
           result['document_id'] == body['document_id'] &&
           result['cancelled'] == true &&
           result['refund'] == body['refund'];
+    }
+    if (this == cancelTransfer) {
+      return result['id'] == body['id'] &&
+          result['document_id'] == body['document_id'] &&
+          result['cancelled'] == true;
     }
     final code = result['code'];
     if (this == product) {
@@ -1256,7 +1262,8 @@ class PendingSubmission {
   String message(Object e) {
     if (!pending) return friendlyError(e);
     if (operation == WebOperation.advance ||
-        operation == WebOperation.release) {
+        operation == WebOperation.release ||
+        operation == WebOperation.cancelTransfer) {
       return conflict
           ? 'Thông tin không khớp. Đóng và kiểm tra lại trạng thái phiếu.'
           : 'Chưa xác nhận được thay đổi. Giữ cửa sổ này và thử lại cùng nội dung khi có mạng.';
@@ -1293,29 +1300,51 @@ class PendingSubmission {
   }
 }
 
-/// Giữ mã và nội dung cập nhật đến khi nhận đúng xác nhận từ máy chủ.
+/// Ghi lý do cho một bước của phiếu: giải phóng hàng giữ, chuyển bước may hoặc
+/// hủy phiếu chuyển kho. Giữ mã và nội dung đến khi nhận đúng xác nhận từ máy chủ.
 class OrderEventDialog extends StatefulWidget {
   const OrderEventDialog({
     super.key,
     required this.client,
+    required this.operation,
     required this.documentId,
     required this.title,
     this.nextStatus,
     this.initialNote = '',
+    this.details,
   });
   final OpsClient client;
+  final WebOperation operation;
   final String documentId, title, initialNote;
+
+  /// Bước may tiếp theo, chỉ dùng cho [WebOperation.advance].
   final int? nextStatus;
+
+  /// Nội dung phiếu cần đọc lại trước khi xác nhận.
+  final Widget? details;
   @override
   State<OrderEventDialog> createState() => _OrderEventDialogState();
 }
 
 class _OrderEventDialogState extends State<OrderEventDialog> {
-  bool get releasing => widget.nextStatus == null;
+  late final (String confirm, String retry, String label, String missing) text =
+      switch (widget.operation) {
+        WebOperation.release => (
+          'Giải phóng hàng',
+          'Thử giải phóng lại',
+          'Lý do (khách không lấy, nhập nhầm...)',
+          'Nhập lý do giải phóng.',
+        ),
+        WebOperation.cancelTransfer => (
+          'Hủy phiếu',
+          'Thử hủy lại',
+          'Lý do hủy (nhầm nơi, nhầm size)',
+          'Nhập lý do hủy phiếu.',
+        ),
+        _ => ('Cập nhật', 'Thử cập nhật lại', 'Ghi chú', ''),
+      };
   late final note = TextEditingController(text: widget.initialNote);
-  late final submission = PendingSubmission(
-    releasing ? WebOperation.release : WebOperation.advance,
-  );
+  late final submission = PendingSubmission(widget.operation);
   final requestId = const Uuid().v7();
   bool busy = false;
   String error = '';
@@ -1329,8 +1358,8 @@ class _OrderEventDialogState extends State<OrderEventDialog> {
   Future<void> save() async {
     if (busy) return;
     final reason = note.text.trim();
-    if (releasing && reason.isEmpty) {
-      setState(() => error = 'Nhập lý do giải phóng.');
+    if (reason.isEmpty && text.$4.isNotEmpty) {
+      setState(() => error = text.$4);
       return;
     }
     setState(() {
@@ -1339,15 +1368,17 @@ class _OrderEventDialogState extends State<OrderEventDialog> {
     });
     try {
       await submission.post(widget.client, {
-        if (releasing) ...{
+        if (widget.operation == WebOperation.release) ...{
           'action': 'release',
           'id': widget.documentId,
           'request_id': requestId,
         } else ...{
-          'action': 'advance',
+          'action': widget.operation == WebOperation.advance
+              ? 'advance'
+              : 'cancel',
           'document_id': widget.documentId,
           'id': requestId,
-          'next_status': widget.nextStatus,
+          'next_status': ?widget.nextStatus,
         },
         'reason': reason.isEmpty ? widget.initialNote : reason,
       });
@@ -1370,7 +1401,7 @@ class _OrderEventDialogState extends State<OrderEventDialog> {
     error: error,
     unconfirmed: submission.pending,
     retry: submission.conflict ? null : save,
-    retryLabel: releasing ? 'Thử giải phóng lại' : 'Thử cập nhật lại',
+    retryLabel: text.$2,
     actions: [
       TextButton(
         onPressed: busy
@@ -1379,18 +1410,23 @@ class _OrderEventDialogState extends State<OrderEventDialog> {
         child: const Text('Quay lại'),
       ),
       FilledButton(
-        onPressed: busy ? null : save,
-        child: Text(releasing ? 'Giải phóng hàng' : 'Cập nhật'),
+        style: widget.operation == WebOperation.cancelTransfer
+            ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
+            : null,
+        onPressed: busy || submission.stale ? null : save,
+        child: Text(text.$1),
       ),
     ],
-    child: TextField(
-      controller: note,
-      maxLength: 200,
-      decoration: InputDecoration(
-        labelText: releasing
-            ? 'Lý do (khách không lấy, nhập nhầm...)'
-            : 'Ghi chú',
-      ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ?widget.details,
+        TextField(
+          controller: note,
+          maxLength: 200,
+          decoration: InputDecoration(labelText: text.$3),
+        ),
+      ],
     ),
   );
 }
@@ -1486,6 +1522,17 @@ class OpsDialog extends StatelessWidget {
     ),
   );
 }
+
+/// Tên các lần thay đổi tồn trong thẻ kho và tệp Excel sổ kho.
+const stockMovementNames = {
+  'receipt': 'Nhập hàng',
+  'adjustment': 'Điều chỉnh',
+  'sale': 'Bán hàng',
+  'return': 'Khách trả',
+  'transfer_out': 'Chuyển đi',
+  'transfer_in': 'Nhận chuyển',
+  'reversal': 'Hủy chuyển',
+};
 
 /// Thông báo nhỏ dưới đáy màn hình sau khi một thao tác thành công.
 void toast(BuildContext context, String message) {

@@ -98,6 +98,7 @@ class Slip {
     this.remarks = const [],
     this.signatures = const [],
     this.forCustomer = false,
+    this.cancelled = false,
   });
   final String title, code;
   final List<String> info, remarks, signatures;
@@ -109,6 +110,9 @@ class Slip {
 
   /// Phiếu giao cho khách thì in thêm lời nhắn cuối phiếu.
   final bool forCustomer;
+
+  /// Phiếu không còn hiệu lực, in chữ đỏ dưới tên phiếu.
+  final bool cancelled;
 
   String get name => code.isEmpty ? title : DocumentRef(code).title;
 }
@@ -128,6 +132,13 @@ Future<Uint8List> buildSlip(Slip slip, SlipStore store) async {
             style: bold.copyWith(fontSize: 14),
           ),
         ),
+        if (slip.cancelled)
+          pw.Center(
+            child: pw.Text(
+              'ĐÃ HỦY',
+              style: bold.copyWith(color: PdfColors.red800),
+            ),
+          ),
         if (slip.code.isNotEmpty)
           pw.Center(
             child: pw.Text(
@@ -257,6 +268,7 @@ Slip reservationSlip(Map<String, Object?> data) {
 }
 
 /// Phiếu chuyển kho để giao kèm hàng. Chưa nhận thì để trống cột đếm.
+/// [cancelled] là ngày, người và lý do hủy, để trống khi phiếu còn hiệu lực.
 Slip transferSlip({
   required String code,
   required Object? at,
@@ -265,14 +277,17 @@ Slip transferSlip({
   String notes = '',
   required List<Map<String, Object?>> items,
   Map<String, int>? received,
+  String cancelled = '',
 }) => Slip(
   title: 'PHIẾU CHUYỂN KHO',
   code: code,
+  cancelled: cancelled.isNotEmpty,
   info: [
     'Thời gian: ${dayText(at)}',
     'Nơi gửi: $from',
     'Nơi nhận: $to',
     if (notes.isNotEmpty) 'Lý do: $notes',
+    if (cancelled.isNotEmpty) cancelled,
   ],
   tables: [
     SlipTable(

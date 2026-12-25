@@ -185,15 +185,6 @@ class _WebStockPageState extends State<WebStockPage>
   }
 }
 
-const _movements = {
-  'receipt': 'Nhập hàng',
-  'adjustment': 'Điều chỉnh',
-  'sale': 'Bán hàng',
-  'return': 'Khách trả',
-  'transfer_out': 'Chuyển đi',
-  'transfer_in': 'Nhận chuyển',
-};
-
 /// Thẻ kho của một size: từng lần nhập, bán, trả, chuyển và số tồn sau đó.
 class _StockCardDialog extends StatefulWidget {
   const _StockCardDialog({required this.client, required this.row});
@@ -298,7 +289,7 @@ class _StockCardDialogState extends State<_StockCardDialog> {
                 rows: [
                   for (final r in rows)
                     [
-                      _movements[r['kind']] ?? 'Khác',
+                      stockMovementNames[r['kind']] ?? 'Khác',
                       '${intOf(r['quantity']) > 0 ? '+' : ''}${intOf(r['quantity'])}',
                       '${intOf(r['balance'])}',
                       dayText(r['created_at']),

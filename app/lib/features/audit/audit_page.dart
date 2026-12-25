@@ -74,6 +74,7 @@ const actionLabels = {
   'TRANSFER_DISPATCH': 'Gửi hàng chuyển kho',
   'TRANSFER_DISPATCH_SYNC': 'Tiếp nhận lần gửi hàng chuyển kho',
   'TRANSFER_SYNC': 'Tiếp nhận phiếu chuyển kho',
+  'TRANSFER_CANCEL': 'Hủy phiếu chuyển kho',
   'ATTENDANCE_MARK': 'Chấm công',
   'ATTENDANCE_SYNC': 'Tiếp nhận chấm công',
   'ATTENDANCE_REJECT': 'Từ chối chấm công trong kỳ đã chốt',

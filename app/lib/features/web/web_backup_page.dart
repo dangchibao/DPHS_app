@@ -43,6 +43,16 @@ const _labels = {
   'display_name': 'Người làm',
 };
 
+/// Cột Loại trong tệp Excel ghi tên gọi thay cho mã lưu trong dữ liệu.
+const _kinds = {
+  ...stockMovementNames,
+  'parent': 'Phụ huynh',
+  'school': 'Trường học',
+  'dealer': 'Đại lý',
+  'exchange': 'Đổi hàng',
+  'tailoring': 'May riêng',
+};
+
 const _moneyKeys = {
   'debt',
   'cost',
@@ -137,6 +147,8 @@ class _WebBackupPageState extends State<WebBackupPage> {
               for (final k in keys)
                 r[k] is num && k == 'cancelled'
                     ? (r[k] == 1 ? 'Có' : '')
+                    : k == 'kind'
+                    ? _kinds[r[k]] ?? r[k]
                     : r[k],
             ],
         ],

@@ -9,9 +9,11 @@ import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
 import 'web_slips.dart';
 
-/// Số thực nhận theo từng size, `null` khi bên nhận chưa xác nhận.
+bool _cancelled(Map<String, Object?> row) => row['cancelled'] == 1;
+
+/// Số thực nhận theo từng size, `null` khi bên nhận chưa xác nhận hoặc phiếu đã hủy.
 Map<String, int>? _received(Map<String, Object?> row) =>
-    row['received_counts'] == null
+    row['received_counts'] == null || _cancelled(row)
     ? null
     : {
         for (final c in slipItems(row['received_counts']))
@@ -21,8 +23,12 @@ Map<String, int>? _received(Map<String, Object?> row) =>
 String _itemText(Map<String, Object?> i) =>
     '${i['name']} · ${i['size']}/${i['color']}';
 
-/// Chuyển kho: gửi hàng từ quầy trình duyệt sang máy/quầy cửa hàng khác và
-/// nhận hàng được gửi tới quầy (có đối chiếu số thực nhận).
+/// Ngày, người và lý do hủy của một phiếu đã gửi.
+String _cancelText(Map<String, Object?> row) =>
+    'Đã hủy ${dayText(row['received_at'])} · ${row['receiver_name']}: ${row['receipt_reason']}';
+
+/// Chuyển kho: gửi hàng từ quầy trình duyệt sang máy/quầy cửa hàng khác, nhận
+/// hàng được gửi tới quầy (có đối chiếu số thực nhận) và hủy phiếu gửi nhầm.
 class WebTransfersPage extends StatefulWidget {
   const WebTransfersPage({super.key, required this.api});
   final CloudApi api;
@@ -109,6 +115,42 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
     }
   }
 
+  Future<void> cancel(Map<String, Object?> row) async {
+    final meta = documentMetadata(row), items = slipItems(row['items_json']);
+    final done = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => OrderEventDialog(
+        client: client,
+        operation: WebOperation.cancelTransfer,
+        documentId: '${row['id']}',
+        title: 'Hủy phiếu chuyển ${DocumentRef(row['code']).number}',
+        details: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            KeyValue(
+              'Nơi nhận',
+              '${meta['target_store_code']} / ${meta['target_device_code']}',
+            ),
+            for (final i in items)
+              KeyValue(_itemText(i), 'cộng lại ${i['quantity']}'),
+            const SizedBox(height: 8),
+            const InlineMessage(
+              'Chỉ hủy khi hàng còn ở cửa hàng mình hoặc đã mang về. Hủy xong, nơi nhận không nhận được phiếu này nữa.',
+              tone: Tone.warning,
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || done == false) return;
+    if (done == true) {
+      toast(context, 'Đã hủy phiếu chuyển. Hàng đã cộng lại vào quầy.');
+    }
+    await load(sent: sentPage, inbox: inboxPage);
+  }
+
   /// Phiếu giao kèm hàng. Bên nhận chưa xác nhận thì cột số nhận để trống.
   Future<void> printSlip(Map<String, Object?> d) async {
     if (busy) return;
@@ -129,6 +171,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
           notes: '${meta['notes'] ?? ''}',
           items: slipItems(d['items_json']),
           received: _received(d),
+          cancelled: _cancelled(d) ? _cancelText(d) : '',
         ),
       );
     } catch (e) {
@@ -148,7 +191,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
       children: [
         PageHeader(
           title: 'Chuyển kho',
-          subtitle: 'Gửi hàng từ quầy trình duyệt sang cửa hàng khác và nhận hàng gửi tới quầy.',
+          subtitle: 'Gửi hàng từ quầy trình duyệt sang cửa hàng khác và nhận hàng gửi tới quầy. Gửi nhầm thì hủy được khi nơi nhận chưa xác nhận.',
           actions: [
             FilledButton.icon(
               onPressed: busy || targets.isEmpty ? null : send,
@@ -220,26 +263,13 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
                     icon: Icons.local_shipping_outlined,
                     title: 'Chưa gửi phiếu nào',
                   )
-                : AppTable(
-                    columns: const [
-                      'Phiếu',
-                      'Tình trạng',
-                      'Ngày',
-                      'Nơi nhận',
-                      'Hàng',
+                : Column(
+                    children: [
+                      for (var i = 0; i < outgoing.length; i++) ...[
+                        if (i > 0) const Divider(height: 1),
+                        _sentRow(outgoing[i]),
+                      ],
                     ],
-                    rows: [for (final d in outgoing) _outRow(d)],
-                    onRowTap: (i) => printSlip(outgoing[i]),
-                    badge: (c, v) => c == 1
-                        ? StatusPill(
-                            v,
-                            tone: v == 'Đã nhận đủ'
-                                ? Tone.success
-                                : v == 'Chờ nhận' || v == 'Nhận thiếu'
-                                ? Tone.warning
-                                : Tone.neutral,
-                          )
-                        : Text(v),
                   ),
           ),
         ],
@@ -247,40 +277,65 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
     );
   }
 
-  List<String> _outRow(Map<String, Object?> d) {
-    final meta = documentMetadata(d);
+  Widget _sentRow(Map<String, Object?> d) {
+    final ref = DocumentRef(d['code']), meta = documentMetadata(d);
     final sent = slipItems(d['items_json']);
-    final got = _received(d);
+    final got = _received(d), canCancel = d['can_cancel'] == 1;
+    final waiting = d['dispatched'] == 1;
     final short =
         got != null &&
         sent.any(
           (i) => (got['${i['variant_id']}'] ?? 0) != intOf(i['quantity']),
         );
-    return [
-      DocumentRef(d['code']).title,
-      got != null
-          ? (short ? 'Nhận thiếu' : 'Đã nhận đủ')
-          : d['dispatched'] == 1
-          ? 'Chờ nhận'
-          : 'Chưa gửi',
-      [
-        dayText(d['issued_at']),
-        if (DocumentRef(d['code']).recognized) DocumentRef(d['code']).location,
-      ].join('\n'),
-      '${meta['target_store_code']}\n${meta['target_device_code']}',
-      [
-        for (final i in sent)
-          if (got == null)
-            '${_itemText(i)}\u00a0×${i['quantity']}'
-          else
-            '${_itemText(i)} · ${_receiptText(intOf(i['quantity']), got['${i['variant_id']}'] ?? 0)}',
-        if (got != null)
+    final (state, tone) = _cancelled(d)
+        ? ('Đã hủy', Tone.neutral)
+        : got == null
+        ? (waiting ? 'Chờ nhận' : 'Chưa gửi', Tone.warning)
+        : short
+        ? ('Nhận thiếu', Tone.warning)
+        : ('Đã nhận đủ', Tone.success);
+    return OperationRow(
+      onTap: () => printSlip(d),
+      title: Text(
+        '${ref.title} · tới ${meta['target_store_code']} / ${meta['target_device_code']}',
+      ),
+      subtitle: Text(
+        [
+          for (final i in sent)
+            if (got == null)
+              '${_itemText(i)}\u00a0×${i['quantity']}'
+            else
+              '${_itemText(i)} · ${_receiptText(intOf(i['quantity']), got['${i['variant_id']}'] ?? 0)}',
           [
-            d['receiver_name'],
-            d['receipt_reason'],
-          ].whereType<String>().join(' · '),
-      ].join('\n'),
-    ];
+            'Gửi lúc ${dayText(d['issued_at'])}',
+            if (ref.recognized) ref.location,
+            if ('${meta['notes'] ?? ''}'.isNotEmpty) meta['notes'],
+          ].join(' · '),
+          if (_cancelled(d))
+            _cancelText(d)
+          else if (got != null)
+            [
+              d['receiver_name'],
+              d['receipt_reason'],
+            ].whereType<String>().join(' · ')
+          else if (!waiting && canCancel)
+            'Phiếu chưa tới nơi nhận vì lúc gửi bị gián đoạn. Hủy phiếu này rồi lập lại.',
+        ].join('\n'),
+      ),
+      trailing: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          StatusPill(state, tone: tone),
+          if (canCancel)
+            OutlinedButton(
+              onPressed: busy ? null : () => cancel(d),
+              child: const Text('Hủy phiếu'),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -391,11 +446,13 @@ class _SendDialogState extends State<_SendDialog> {
     error: error,
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy
+            ? null
+            : () => Navigator.pop(context, submission.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(
-        onPressed: busy || scanning ? null : save,
+        onPressed: busy || scanning || submission.stale ? null : save,
         child: const Text('Xác nhận chuyển kho'),
       ),
     ],
@@ -581,11 +638,13 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
     error: error,
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy
+            ? null
+            : () => Navigator.pop(context, submission.closed),
         child: const Text('Đóng'),
       ),
       FilledButton(
-        onPressed: busy ? null : save,
+        onPressed: busy || submission.stale ? null : save,
         child: const Text('Xác nhận số thực nhận'),
       ),
     ],

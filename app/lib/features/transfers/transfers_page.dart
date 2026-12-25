@@ -174,7 +174,10 @@ class _TransfersPageState extends State<TransfersPage> {
                       builder: (_) {
                         final meta =
                             jsonDecode(d['metadata_json'] as String) as Map;
-                        final state = d['receipt_code'] != null
+                        final cancelled = d['cancelled'] == 1;
+                        final state = cancelled
+                            ? 'Đã hủy'
+                            : d['receipt_code'] != null
                             ? 'Đã nhận'
                             : d['dispatched'] == 1
                             ? 'Đang chuyển'
@@ -195,13 +198,20 @@ class _TransfersPageState extends State<TransfersPage> {
                                 Text(
                                   'Đến ${meta['target_store_code']} · máy ${meta['target_device_code']} · ${_date(d['issued_at'])}',
                                 ),
-                                _counts(d),
+                                _counts({
+                                  ...d,
+                                  if (cancelled) 'received_counts': null,
+                                }),
                                 DocumentAuditButton(
                                   service: widget.service,
                                   documentId: d['id'] as String,
                                 ),
                                 Text(meta['notes'] as String? ?? ''),
-                                if (d['receipt_code'] != null)
+                                if (cancelled)
+                                  Text(
+                                    'Hủy trên Web ${_date(d['received_at'])} · ${d['receiver_name']} · ${d['receipt_reason']}',
+                                  )
+                                else if (d['receipt_code'] != null)
                                   Text(
                                     'Biên nhận ${d['receipt_code']} · ${d['receiver_name']} · ${d['receipt_reason']}',
                                   ),

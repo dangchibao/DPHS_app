@@ -396,7 +396,12 @@ void main() {
                 'dataset': body['dataset'],
                 'truncated': true,
                 'rows': [
-                  {'name': '=Tên QA', 'phone': '001234', 'debt': 125000},
+                  {
+                    'name': '=Tên QA',
+                    'phone': '001234',
+                    'debt': 125000,
+                    'kind': 'reversal',
+                  },
                 ],
               },
       );
@@ -420,6 +425,8 @@ void main() {
       expect(xml, contains('001234'));
       expect(xml, contains('125000'));
       expect(xml, contains('=Tên QA'));
+      expect(xml, contains('Hủy chuyển'));
+      expect(xml, isNot(contains('reversal')));
       expect(xml, isNot(contains('<f>')));
       expect(find.textContaining('Vẫn còn dữ liệu chưa xuất'), findsOneWidget);
     },

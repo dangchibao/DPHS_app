@@ -318,6 +318,7 @@ class _TailorDetailState extends State<_TailorDetail> {
       barrierDismissible: false,
       builder: (_) => OrderEventDialog(
         client: widget.client,
+        operation: WebOperation.advance,
         documentId: widget.id,
         nextStatus: next,
         title: 'Chuyển sang: ${_steps[next]}',

@@ -60,6 +60,7 @@ class _WebReservationsPageState extends State<WebReservationsPage>
       barrierDismissible: false,
       builder: (_) => OrderEventDialog(
         client: client,
+        operation: WebOperation.release,
         documentId: '${row['id']}',
         title: 'Giải phóng · ${DocumentRef(row['code']).summary}',
       ),
