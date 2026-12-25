@@ -26,7 +26,7 @@ Ngày 25/12/2026, schema 30. [Mở Web trên máy kiểm thử](web-main-2026122
 
 - Cập nhật API trước giao diện. Không đổi schema hoặc khóa phiên.
 - Kiểm kê chỉ tính hàng tại quầy Web, gồm cả hàng đang giữ cho khách. Hàng nằm ở máy khác được ghi chú ở từng dòng. Muốn đếm ít hơn số đang giữ thì giải phóng phiếu giữ trước.
-- Hủy đơn may chưa có trên Web. Việc này liên quan tiền cọc, nợ và hàng đã trừ kho nên cần chốt cách xử lý trước khi làm.
+- Hủy đơn may có từ [Web 0.7.8](web-tailoring-cancel-20261225.md).
 
 ## Kiểm thử
 

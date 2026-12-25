@@ -13,6 +13,8 @@ $site = Join-Path $qa 'site'
 $pidFile = Join-Path $qa 'pids.json'
 $apiOrigin = 'http://localhost:8787'
 $webOrigin = 'http://localhost:8080'
+# Mỗi tệp migration là một bản dữ liệu, bản mới nhất bằng số tệp.
+$schema = @(Get-ChildItem -LiteralPath (Join-Path $api 'migrations') -Filter '*.sql').Count
 
 # Không dừng theo tên workerd, cổng hoặc một PID đã được Windows dùng lại.
 function Get-QaProcess([string]$role) {
@@ -54,7 +56,7 @@ function Wait-Http($url) {
   for ($i = 0; $i -lt 40; $i++) {
     try {
       $response = Invoke-RestMethod -Uri $url -TimeoutSec 5
-      if ($response.ok -eq $true -and $response.schemaVersion -eq 30) { return }
+      if ($response.ok -eq $true -and $response.schemaVersion -eq $schema) { return }
       throw 'Phản hồi kiểm tra máy chủ không đúng.'
     } catch {
       Start-Sleep -Seconds 1
@@ -65,6 +67,24 @@ function Wait-Http($url) {
 function Invoke-Npx([string[]]$arguments, [string]$cwd) {
   Push-Location $cwd
   try { & npx.cmd --no-install @arguments; if ($LASTEXITCODE) { throw "Lệnh thất bại: $($arguments -join ' ')" } } finally { Pop-Location }
+}
+# Bộ dữ liệu QA từ bản trước: lưu lại một bản rồi mới chạy các migration còn
+# thiếu. API đang mở vẫn chạy, không cần dừng.
+function Update-QaDatabase {
+  $tool = Join-Path $api 'scripts/qa-local-db.mjs'
+  $current = & node $tool version $persist
+  if ($LASTEXITCODE) { throw 'Không đọc được bản dữ liệu QA.' }
+  if ([int]$current -eq $schema) { return }
+  if ([int]$current -gt $schema) { throw "Dữ liệu QA thuộc bản mới hơn ($current). Cập nhật mã nguồn trước." }
+  $backup = Join-Path $repoRoot ('artifacts/qa-web-backup/{0}-schema{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $current)
+  $saved = & node $tool backup $persist $backup
+  if ($LASTEXITCODE) { throw 'Chưa lưu được dữ liệu QA cũ nên chưa nâng cấp.' }
+  Write-Output "Đã lưu dữ liệu QA cũ: $saved"
+  $ci = $env:CI
+  try {
+    $env:CI = 'true'   # Wrangler không dừng lại hỏi
+    Invoke-Npx @('wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', $persist) $api
+  } finally { $env:CI = $ci }
 }
 
 $env:WRANGLER_SEND_METRICS = 'false'
@@ -106,7 +126,7 @@ if (!(Test-Path -LiteralPath $accountFile)) {
   & node (Join-Path $api 'scripts/seed-qa-local.mjs') sql $qa
   if ($LASTEXITCODE) { throw 'Không tạo được tài khoản QA.' }
   Invoke-Npx @('wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', $persist, '--file', (Join-Path $qa 'base.sql')) $api
-}
+} else { Update-QaDatabase }
 
 if (!$running['api']) {
   $wrangler = Join-Path $api 'node_modules/wrangler/bin/wrangler.js'
