@@ -101,7 +101,7 @@ export async function webSizes(
   const [rules, products] = await db.batch<Record<string, unknown>>([
     db
       .prepare(
-        "SELECT r.id,r.name,r.product_id,p.name product_name,r.config_json,r.active,r.updated_at FROM size_rules r LEFT JOIN products p ON p.id=r.product_id WHERE r.store_id=? ORDER BY r.active DESC,r.name",
+        "SELECT r.id,r.name,r.product_id,p.name product_name,r.config_json,r.active,r.updated_at,r.lww_key FROM size_rules r LEFT JOIN products p ON p.id=r.product_id WHERE r.store_id=? ORDER BY r.active DESC,r.name",
       )
       .bind(actor.store_id),
     db.prepare("SELECT id,name FROM products WHERE active=1 ORDER BY name"),

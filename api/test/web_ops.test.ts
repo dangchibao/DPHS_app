@@ -817,8 +817,22 @@ it("Gửi lại hồ sơ khách trả về đúng mã đã lưu, từ chối đ�
     const first = await save(req);
     expect(first.request_id).toBe(req.request_id);
     expect(await save(req)).toMatchObject({ id: first.id, repeated: true });
-    const edit = { ...req, request_id: uid(222), id: first.id, phone: "0908" };
+    const listed = await json(await webCustomers(f.db, f.a, base));
+    const base_lww = listed.rows.find(
+      (r: { id: string }) => r.id === first.id,
+    ).lww_key;
+    expect(base_lww).toBeTruthy();
+    const edit = {
+      ...req,
+      request_id: uid(222),
+      id: first.id,
+      phone: "0908",
+      base_lww,
+    };
     await save(edit);
+    await expect(
+      save({ ...edit, request_id: uid(223), phone: "2222" }),
+    ).rejects.toMatchObject({ code: "STALE_EDIT" });
     expect(await save(req)).toMatchObject({ id: first.id, repeated: true });
     expect(await save(edit)).toMatchObject({ id: first.id, repeated: true });
     expect(

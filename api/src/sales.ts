@@ -11,6 +11,34 @@ import {
   promotionDiscount,
 } from "./commercial";
 
+/** Giới hạn giảm tay của thu ngân, theo phần trăm tiền hàng (mặc định 10%). */
+export async function checkCashierDiscount(
+  db: D1Database,
+  actor: Actor,
+  discount: bigint,
+  amount: number,
+): Promise<void> {
+  if (actor.role !== "cashier" && actor.issued_role !== "cashier") return;
+  if (discount <= 0n) return;
+  const setting = await db
+    .prepare(
+      "SELECT value FROM store_settings WHERE store_id=? AND key='cashier_discount_percent'",
+    )
+    .bind(actor.store_id)
+    .first<{ value: string }>();
+  // Tính theo phần vạn để nhận cả mức lẻ như 7,5%.
+  const percent = Number(setting?.value ?? 10);
+  const limit = Number.isFinite(percent)
+    ? Math.round(Math.min(Math.max(percent, 0), 100) * 100)
+    : 0;
+  if (discount * 10000n > BigInt(amount) * BigInt(limit))
+    throw new ApiError(
+      403,
+      `Giảm giá vượt quyền thu ngân (tối đa ${String(limit / 100).replace(".", ",")}% tiền hàng).`,
+      "DISCOUNT_LIMIT",
+    );
+}
+
 export async function validateSales(
   db: D1Database,
   actor: Actor,
@@ -254,17 +282,7 @@ export async function validateSales(
       money(context.regular_subtotal) !== pricing.regularSubtotal
     )
       throw new ApiError(400, "Giá lẻ snapshot không khớp.");
-    if (actor.role === "cashier" || actor.issued_role === "cashier") {
-      const setting = await db
-        .prepare(
-          "SELECT value FROM store_settings WHERE store_id=? AND key='cashier_discount_percent'",
-        )
-        .bind(actor.store_id)
-        .first<{ value: string }>();
-      const percent = Number(setting?.value ?? 10);
-      if (manualDiscount * 100n > BigInt(pricing.amount) * BigInt(percent))
-        throw new ApiError(403, "Giảm giá vượt quyền thu ngân.");
-    }
+    await checkCashierDiscount(db, actor, manualDiscount, pricing.amount);
     const movements = records
       .filter((r) => r.table === "stock_movements" && r.row.document_id === id)
       .map((r) => r.row);

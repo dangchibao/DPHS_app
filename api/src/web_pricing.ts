@@ -100,7 +100,7 @@ export async function webPricing(
   const [rules, schools] = await db.batch<Record<string, unknown>>([
     db
       .prepare(
-        "SELECT id,name,kind,config_json,active,updated_at FROM commercial_rules WHERE store_id=? ORDER BY active DESC,kind,name",
+        "SELECT id,name,kind,config_json,active,updated_at,lww_key FROM commercial_rules WHERE store_id=? ORDER BY active DESC,kind,name",
       )
       .bind(actor.store_id),
     db

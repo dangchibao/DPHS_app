@@ -21,7 +21,8 @@ export async function auditStatement(
     | "combo"
     | "commercial_rule"
     | "size_rule"
-    | "tailoring_rule",
+    | "tailoring_rule"
+    | "customer",
 ): Promise<D1PreparedStatement> {
   changes = redactAuditChanges(changes, action);
   const previousLog = await db

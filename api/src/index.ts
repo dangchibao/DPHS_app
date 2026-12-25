@@ -14,6 +14,7 @@ import { webReturns } from "./web_returns";
 import { webReservations, webTailoring } from "./web_orders";
 import { webCombos } from "./web_commerce";
 import { webAttendance } from "./web_attendance";
+import { webShift } from "./web_shift";
 import { webBackup } from "./web_backup";
 import { webPricing } from "./web_pricing";
 import { webSizes } from "./web_sizes";
@@ -160,18 +161,59 @@ export default {
           { status: 409, headers },
         );
       if (
-        /RECEIVABLE_OVERPAYMENT|PRICE_VERSION_CONFLICT|COMBO_VERSION_CONFLICT|ATTENDANCE_PERIOD_LOCKED/.test(
+        /RECEIVABLE_OVERPAYMENT|PRICE_VERSION_CONFLICT|COMBO_VERSION_CONFLICT|COMMERCIAL_VERSION_CONFLICT|TAILORING_VERSION_CONFLICT|ATTENDANCE_PERIOD_LOCKED/.test(
           message,
         )
       )
         return Response.json(
           {
             error:
-              "Công nợ hoặc phiên bản giá cần đối soát. Dữ liệu vẫn được giữ trên thiết bị.",
+              "Công nợ, giá hoặc kỳ công vừa thay đổi ở nơi khác. Tải lại và đối chiếu trước khi thử lại.",
             code: "BUSINESS_CONFLICT",
           },
           { status: 409, headers },
         );
+      // Hai quầy cùng xử lý một phiếu: trigger đã hủy trọn lô của bên đến sau.
+      const changed = [
+        [
+          /UNIQUE constraint failed: product_variants\.sku/,
+          "DATA_CONFLICT",
+          "Mã hàng (SKU) này đã dùng cho mặt hàng khác.",
+        ],
+        [
+          /UNIQUE constraint failed: product_variants\.barcode/,
+          "DATA_CONFLICT",
+          "Mã vạch này đã dùng cho mặt hàng khác.",
+        ],
+        [
+          /UNIQUE constraint failed: product_variants\.product_id/,
+          "DATA_CONFLICT",
+          "Sản phẩm này đã có đúng size, màu và đơn vị đó.",
+        ],
+        [
+          /RETURN_QUANTITY_CONFLICT|RETURN_REFERENCE_CONFLICT|RETURN_CREDIT_REFERENCE/,
+          "RETURN_CHANGED",
+          "Hóa đơn này vừa được đổi/trả hoặc thu nợ ở quầy khác. Mở lại hóa đơn để xem số hàng còn trả được.",
+        ],
+        [
+          /TAILOR_STEP_ORDER|TAILOR_DOCUMENT_REQUIRED|UNIQUE constraint failed: document_events\./,
+          "DOCUMENT_CHANGED",
+          "Trạng thái phiếu vừa được cập nhật ở quầy khác. Mở lại phiếu để kiểm tra.",
+        ],
+        [
+          /RESERVATION_(?:REFERENCE|RELEASE_REFERENCE|CONSUME_REFERENCE|INCOMPLETE)|UNIQUE constraint failed: reservation_events\./,
+          "DOCUMENT_CHANGED",
+          "Phiếu giữ hàng vừa được giao hoặc giải phóng ở quầy khác. Mở lại phiếu để kiểm tra.",
+        ],
+        [
+          /TRANSFER_REFERENCE|TRANSFER_STOCK|UNIQUE constraint failed: transfer_receipts\./,
+          "DOCUMENT_CHANGED",
+          "Phiếu chuyển kho vừa thay đổi. Tải lại danh sách để kiểm tra.",
+        ],
+      ] as const;
+      for (const [pattern, code, error] of changed)
+        if (pattern.test(message))
+          return Response.json({ error, code }, { status: 409, headers });
       if (/VARIANT_PRODUCT_CONFLICT/.test(message))
         return Response.json(
           {
@@ -187,7 +229,7 @@ export default {
         return Response.json(
           {
             error:
-              "Mã trùng hoặc dữ liệu liên quan cần đối soát trước khi đồng bộ.",
+              "Dữ liệu bị trùng mã hoặc vừa được ghi ở nơi khác. Tải lại và đối chiếu trước khi thử lại.",
             code: "DATA_CONFLICT",
           },
           { status: 409, headers },
@@ -337,6 +379,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       url,
       request.method === "POST" ? await readBody() : undefined,
     );
+  if (url.pathname === "/web/shift" && request.method === "GET")
+    return webShift(env.DB, await authenticate(request, env), url);
   if (url.pathname === "/web/debts" && ["GET", "POST"].includes(request.method))
     return webDebts(
       env.DB,

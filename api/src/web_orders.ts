@@ -6,6 +6,7 @@ import {
   counterActor,
   id as safeId,
   documentSearch,
+  knownCustomer,
   pageOffset,
   resultPage,
   foldName,
@@ -14,6 +15,7 @@ import {
   nextCode,
   requireWeb,
   reservedQuantity,
+  retryNumber,
   submit,
   uuidv7,
 } from "./web_ops";
@@ -123,6 +125,8 @@ async function resolveCustomer(
     return null;
   }
   if (phone.length > 40) throw new ApiError(400, "Số điện thoại quá dài.");
+  const known = await knownCustomer(db, actor, name, phone);
+  if (known) return known;
   const created = uuidv7();
   records.push({
     table: "customers",
@@ -141,12 +145,21 @@ async function resolveCustomer(
 
 // ------------------------------------------------------------ giữ hàng
 
-export async function webReservations(
+export function webReservations(
   db: D1Database,
   webActor: Actor,
   url: URL,
   body?: Record<string, unknown>,
-) {
+): Promise<Response> {
+  return retryNumber(null, () => reservations(db, webActor, url, body));
+}
+
+async function reservations(
+  db: D1Database,
+  webActor: Actor,
+  url: URL,
+  body?: Record<string, unknown>,
+): Promise<Response> {
   checkPermission(webActor.role, "reserve", webActor.issued_role);
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
@@ -529,7 +542,10 @@ export async function webTailoring(
       status: next,
     });
   }
-  if (body) return createTailoring(db, webActor, actor, body, nowIso);
+  if (body)
+    return retryNumber("TAILORING_CONFLICT", () =>
+      createTailoring(db, webActor, actor, body),
+    );
   const documentId = url.searchParams.get("id");
   if (documentId) {
     const order = await db
@@ -625,8 +641,8 @@ async function createTailoring(
   webActor: Actor,
   actor: Actor,
   body: Record<string, unknown>,
-  nowIso: string,
 ) {
+  const nowIso = new Date().toISOString();
   checkPermission(webActor.role, "sell", webActor.issued_role);
   const documentId = safeId(body.id, "Mã đơn may");
   const requestHash = await orderRequestHash(webActor, body);

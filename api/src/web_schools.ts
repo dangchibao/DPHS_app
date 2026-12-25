@@ -29,13 +29,15 @@ async function derivedId(seed: string): Promise<string> {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/** Thời điểm cập nhật luôn lớn hơn bản trước để LWW chọn đúng bản mới. */
-function stamp(previous: unknown): string {
-  const now = Date.now(),
-    before = typeof previous === "string" ? Date.parse(previous) : NaN;
-  return new Date(
-    Number.isFinite(before) && before >= now ? before + 1 : now,
-  ).toISOString();
+/** Thời điểm cập nhật luôn lớn hơn bản trước để LWW chọn đúng bản mới. Trường
+ * và học sinh lưu cùng hồ sơ khách, nên phải lớn hơn bản mới nhất của cả hai. */
+function stamp(...previous: unknown[]): string {
+  let next = Date.now();
+  for (const version of previous) {
+    const before = Date.parse(String(version ?? "").split("|")[0]);
+    if (Number.isFinite(before) && before >= next) next = before + 1;
+  }
+  return new Date(next).toISOString();
 }
 
 function flag(value: unknown): 0 | 1 {
@@ -78,7 +80,7 @@ export async function webSchools(
   const [schools, classes, students] = await db.batch<Record<string, unknown>>([
     db
       .prepare(
-        `SELECT s.id,s.name,s.level,s.active,s.customer_id,c.phone,
+        `SELECT s.id,s.name,s.level,s.active,s.customer_id,c.phone,s.lww_key,c.lww_key customer_lww,
         COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=s.store_id AND r.customer_id=s.customer_id),0) debt,
         (SELECT COUNT(*) FROM school_classes cl WHERE cl.store_id=s.store_id AND cl.school_id=s.id AND cl.active=1) class_count
         FROM schools s JOIN customers c ON c.id=s.customer_id AND c.store_id=s.store_id WHERE s.store_id=? ORDER BY s.active DESC,s.name`,
@@ -86,7 +88,7 @@ export async function webSchools(
       .bind(actor.store_id),
     db
       .prepare(
-        `SELECT cl.id,cl.school_id,cl.name,cl.academic_year,cl.active,s.name school_name,
+        `SELECT cl.id,cl.school_id,cl.name,cl.academic_year,cl.active,cl.lww_key,s.name school_name,
         (SELECT COUNT(*) FROM students st WHERE st.store_id=cl.store_id AND st.class_id=cl.id AND st.active=1) student_count
         FROM school_classes cl JOIN schools s ON s.id=cl.school_id AND s.store_id=cl.store_id
         WHERE cl.store_id=? ORDER BY cl.academic_year DESC,s.name,cl.name`,
@@ -94,7 +96,7 @@ export async function webSchools(
       .bind(actor.store_id),
     db
       .prepare(
-        `SELECT st.id,st.class_id,st.student_code,st.name,st.active,st.customer_id,c.name parent_name,c.phone,
+        `SELECT st.id,st.class_id,st.student_code,st.name,st.active,st.customer_id,c.name parent_name,c.phone,st.lww_key,c.lww_key customer_lww,
         cl.name class_name,cl.academic_year,s.id school_id,s.name school_name
         FROM students st JOIN school_classes cl ON cl.id=st.class_id AND cl.store_id=st.store_id
         JOIN schools s ON s.id=cl.school_id AND s.store_id=cl.store_id
@@ -174,15 +176,15 @@ async function save(
       .slice(0, 40);
     const existing = await db
       .prepare(
-        "SELECT s.customer_id,s.updated_at FROM schools s WHERE s.store_id=? AND s.id=?",
+        "SELECT s.customer_id,s.lww_key,c.lww_key customer_lww FROM schools s LEFT JOIN customers c ON c.store_id=s.store_id AND c.id=s.customer_id WHERE s.store_id=? AND s.id=?",
       )
       .bind(actor.store_id, schoolId)
-      .first<{ customer_id: string; updated_at: string }>();
+      .first<{ customer_id: string; lww_key: string; customer_lww: string }>();
     if (body.update === true && !existing)
       throw new ApiError(404, "Không tìm thấy trường.");
     const customerId =
       existing?.customer_id ?? (await derivedId(`school-customer:${schoolId}`));
-    const now = stamp(existing?.updated_at);
+    const now = stamp(existing?.lww_key, existing?.customer_lww);
     records.push(
       {
         table: "customers",
@@ -225,14 +227,12 @@ async function save(
         "Trường không hoạt động hoặc thuộc cửa hàng khác.",
       );
     const existing = await db
-      .prepare(
-        "SELECT updated_at FROM school_classes WHERE store_id=? AND id=?",
-      )
+      .prepare("SELECT lww_key FROM school_classes WHERE store_id=? AND id=?")
       .bind(actor.store_id, classId)
-      .first<{ updated_at: string }>();
+      .first<{ lww_key: string }>();
     if (body.update === true && !existing)
       throw new ApiError(404, "Không tìm thấy lớp.");
-    const now = stamp(existing?.updated_at);
+    const now = stamp(existing?.lww_key);
     records.push({
       table: "school_classes",
       row: {
@@ -271,16 +271,16 @@ async function save(
       throw new ApiError(409, "Mã học sinh đã được dùng.", "STUDENT_CODE");
     const existing = await db
       .prepare(
-        "SELECT customer_id,updated_at FROM students WHERE store_id=? AND id=?",
+        "SELECT s.customer_id,s.lww_key,c.lww_key customer_lww FROM students s LEFT JOIN customers c ON c.store_id=s.store_id AND c.id=s.customer_id WHERE s.store_id=? AND s.id=?",
       )
       .bind(actor.store_id, studentId)
-      .first<{ customer_id: string; updated_at: string }>();
+      .first<{ customer_id: string; lww_key: string; customer_lww: string }>();
     if (body.update === true && !existing)
       throw new ApiError(404, "Không tìm thấy học sinh.");
     const customerId =
       existing?.customer_id ??
       (await derivedId(`student-customer:${studentId}`));
-    const now = stamp(existing?.updated_at);
+    const now = stamp(existing?.lww_key, existing?.customer_lww);
     records.push(
       {
         table: "customers",

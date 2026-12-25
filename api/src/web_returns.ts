@@ -13,6 +13,7 @@ import {
   counterActor,
   id as safeId,
   documentSearch,
+  knownCustomer,
   pageOffset,
   resultPage,
   foldName,
@@ -21,6 +22,7 @@ import {
   nextCode,
   requireWeb,
   reservedQuantity,
+  retryNumber,
   submit,
   uuidv7,
 } from "./web_ops";
@@ -125,7 +127,10 @@ export async function webReturns(
   checkPermission(webActor.role, "returns", webActor.issued_role);
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
-  if (body) return createReturn(db, webActor, actor, body);
+  if (body)
+    return retryNumber("RETURN_CONFLICT", () =>
+      createReturn(db, webActor, actor, body),
+    );
   const documentId = url.searchParams.get("id");
   if (documentId) {
     const doc = await db
@@ -427,6 +432,13 @@ async function createReturn(
   }
   if (s.new_debt > 0 && !name)
     throw new ApiError(400, "Đổi hàng còn nợ cần tên khách hàng.");
+  const known =
+    !customer && name ? await knownCustomer(db, actor, name, contact) : null;
+  if (known) {
+    customer = known.id;
+    name = known.name;
+    contact = known.phone;
+  }
   if (!customer && name) {
     customer = uuidv7();
     newCustomer = true;

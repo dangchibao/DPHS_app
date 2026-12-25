@@ -76,7 +76,7 @@ export async function webTailoringRules(
   if (!allowed) throw new ApiError(403, "Không có quyền xem bảng phụ thu.");
   const rules = await db
     .prepare(
-      "SELECT id,name,config_json,active,updated_at FROM tailoring_rules WHERE store_id=? ORDER BY active DESC,name",
+      "SELECT id,name,config_json,active,updated_at,lww_key FROM tailoring_rules WHERE store_id=? ORDER BY active DESC,name",
     )
     .bind(actor.store_id)
     .all<Record<string, unknown>>();

@@ -8,6 +8,7 @@ export function testDatabase() {
     .sort())
     sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
   const wrap = (sql: string, parameters: unknown[] = []) => ({
+    sql,
     bind: (...values: unknown[]) => wrap(sql, values),
     first: async () =>
       sqlite.prepare(sql).get(...(parameters as (string | number | null)[])) ??

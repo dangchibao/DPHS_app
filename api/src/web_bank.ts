@@ -1,5 +1,4 @@
 import type { Actor } from "./auth";
-import { auditStatement } from "./audit";
 import { bankConfig } from "./bank_account";
 import {
   ApiError,
@@ -79,22 +78,11 @@ export async function webBank(
         },
       },
     ];
-    if (!(await submit(db, actor, requestId, records))) return replay();
-    await db.batch([
-      await auditStatement(
-        db,
-        actor,
-        "BANK_ACCOUNT_SAVE",
-        actor.store_id,
-        reason,
-        {
-          bank_name: config.bank_name,
-          account_last_four: String(config.account_number).slice(-4),
-          has_qr: String(config.qr_png).length > 0,
-          via: "web",
-        },
-      ),
-    ]);
+    // Người mở biểu mẫu trước không ghi đè tài khoản vừa đổi ở máy khác.
+    const base =
+      "base_lww" in body ? { bank_accounts: body.base_lww } : undefined;
+    if (!(await submit(db, actor, requestId, records, base, reason)))
+      return replay();
     return Response.json({ ok: true, id: requestId }, { status: 201 });
   }
   const viewing: Permission[] = ["sell", "configure"];
@@ -106,14 +94,15 @@ export async function webBank(
   if (!allowed) throw new ApiError(403, "Không có quyền xem tài khoản.");
   const row = await db
     .prepare(
-      "SELECT config_json,updated_at FROM bank_accounts WHERE store_id=?",
+      "SELECT config_json,updated_at,lww_key FROM bank_accounts WHERE store_id=?",
     )
     .bind(actor.store_id)
-    .first<{ config_json: string; updated_at: string }>();
+    .first<{ config_json: string; updated_at: string; lww_key: string }>();
   if (!row) return Response.json({ configured: false });
   return Response.json({
     configured: true,
     updated_at: row.updated_at,
+    lww_key: row.lww_key,
     ...(JSON.parse(row.config_json) as Record<string, string>),
   });
 }

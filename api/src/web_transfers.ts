@@ -8,6 +8,7 @@ import {
   nextCode,
   requireWeb,
   reservedQuantity,
+  retryNumber,
   submit,
   uuidv7,
 } from "./web_ops";
@@ -31,8 +32,10 @@ export async function webTransfers(
   const actor = await counterActor(db, webActor);
   if (body) {
     const action = body.action;
-    if (action === "send") return send(db, actor, body);
-    if (action === "receive") return receive(db, actor, body);
+    if (action === "send" || action === "receive")
+      return retryNumber("TRANSFER_REQUEST_CONFLICT", () =>
+        action === "send" ? send(db, actor, body) : receive(db, actor, body),
+      );
     throw new ApiError(400, "Thao tác chuyển kho không hợp lệ.");
   }
   // Cửa hàng chưa từng dùng Web vẫn nhận được hàng: tạo sẵn quầy trình duyệt
@@ -269,20 +272,38 @@ async function send(
     .first();
   if (!sent) {
     const eventId = uuidv7();
-    await submit(db, actor, eventId, [
-      {
-        table: "transfer_events",
-        row: {
-          id: eventId,
-          store_id: actor.store_id,
-          device_id: actor.device_id,
-          document_id: docId,
-          user_id: actor.user_id,
-          reason: notes,
-          created_at: new Date().toISOString(),
+    try {
+      await submit(db, actor, eventId, [
+        {
+          table: "transfer_events",
+          row: {
+            id: eventId,
+            store_id: actor.store_id,
+            device_id: actor.device_id,
+            document_id: docId,
+            user_id: actor.user_id,
+            reason: notes,
+            created_at: new Date().toISOString(),
+          },
         },
-      },
-    ]);
+      ]);
+    } catch (error) {
+      // Lần gửi lại song song đã chuyển phiếu đi: mỗi phiếu chỉ gửi một lần.
+      if (
+        !/UNIQUE constraint failed: transfer_events\./.test(String(error)) &&
+        !(error instanceof ApiError && error.status === 409)
+      )
+        throw error;
+      if (
+        !(await db
+          .prepare(
+            "SELECT 1 n FROM transfer_events WHERE store_id=? AND document_id=?",
+          )
+          .bind(actor.store_id, docId)
+          .first())
+      )
+        throw error;
+    }
   }
   return Response.json(
     { id: doc.id, code: doc.code, dispatched: true },

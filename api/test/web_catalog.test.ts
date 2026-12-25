@@ -194,7 +194,7 @@ it("Web đi hết danh mục hơn 200 biến thể không lặp hoặc mất b�
     f.sqlite.close();
   }
 });
-it("Web tìm kiếm tiến cursor qua 200 hàng không khớp, giữ dấu và không phân biệt hoa thường", async () => {
+it("Web tìm không dấu trước phân trang cả khi khớp sau 200 hàng", async () => {
   const f = setup();
   try {
     const variants = addVariants(f, 205);
@@ -206,16 +206,20 @@ it("Web tìm kiếm tiến cursor qua 200 hàng không khớp, giữ dấu và k
     const first = (await (
       await webCatalog(f.db, f.a, search)
     ).json()) as CatalogPage;
-    expect(first.rows).toEqual([]);
-    expect(first.cursor).toBe(variants[199]);
-    expect(first.has_more).toBe(true);
-    search.searchParams.set("cursor", first.cursor);
-    const last = (await (
-      await webCatalog(f.db, f.a, search)
-    ).json()) as CatalogPage;
-    expect(last.rows.map((r) => r.id)).toEqual([variants[204]]);
-    expect(last.cursor).toBe("v1");
-    expect(last.has_more).toBe(false);
+    expect(first.rows.map((r) => r.id)).toEqual([variants[204]]);
+    expect(first.has_more).toBe(false);
+    for (const query of [
+      "tim-ao-dich",
+      "tim-ao-dich  0205",
+      "0205 trang",
+      "  Tìm-Áo-Đích  ",
+    ]) {
+      search.searchParams.set("search", query);
+      const page = (await (
+        await webCatalog(f.db, f.a, search)
+      ).json()) as CatalogPage;
+      expect(page.rows.map((r) => r.id)).toEqual([variants[204]]);
+    }
   } finally {
     f.sqlite.close();
   }
@@ -270,6 +274,113 @@ it("Web lọc hàng ngừng bán và giữ tồn/ngưỡng riêng cửa hàng tr
       quantity: 80,
       low_stock_threshold: 20,
     });
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Hai quầy sửa cùng lúc chỉ ghi một giá, một ngưỡng và một nhật ký", async () => {
+  const f = setup();
+  try {
+    const page = async () =>
+      (await (await webCatalog(f.db, f.a, url)).json()) as {
+        rows: Record<string, unknown>[];
+      };
+    const row = (await page()).rows[0];
+    const base = {
+      products: row.product_lww_key,
+      product_variants: row.lww_key,
+      stock_threshold_rules: row.threshold_version,
+    };
+    const data = { ...body(f), base };
+    const alt = structuredClone(data);
+    alt.id = id(3);
+    const later = "2026-11-16T12:00:00.000Z";
+    for (const rec of alt.records.slice(0, 2)) {
+      Object.assign(rec.row, {
+        updated_at: later,
+        lww_key: `${later}|web|${alt.id}`,
+      });
+    }
+    Object.assign(alt.records[1].row, { price: 130000 });
+    Object.assign(alt.records[2].row, {
+      id: id(4),
+      threshold: 13,
+      created_at: later,
+      version_key: `${later}|web|${id(4)}`,
+    });
+    const save = (request: typeof data) => webCatalog(f.db, f.a, url, request);
+    const both = await Promise.allSettled([save(data), save(alt)]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const winner = both[0].status === "fulfilled" ? data : alt;
+    const loser = winner === data ? alt : data;
+    expect(both.find((r) => r.status === "rejected")).toMatchObject({
+      reason: { status: 409, code: "STALE_EDIT" },
+    });
+    await save(winner);
+    await expect(
+      save({ ...winner, reason: "Đổi lý do" }),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    await expect(save(loser)).rejects.toMatchObject({ code: "STALE_EDIT" });
+    expect((await page()).rows[0]).toMatchObject({
+      price: winner === data ? 125000 : 130000,
+      low_stock_threshold: winner === data ? 8 : 13,
+    });
+    for (const table of [
+      "processed_mutations",
+      "stock_threshold_rules",
+      "audit_logs",
+    ]) {
+      expect(f.sqlite.prepare(`SELECT COUNT(*) n FROM ${table}`).get()?.n).toBe(
+        1,
+      );
+    }
+    expect(
+      f.sqlite
+        .prepare(
+          "SELECT COUNT(*) n FROM variant_price_history WHERE price IN (125000,130000)",
+        )
+        .get()?.n,
+    ).toBe(1);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Chỉ đổi ngưỡng ở quầy khác cũng chặn cập nhật từ biểu mẫu sản phẩm đã cũ", async () => {
+  const f = setup();
+  try {
+    const before = (await (await webCatalog(f.db, f.a, url)).json()) as {
+      rows: Record<string, unknown>[];
+    };
+    const row = before.rows[0];
+    const base = {
+      products: row.product_lww_key,
+      product_variants: row.lww_key,
+      stock_threshold_rules: row.threshold_version,
+    };
+    const older = "2026-11-14T12:00:00.000Z";
+    f.sqlite
+      .prepare(
+        "INSERT INTO stock_threshold_rules (id,store_id,device_id,user_id,variant_id,threshold,version_key,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run(id(6), "s1", "web", "u1", "v1", 11, `${older}|web|${id(6)}`, older);
+    const data = { ...body(f), base };
+    await expect(webCatalog(f.db, f.a, url, data)).rejects.toMatchObject({
+      code: "STALE_EDIT",
+    });
+    expect(
+      f.sqlite.prepare("SELECT price FROM product_variants WHERE id='v1'").get()
+        ?.price,
+    ).toBe(100000);
+    expect(
+      f.sqlite.prepare("SELECT COUNT(*) n FROM processed_mutations").get()?.n,
+    ).toBe(0);
+    const fresh = (await (await webCatalog(f.db, f.a, url)).json()) as {
+      rows: Record<string, unknown>[];
+    };
+    base.stock_threshold_rules = fresh.rows[0].threshold_version;
+    expect((await webCatalog(f.db, f.a, url, data)).status).toBe(200);
   } finally {
     f.sqlite.close();
   }

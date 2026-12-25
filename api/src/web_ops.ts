@@ -8,8 +8,9 @@ import {
 } from "./commercial";
 import { loadComboSelections } from "./combos";
 import { priceCart, splitMoney } from "./pricing";
+import { checkCashierDiscount } from "./sales";
 import { ApiError, checkPermission, money, sha256, text } from "./security";
-import { push, type SyncRecord } from "./sync";
+import { push, type SyncRecord, type WebEditVersions } from "./sync";
 
 /**
  * Nghiệp vụ bán hàng trực tiếp trên Web (online). Máy chủ tự dựng bản ghi từ
@@ -186,7 +187,7 @@ function productPrefix(term: string, param: number) {
 // Tìm trực tiếp nếu được. Với tên có dấu, chuyển từng ký tự trong D1
 // trước khi phân trang, không lấy toàn bộ dữ liệu về Worker để lọc.
 export function nameContains(
-  column: "c.name" | "p.name" | "v.color" | "st.name",
+  column: "c.name" | "p.name" | "v.color" | "st.name" | "catalog_text",
   param: number,
   hint?: number,
   productSearch?: string,
@@ -228,6 +229,29 @@ export function documentSearch(url: URL) {
   return { text: term, pattern: "" };
 }
 
+/**
+ * Khách đã có cùng số điện thoại và cùng tên, không kể dấu. Người bán gõ lại
+ * thay vì bấm Chọn thì dùng hồ sơ cũ để công nợ không bị tách làm hai.
+ */
+export async function knownCustomer(
+  db: D1Database,
+  actor: Actor,
+  name: string,
+  phone: string,
+) {
+  const number = phone.replace(/[\s.-]/g, "");
+  if (number.length < 8) return null;
+  const rows = await db
+    .prepare(
+      `SELECT id,name,phone FROM customers WHERE store_id=? AND kind='parent'
+      AND REPLACE(REPLACE(REPLACE(phone,' ',''),'.',''),'-','')=? ORDER BY updated_at DESC,id LIMIT 20`,
+    )
+    .bind(actor.store_id, number)
+    .all<{ id: string; name: string; phone: string }>();
+  const same = (value: string) => foldName(value).trim().replace(/\s+/g, " ");
+  return rows.results.find((c) => same(c.name) === same(name)) ?? null;
+}
+
 /** Giao dịch này đã được máy chủ ghi nhận (gửi lại sau khi mất mạng). */
 export async function processed(
   db: D1Database,
@@ -247,17 +271,62 @@ export async function submit(
   actor: Actor,
   mutationId: string,
   records: SyncRecord[],
+  base?: WebEditVersions,
+  reason?: string,
 ): Promise<boolean> {
   // Gửi lại cùng mã sau khi mất mạng: không ghi lần hai, cũng không báo xung
   // đột vì nội dung (giờ, id dòng) được dựng lại khác lần đầu.
   if (await processed(db, actor, mutationId)) return false;
-  const response = await push(db, actor, {
-    mutations: [{ id: mutationId, records }],
-  });
+  let response: Response;
+  try {
+    response = await push(
+      db,
+      actor,
+      { mutations: [{ id: mutationId, records }], web_reason: reason },
+      base,
+    );
+  } catch (error) {
+    // Yêu cầu cùng mã gửi song song vừa ghi xong, hoặc lô đã ghi nhưng mất phản
+    // hồi từ D1. Nơi gọi đọc lại và đối chiếu nội dung.
+    if (await processed(db, actor, mutationId)) return false;
+    throw error;
+  }
   const result = (await response.json()) as { acknowledged: string[] };
   if (!result.acknowledged.includes(mutationId))
     throw new ApiError(409, "Máy chủ chưa xác nhận thay đổi. Thử lại.");
   return true;
+}
+
+/**
+ * Các trình duyệt cùng chi nhánh dùng chung số quầy nên hai phiếu lập cùng lúc
+ * có thể lấy trùng một số. D1 hủy toàn bộ lô của bên đến sau. Lập lại phiếu từ
+ * tồn, giá và số mới, tối đa bốn lần. Không thử lại lỗi mạng hoặc nghiệp vụ.
+ * `repeated` là mã lỗi khi yêu cầu song song cùng mã đã ghi trước: lần chạy sau
+ * đọc phiếu đó và đối chiếu nội dung. Không khớp thì trả lại đúng lỗi này.
+ */
+export async function retryNumber(
+  repeated: string | null,
+  run: () => Promise<Response>,
+): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      const known = error instanceof ApiError;
+      const collision = known
+        ? error.code === repeated
+        : /UNIQUE constraint failed: (documents\.store_id, documents\.code|documents\.id|audit_logs\.store_id, audit_logs\.device_id, audit_logs\.chain_index|processed_mutations\.store_id, processed_mutations\.id)/.test(
+            String(error),
+          );
+      if (!collision || (known && attempt >= 4)) throw error;
+      if (attempt >= 4)
+        throw new ApiError(
+          429,
+          "Quầy đang ghi phiếu khác. Thử lại cùng phiếu.",
+          "BUSY",
+        );
+    }
+  }
 }
 
 // Mã giao dịch dùng chung giữa nhiều màn hình. Chỉ xác nhận bản ghi đúng
@@ -313,7 +382,17 @@ export async function catalogChange(
       : null,
     version: (now: string) => now + suffix,
     save: async (records: SyncRecord[]) =>
-      confirm(!(await submit(db, actor, request, records))),
+      confirm(
+        !(await submit(
+          db,
+          actor,
+          request,
+          records,
+          "base_lww" in body
+            ? { [table]: body.base_lww, customers: body.customer_lww }
+            : undefined,
+        )),
+      ),
   };
 }
 
@@ -659,29 +738,15 @@ export async function webRules(db: D1Database, webActor: Actor) {
   });
 }
 
-// Các trình duyệt cùng chi nhánh dùng chung số quầy. D1 hủy toàn bộ
-// batch khi đụng số chứng từ/chuỗi nhật ký. Đọc lại tồn, giá và số thứ tự
-// tối đa ba lần. Không thử lại lỗi mạng hoặc lỗi nghiệp vụ thông thường.
-export async function webCheckout(
+// Bốn quầy có thể cùng đọc một số. Mỗi lần thử lại phải kiểm tra lại tồn.
+export function webCheckout(
   db: D1Database,
   webActor: Actor,
   body: Record<string, unknown>,
 ): Promise<Response> {
-  // Bốn quầy có thể cùng đọc một số. Mỗi lần thử lại phải kiểm tra lại tồn.
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      return await checkoutOnce(db, webActor, body);
-    } catch (error) {
-      const collision =
-        error instanceof ApiError
-          ? error.code === "IDEMPOTENCY_CONFLICT"
-          : /UNIQUE constraint failed: (documents\.store_id, documents\.code|documents\.id|audit_logs\.store_id, audit_logs\.device_id, audit_logs\.chain_index|processed_mutations\.store_id, processed_mutations\.id)/.test(
-              String(error),
-            );
-      if (!collision) throw error;
-    }
-  }
-  throw new ApiError(429, "Quầy đang ghi đơn khác. Thử lại cùng đơn.", "BUSY");
+  return retryNumber("IDEMPOTENCY_CONFLICT", () =>
+    checkoutOnce(db, webActor, body),
+  );
 }
 
 async function checkoutOnce(
@@ -902,6 +967,13 @@ async function checkoutOnce(
   const extraDiscount = input.manual_discount + promoDiscount;
   if (extraDiscount > pricing.amount)
     throw new ApiError(400, "Giảm giá lớn hơn tiền hàng.");
+  // Báo ngay lúc tính tiền, không đợi đến khi khách đã trả.
+  await checkCashierDiscount(
+    db,
+    actor,
+    BigInt(input.manual_discount),
+    pricing.amount,
+  );
   const total = pricing.amount - extraDiscount,
     paid = Math.min(input.received, total),
     debt = total - paid;
@@ -945,19 +1017,24 @@ async function checkoutOnce(
     customerName = customer.name;
     phone = customer.phone;
   } else if (customerName) {
-    customerId = uuidv7();
-    records.push({
-      table: "customers",
-      row: {
-        id: customerId,
-        store_id: actor.store_id,
-        name: text(customerName, "Tên khách", 160),
-        phone: phone.slice(0, 40),
-        kind: "parent",
-        updated_at: nowIso,
-        lww_key: `${nowIso}|${actor.device_id}|${customerId}`,
-      },
-    });
+    const known = await knownCustomer(db, actor, customerName, phone);
+    customerId = known?.id ?? uuidv7();
+    if (known) {
+      customerName = known.name;
+      phone = known.phone;
+    } else
+      records.push({
+        table: "customers",
+        row: {
+          id: customerId,
+          store_id: actor.store_id,
+          name: text(customerName, "Tên khách", 160),
+          phone: phone.slice(0, 40),
+          kind: "parent",
+          updated_at: nowIso,
+          lww_key: `${nowIso}|${actor.device_id}|${customerId}`,
+        },
+      });
   }
   if (debt > 0 && !customerId)
     throw new ApiError(400, "Đơn còn nợ cần chọn hoặc nhập khách hàng.");
@@ -1300,6 +1377,7 @@ export async function webCustomers(
         editing,
         name,
         phone,
+        ...("base_lww" in body ? [body.base_lww] : []),
       ]),
     );
     // Đối chiếu bản ghi tại thời điểm ghi nhận, kể cả khi khách đã được sửa sau đó.
@@ -1332,25 +1410,38 @@ export async function webCustomers(
       .first<{ kind: string; lww_key: string }>();
     if (body.id != null && !existing)
       throw new ApiError(404, "Không tìm thấy khách hàng.");
+    const known = editing ? null : await knownCustomer(db, actor, name, phone);
+    if (known)
+      throw new ApiError(
+        409,
+        `Đã có khách ${known.name} · ${known.phone}. Tìm khách này trong danh sách để tránh tạo trùng.`,
+        "CUSTOMER_EXISTS",
+      );
     // Bản sửa phải mới hơn bản đang có (LWW), kể cả khi sửa trong cùng mili giây.
     const previous = Date.parse(String(existing?.lww_key ?? "").split("|")[0]);
     const nowIso = new Date(
       Math.max(Date.now(), Number.isNaN(previous) ? 0 : previous + 1),
     ).toISOString();
-    const created = await submit(db, actor, requestId, [
-      {
-        table: "customers",
-        row: {
-          id: customerId,
-          store_id: actor.store_id,
-          name,
-          phone,
-          kind: existing?.kind ?? "parent",
-          updated_at: nowIso,
-          lww_key: `${nowIso}|${actor.device_id}|${fingerprint}`,
+    const created = await submit(
+      db,
+      actor,
+      requestId,
+      [
+        {
+          table: "customers",
+          row: {
+            id: customerId,
+            store_id: actor.store_id,
+            name,
+            phone,
+            kind: existing?.kind ?? "parent",
+            updated_at: nowIso,
+            lww_key: `${nowIso}|${actor.device_id}|${fingerprint}`,
+          },
         },
-      },
-    ]);
+      ],
+      "base_lww" in body ? { customers: body.base_lww } : undefined,
+    );
     if (!created) return replay();
     return Response.json(
       { id: customerId, request_id: requestId },
@@ -1361,7 +1452,7 @@ export async function webCustomers(
   const size = url.searchParams.get("picker") === "1" ? 5 : 100;
   const rows = await db
     .prepare(
-      `SELECT c.id,c.name,c.phone,c.kind,
+      `SELECT c.id,c.name,c.phone,c.kind,c.lww_key,
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
       FROM customers c WHERE c.store_id=?1 AND (?2='' OR instr(lower(c.phone),lower(?2)) OR ${nameContains("c.name", 3, 5)})
       ORDER BY (c.phone=?2 AND ?2!='') DESC,c.name,c.id LIMIT ?6 OFFSET ?4`,
@@ -1490,6 +1581,8 @@ export async function webStock(
     return Response.json({ ok: true, id: mutationId }, { status: 201 });
   }
   checkPermission(actor.role, "stock", actor.issued_role);
+  const history = url.searchParams.get("history");
+  if (history) return stockHistory(db, actor, url, id(history, "Sản phẩm"));
   const search = limitedSearch(url);
   const scanned = await scannedVariant(db, url, search);
   const rows = await db
@@ -1525,6 +1618,41 @@ export async function webStock(
     )
     .all();
   return Response.json(resultPage(rows.results, 100));
+}
+
+/** Thẻ kho của một size: mọi lần nhập, bán, trả, chuyển và số tồn sau đó. */
+async function stockHistory(
+  db: D1Database,
+  actor: Actor,
+  url: URL,
+  variantId: string,
+) {
+  const [variant, rows] = await db.batch<Record<string, unknown>>([
+    db
+      .prepare(
+        `SELECT v.id,v.sku,v.barcode,v.size,v.color,v.unit,p.name,
+        COALESCE((SELECT quantity FROM stock_balances WHERE store_id=?1 AND variant_id=v.id),0) store_quantity,
+        COALESCE((SELECT quantity FROM device_stock_allocations WHERE store_id=?1 AND device_id=?3 AND variant_id=v.id),0) device_quantity
+        FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.id=?2`,
+      )
+      .bind(actor.store_id, variantId, actor.device_id),
+    db
+      .prepare(
+        `SELECT m.id,m.created_at,m.kind,m.quantity,m.balance,m.reason,m.device_id=?3 own,
+        (SELECT code FROM documents d WHERE d.store_id=?1 AND d.id=m.document_id) document_code,
+        (SELECT name FROM devices v WHERE v.store_id=?1 AND v.id=m.device_id) device_name,
+        (SELECT display_name FROM users u WHERE u.id=m.user_id) user_name
+        FROM (SELECT *,rowid position,SUM(quantity) OVER (ORDER BY created_at,rowid) balance
+          FROM stock_movements WHERE store_id=?1 AND variant_id=?2) m
+        ORDER BY m.created_at DESC,m.position DESC LIMIT 51 OFFSET ?4`,
+      )
+      .bind(actor.store_id, variantId, actor.device_id, pageOffset(url, 50)),
+  ]);
+  if (!variant.results[0]) throw new ApiError(404, "Không tìm thấy sản phẩm.");
+  return Response.json({
+    variant: variant.results[0],
+    ...resultPage(rows.results, 50),
+  });
 }
 
 // -------------------------------------------------------------- công nợ
@@ -1605,7 +1733,7 @@ export async function webDebts(
       );
     const nowIso = new Date().toISOString(),
       paymentId = uuidv7();
-    await submit(db, actor, requestId, [
+    const inserted = await submit(db, actor, requestId, [
       {
         table: "payments",
         row: {
@@ -1635,7 +1763,7 @@ export async function webDebts(
         },
       },
     ]);
-    const confirmed = await receipt(false);
+    const confirmed = await receipt(!inserted);
     if (!confirmed) throw new ApiError(503, "Chưa xác nhận được khoản thu.");
     return confirmed;
   }

@@ -576,10 +576,94 @@ const webCatalogActions = [
   ],
 ] as const;
 
+// Chỉ đường ghi Web truyền các phiên bản đã đọc. Đồng bộ native vẫn dùng LWW.
+// Kiểm tra ngay trong batch D1, trước bất kỳ thay đổi nào. Nếu một dòng đã
+// thay đổi, payload_hash sẽ NULL và ràng buộc NOT NULL hủy trọn lô.
+export type WebEditVersions = Record<string, unknown>;
+function beginWebEdit(
+  db: D1Database,
+  actor: Actor,
+  mutation: Mutation,
+  hash: string,
+  base: WebEditVersions,
+) {
+  const checks: string[] = [];
+  const params: unknown[] = [];
+  for (const { table, row } of mutation.records) {
+    const threshold = table === "stock_threshold_rules";
+    const expected = base[table];
+    if (
+      (!threshold && !mutableTables.has(table)) ||
+      (expected !== null && typeof expected !== "string")
+    ) {
+      throw new ApiError(400, "Thiếu phiên bản dữ liệu khi mở biểu mẫu.");
+    }
+    const next = threshold ? row.version_key : row.lww_key;
+    if (
+      typeof expected === "string" &&
+      (typeof next !== "string" || next <= expected)
+    ) {
+      throw new ApiError(
+        409,
+        "Phiên bản mới không hợp lệ. Kiểm tra giờ máy và tải lại danh sách.",
+        "STALE_EDIT",
+      );
+    }
+    if (threshold) {
+      checks.push(
+        "(SELECT version_key FROM stock_threshold_rules WHERE store_id=? AND variant_id=? ORDER BY version_key DESC LIMIT 1) IS ?",
+      );
+      params.push(actor.store_id, row.variant_id, expected);
+    } else {
+      const shared = table === "products" || table === "product_variants";
+      checks.push(
+        `(SELECT lww_key FROM ${table} WHERE id=?${shared ? "" : " AND store_id=?"}) IS ?`,
+      );
+      params.push(row.id, ...(shared ? [] : [actor.store_id]), expected);
+    }
+  }
+  return db
+    .prepare(
+      `INSERT INTO processed_mutations (store_id,id,device_id,payload_hash,received_at) VALUES (?,?,?,CASE WHEN ${checks.join(" AND ")} THEN ? END,?)`,
+    )
+    .bind(
+      actor.store_id,
+      mutation.id,
+      actor.device_id,
+      ...params,
+      hash,
+      new Date().toISOString(),
+    );
+}
+
+// Các trình duyệt cùng cửa hàng ghi chung một chuỗi nhật ký của quầy Web. Khi
+// hai quầy ghi cùng lúc, D1 hủy trọn lô của bên đến sau vì trùng số thứ tự.
+// Chạy lại từ đầu để kiểm tra tồn, công nợ và phiên bản với dữ liệu mới nhất.
+const auditChainRace =
+  /UNIQUE constraint failed: audit_logs\.store_id, audit_logs\.device_id, audit_logs\.chain_index/;
+
 export async function push(
   db: D1Database,
   actor: Actor,
   body: Record<string, unknown>,
+  base?: WebEditVersions,
+): Promise<Response> {
+  const web = actor.online_proxy || actor.device_kind === "web";
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await pushOnce(db, actor, body, base);
+    } catch (error) {
+      if (!web || attempt >= 5 || !auditChainRace.test(String(error)))
+        throw error;
+    }
+  }
+}
+
+async function pushOnce(
+  db: D1Database,
+  actor: Actor,
+  body: Record<string, unknown>,
+  base?: WebEditVersions,
 ): Promise<Response> {
   if (
     !Array.isArray(body.mutations) ||
@@ -611,7 +695,19 @@ export async function push(
       )
     )
       throw new ApiError(400, "Bản ghi không hợp lệ.");
-    const hash = await sha256(JSON.stringify(mutation.records));
+    const hash = await sha256(
+      JSON.stringify(
+        base
+          ? [
+              actor.user_id,
+              actor.device_id,
+              body.catalog_reason,
+              mutation.records,
+              mutation.records.map((r) => base[r.table]),
+            ]
+          : mutation.records,
+      ),
+    );
     const previous = await db
       .prepare(
         "SELECT payload_hash FROM processed_mutations WHERE store_id=? AND id=?",
@@ -1063,6 +1159,20 @@ export async function push(
         );
         break;
       }
+      // Khách tạo kèm đơn hàng, trường hoặc học sinh đã có nhật ký của phiếu đó.
+      if (first && mutation.records.every((r) => r.table === "customers"))
+        statements.push(
+          await auditStatement(
+            db,
+            actor,
+            "CUSTOMER_SAVE",
+            String(first.id),
+            "Cập nhật khách hàng trên Web",
+            { mutation_id: id, kind: first.kind },
+            null,
+            "customer",
+          ),
+        );
     }
     for (const record of mutation.records.filter(
       (r) => r.table === "bank_accounts",
@@ -1071,17 +1181,23 @@ export async function push(
         string,
         string
       >;
+      // Lưu trên Web: ghi lý do người dùng nhập trong cùng giao dịch.
+      const reason =
+        actor.online_proxy && typeof body.web_reason === "string"
+          ? body.web_reason
+          : null;
       statements.push(
         await auditStatement(
           db,
           actor,
-          "BANK_ACCOUNT_SYNC",
+          reason ? "BANK_ACCOUNT_SAVE" : "BANK_ACCOUNT_SYNC",
           actor.store_id,
-          "Tiếp nhận cấu hình chuyển khoản",
+          reason ?? "Tiếp nhận cấu hình chuyển khoản",
           {
             bank_name: config.bank_name,
             account_last_four: config.account_number.slice(-4),
             has_qr: config.qr_png.length > 0,
+            ...(reason ? { via: "web" } : {}),
           },
         ),
       );
@@ -1192,18 +1308,58 @@ export async function push(
         ),
       );
     }
-    statements.push(
-      db
-        .prepare("INSERT INTO processed_mutations VALUES (?,?,?,?,?)")
-        .bind(
-          actor.store_id,
-          id,
-          actor.device_id,
-          hash,
-          new Date().toISOString(),
-        ),
-    );
-    await db.batch(statements);
+    if (base) {
+      statements.unshift(
+        beginWebEdit(db, actor, { id, records: mutation.records }, hash, base),
+      );
+    } else {
+      statements.push(
+        db
+          .prepare("INSERT INTO processed_mutations VALUES (?,?,?,?,?)")
+          .bind(
+            actor.store_id,
+            id,
+            actor.device_id,
+            hash,
+            new Date().toISOString(),
+          ),
+      );
+    }
+    try {
+      await db.batch(statements);
+    } catch (error) {
+      if (
+        base &&
+        /NOT NULL constraint failed: processed_mutations\.payload_hash/.test(
+          String(error),
+        )
+      ) {
+        // Một lần lưu gửi hai lần song song: bản kia vừa ghi xong nên phiên bản
+        // đã đổi, nhưng không phải do quầy khác sửa.
+        const recorded = await db
+          .prepare(
+            "SELECT payload_hash FROM processed_mutations WHERE store_id=? AND id=?",
+          )
+          .bind(actor.store_id, id)
+          .first<{ payload_hash: string }>();
+        if (recorded?.payload_hash === hash) {
+          acknowledged.push(id);
+          continue;
+        }
+        if (recorded)
+          throw new ApiError(
+            409,
+            "ID đã dùng với nội dung khác.",
+            "IDEMPOTENCY_CONFLICT",
+          );
+        throw new ApiError(
+          409,
+          "Dữ liệu đã thay đổi ở quầy khác. Đóng và tải lại danh sách trước khi sửa.",
+          "STALE_EDIT",
+        );
+      }
+      throw error;
+    }
     acknowledged.push(id);
   }
   return Response.json({ acknowledged });

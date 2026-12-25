@@ -144,16 +144,22 @@ it("Web quản lý trường/lớp/học sinh và bán theo học sinh hoặc c�
       academic_year: "2026–2027",
     });
     // Sửa tên học sinh ngay sau khi tạo vẫn được áp dụng (LWW).
-    await post({
+    const updateStudent = {
       id: uid(7),
       action: "save_student",
+      base_lww: dir.students[0].lww_key,
+      customer_lww: dir.students[0].customer_lww,
       update: true,
       student_id: "st1",
       class_id: "cl1",
       code: "HS001",
       name: "Bé An An",
       parent_name: "Mẹ An",
-    });
+    };
+    await post(updateStudent);
+    await expect(
+      post({ ...updateStudent, id: uid(72), name: "Ghi đè" }),
+    ).rejects.toMatchObject({ code: "STALE_EDIT" });
     const found = await json(
       await webSchools(f.db, f.a, new URL(`${base}?search=An%20An`)),
     );
