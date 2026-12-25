@@ -77,6 +77,21 @@ it("Tìm kiếm D1 trên 20.000 khách và 20.000 biến thể", async () => {
       );
       expect(rows[0]?.id ?? null).toBe(expected);
       expect(has_more).toBe(term === "ao dong phuc");
+      if (term === "ao dong phuc") {
+        url.searchParams.set("page", "334");
+        const end = (await (await fn(db, user, url)).json()) as {
+          rows: { id: string }[];
+          has_more: boolean;
+        };
+        const expectedIds = Array.from(
+          { length: 19999 },
+          (_, i) => `v${i + 1}`,
+        ).sort();
+        expect(end.rows.map((row) => row.id)).toEqual(
+          expectedIds.slice(333 * 60),
+        );
+        expect(end.has_more).toBe(false);
+      }
     }
   } finally {
     sqlite.close();

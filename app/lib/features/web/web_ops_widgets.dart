@@ -908,6 +908,7 @@ class AdaptiveFormFields extends StatelessWidget {
 
 /// Chỉ các thao tác có mã yêu cầu và hỗ trợ gửi lại cùng nội dung.
 enum WebOperation {
+  attendance('/web/attendance'),
   customer('/web/customers'),
   sale('/web/sell/checkout'),
   stock('/web/stock'),
@@ -921,6 +922,9 @@ enum WebOperation {
 
   bool confirmed(Map<String, Object?> body, Map<String, Object?> result) {
     final code = result['code'];
+    if (this == attendance) {
+      return result['ok'] == true && result['id'] == body['id'];
+    }
     if (this == customer) {
       final id = result['id'];
       return id is String &&
@@ -989,6 +993,11 @@ class PendingSubmission {
 
   String message(Object e) {
     if (!pending) return friendlyError(e);
+    if (operation == WebOperation.attendance) {
+      return conflict
+          ? 'Mã chấm công không khớp. Đối chiếu lại bảng công trước khi ghi mới.'
+          : 'Chưa xác nhận được bản chấm công. Thử lại cùng nội dung khi có mạng.';
+    }
     if (operation == WebOperation.customer) {
       return conflict
           ? 'Mã lưu đã dùng. Kiểm tra danh sách khách trước khi thêm lại.'

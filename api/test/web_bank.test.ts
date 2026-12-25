@@ -37,9 +37,23 @@ it("Web cấu hình tài khoản và QR: chủ lưu, thu ngân xem, chặn dữ 
         reason: "Đổi tài khoản nhận tiền",
         ...extra,
       }).then(json);
-    await save(1);
-    await save(1); // gửi lại cùng mã
+    expect(await save(1)).toMatchObject({ id: uid(1), ok: true });
+    expect(await save(1)).toMatchObject({ id: uid(1), repeated: true });
+    for (const change of [
+      { account_number: "0987654321" },
+      { qr_png: "" },
+      { reason: "Thay đổi khác" },
+    ]) {
+      await expect(save(1, change)).rejects.toMatchObject({
+        status: 409,
+        code: "IDEMPOTENCY_CONFLICT",
+      });
+    }
     await save(2, { bank_name: "ACB", qr_png: "" });
+    await expect(save(1)).rejects.toMatchObject({
+      status: 409,
+      code: "IDEMPOTENCY_CONFLICT",
+    });
     const got = await json(await webBank(f.db, a, base));
     expect(got).toMatchObject({
       configured: true,

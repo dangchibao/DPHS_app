@@ -5,18 +5,12 @@ import {
   ApiError,
   checkPermission,
   rolePermissions,
+  sha256,
   text,
   type Permission,
 } from "./security";
 import type { SyncRecord } from "./sync";
-import {
-  counterActor,
-  id,
-  processed,
-  requireWeb,
-  submit,
-  uuidv7,
-} from "./web_ops";
+import { counterActor, id, processed, requireWeb, submit } from "./web_ops";
 
 /** Tài khoản và QR chuyển khoản của cửa hàng: thu ngân xem, chủ cấu hình. */
 export async function webBank(
@@ -30,8 +24,6 @@ export async function webBank(
   if (body) {
     checkPermission(actor.role, "configure", actor.issued_role);
     const requestId = id(body.id, "Mã giao dịch");
-    if (await processed(db, actor, requestId))
-      return Response.json({ ok: true, repeated: true });
     const reason = text(body.reason, "Lý do thay đổi", 200);
     const config = bankConfig({
       bank_name: String(body.bank_name ?? "").trim(),
@@ -39,6 +31,32 @@ export async function webBank(
       account_holder: String(body.account_holder ?? "").trim(),
       qr_png: String(body.qr_png ?? ""),
     });
+    const fingerprint = await sha256(
+      JSON.stringify([
+        "web-bank",
+        actor.store_id,
+        webActor.device_id,
+        webActor.user_id,
+        requestId,
+        config,
+        reason,
+      ]),
+    );
+    async function replay() {
+      const saved = await db
+        .prepare("SELECT lww_key FROM bank_accounts WHERE store_id=? AND id=?")
+        .bind(actor.store_id, actor.store_id)
+        .first<{ lww_key: string }>();
+      if (!saved?.lww_key.endsWith(`|${actor.device_id}|${fingerprint}`)) {
+        throw new ApiError(
+          409,
+          "Nội dung lưu không khớp hoặc tài khoản đã thay đổi. Tải lại để kiểm tra.",
+          "IDEMPOTENCY_CONFLICT",
+        );
+      }
+      return Response.json({ ok: true, id: requestId, repeated: true });
+    }
+    if (await processed(db, actor, requestId)) return replay();
     const existing = await db
       .prepare("SELECT updated_at FROM bank_accounts WHERE store_id=? AND id=?")
       .bind(actor.store_id, actor.store_id)
@@ -57,11 +75,11 @@ export async function webBank(
           user_id: actor.user_id,
           config_json: JSON.stringify(config),
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${uuidv7()}`,
+          lww_key: `${now}|${actor.device_id}|${fingerprint}`,
         },
       },
     ];
-    await submit(db, actor, requestId, records);
+    if (!(await submit(db, actor, requestId, records))) return replay();
     await db.batch([
       await auditStatement(
         db,
@@ -77,7 +95,7 @@ export async function webBank(
         },
       ),
     ]);
-    return Response.json({ ok: true }, { status: 201 });
+    return Response.json({ ok: true, id: requestId }, { status: 201 });
   }
   const viewing: Permission[] = ["sell", "configure"];
   const allowed = viewing.some(

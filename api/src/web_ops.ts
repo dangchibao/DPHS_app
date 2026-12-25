@@ -164,12 +164,32 @@ const foldedLetter = Object.entries(viLetters)
   )
   .join(" ");
 
+// Tên hàng thường bắt đầu bằng cụm đang gõ. Đối chiếu nhanh tiền tố
+// ngắn có dấu dựng sẵn, không tách từng ký tự của cả tên với hàng nghìn
+// kết quả. SQL chỉ dùng nhóm chữ cố định, vị trí và tham số đã bind.
+function productPrefix(term: string, param: number) {
+  const folded = foldName(term);
+  if (!/^[a-z0-9 ]{1,24}$/.test(folded) || !/[aeiouyd]/.test(folded)) return "";
+  const checks = [];
+  for (const { 0: part, index } of folded.matchAll(/[aeiouyd]|[^aeiouyd]+/g)) {
+    const start = index + 1;
+    const group = viLetters[part];
+    checks.push(
+      group
+        ? `instr('${group + group.toUpperCase()}',substr(p.name,${start},1))`
+        : `lower(substr(p.name,${start},${part.length}))=substr(?${param},${start},${part.length})`,
+    );
+  }
+  return `WHEN ${checks.join(" AND ")} THEN 1`;
+}
+
 // Tìm trực tiếp nếu được. Với tên có dấu, chuyển từng ký tự trong D1
 // trước khi phân trang, không lấy toàn bộ dữ liệu về Worker để lọc.
 export function nameContains(
   column: "c.name" | "p.name" | "v.color" | "st.name",
   param: number,
   hint?: number,
+  productSearch?: string,
 ) {
   const missing = hint
     ? `WHEN instr(lower(${column}),?${hint})=0 AND ${column} NOT GLOB '*[\u0300-\u036f]*' THEN 0`
@@ -178,6 +198,7 @@ export function nameContains(
     WHEN instr(lower(${column}), ?${param}) THEN 1
     WHEN ${column} IS NULL OR length(${column})<length(?${param}) OR ${column} NOT GLOB '*[À-ỹ]*' THEN 0
     ${missing}
+    ${column === "p.name" && productSearch ? productPrefix(productSearch, param) : ""}
     ELSE (WITH RECURSIVE chars(n,letter) AS (
       SELECT 1,substr(${column},1,1)
       UNION ALL SELECT n+1,substr(${column},n+1,1) FROM chars WHERE n<length(${column})
@@ -300,7 +321,7 @@ export async function webSellProducts(
       AND ${
         scanned
           ? "v.id=?8 AND (v.barcode=?2 OR v.sku=?2)"
-          : `(?2='' OR v.barcode=?2 OR ${nameContains("p.name", 1, 8)} OR instr(lower(v.sku),lower(?2))
+          : `(?2='' OR v.barcode=?2 OR ${nameContains("p.name", 1, 8, search)} OR instr(lower(v.sku),lower(?2))
         OR instr(lower(v.size),lower(?2)) OR ${nameContains("v.color", 1, 8)})`
       }
       ORDER BY (v.barcode=?2 AND ?2!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 61 OFFSET ?7`,
@@ -1429,7 +1450,7 @@ export async function webStock(
         AND ${
           scanned
             ? "v.id=?8 AND (v.barcode=?5 OR v.sku=?5)"
-            : `(?5='' OR v.barcode=?5 OR ${nameContains("p.name", 2, 8)} OR instr(lower(v.sku),lower(?5))
+            : `(?5='' OR v.barcode=?5 OR ${nameContains("p.name", 2, 8, search)} OR instr(lower(v.sku),lower(?5))
           OR instr(lower(v.size),lower(?5)) OR ${nameContains("v.color", 2, 8)})`
         }
         AND (?6=0 OR COALESCE(b.quantity,0)<=COALESCE(s.low_stock_threshold,5))

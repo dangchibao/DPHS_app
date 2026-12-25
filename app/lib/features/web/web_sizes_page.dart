@@ -48,7 +48,11 @@ class _WebSizesPageState extends State<WebSizesPage> {
   }
 
   Future<void> load() async {
+    if (busy) return;
     setState(() {
+      rows = [];
+      products = [];
+      advice = null;
       busy = true;
       error = '';
     });
@@ -122,21 +126,26 @@ class _WebSizesPageState extends State<WebSizesPage> {
           actions: [
             if (widget.canEdit)
               FilledButton.icon(
-                onPressed: busy ? null : () => edit(),
+                onPressed: busy || error.isNotEmpty ? null : () => edit(),
                 icon: const Icon(Icons.add),
                 label: const Text('Thêm bảng size'),
               ),
           ],
         ),
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (error.isNotEmpty)
+          InlineMessage(
+            error,
+            tone: Tone.danger,
+            action: TextButton(onPressed: load, child: const Text('Thử lại')),
+          ),
         if (rows.isEmpty && !busy && error.isEmpty)
           const EmptyState(
             icon: Icons.straighten_outlined,
             title: 'Chưa có bảng size',
             message: 'Thêm bảng quy đổi chiều cao, cân nặng sang size.',
           )
-        else ...[
+        else if (rows.isNotEmpty) ...[
           SectionCard(
             title: 'Gợi ý size',
             child: Column(

@@ -36,7 +36,9 @@ class _WebTailoringRulesPageState extends State<WebTailoringRulesPage> {
   }
 
   Future<void> load() async {
+    if (busy) return;
     setState(() {
+      rows = [];
       busy = true;
       error = '';
     });
@@ -78,21 +80,26 @@ class _WebTailoringRulesPageState extends State<WebTailoringRulesPage> {
         actions: [
           if (widget.canEdit)
             FilledButton.icon(
-              onPressed: busy ? null : () => edit(),
+              onPressed: busy || error.isNotEmpty ? null : () => edit(),
               icon: const Icon(Icons.add),
               label: const Text('Thêm bảng phụ thu'),
             ),
         ],
       ),
       BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      if (error.isNotEmpty)
+        InlineMessage(
+          error,
+          tone: Tone.danger,
+          action: TextButton(onPressed: load, child: const Text('Thử lại')),
+        ),
       if (rows.isEmpty && !busy && error.isEmpty)
         const EmptyState(
           icon: Icons.content_cut_outlined,
           title: 'Chưa có bảng phụ thu may',
           message: 'Cần ít nhất một bảng đang dùng để nhận đơn may riêng.',
         )
-      else
+      else if (rows.isNotEmpty)
         AppTable(
           columns: const ['Bảng phụ thu', 'Nội dung', 'Trạng thái'],
           onRowTap: widget.canEdit ? (i) => edit(rows[i]) : null,

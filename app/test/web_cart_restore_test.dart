@@ -28,6 +28,7 @@ class _Disk extends CartDisk {
   final Set<String> locks;
   final remembered = <String, String>{};
   bool blocked = false;
+  int? limit;
 
   _Disk newTab() => _Disk(data, locks);
   @override
@@ -40,6 +41,9 @@ class _Disk extends CartDisk {
     if (value == null) {
       data.remove(slot);
     } else {
+      if (limit != null && value.length > limit!) {
+        throw StateError('QuotaExceeded');
+      }
       data[slot] = value;
     }
   }
@@ -632,6 +636,107 @@ void main() {
     );
   }
 
+  testWidgets(
+    'Hết chỗ khi bán tiếp vẫn mở được giỏ đã cất sau khi đóng trình duyệt',
+    (t) async {
+      final disk = _Disk({}, {});
+      final first = await _start(disk);
+      final api = first.api as CounterApi;
+      await mount(t, WebPosPage(api: api, cache: first.carts));
+      await scan(t, 'A');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Cất giỏ'));
+      await t.pumpAndSettle();
+      disk.limit = disk.data.values.single.length + 60;
+      await scan(t, 'B');
+      await t.pumpAndSettle();
+      expect(find.textContaining('Không lưu được giỏ'), findsOneWidget);
+      expect(find.text('Thử lưu giỏ'), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+      first.carts!.close(clear: false);
+      final next = await _start(disk.newTab(), hours: 12);
+      final nextApi = next.api as CounterApi;
+      await mount(t, WebPosPage(api: nextApi, cache: next.carts));
+      await t.pumpAndSettle();
+      expect(find.text('Giỏ tạm (1)'), findsOneWidget);
+      expect(find.text('Giỏ hàng (0)'), findsOneWidget);
+      expect(
+        find.textContaining('Chỉ khôi phục được một phần'),
+        findsOneWidget,
+      );
+      expect(nextApi.orders, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('Không khôi phục nhầm giỏ đã mở, giữ những giỏ vẫn cất khi lần ghi lớn bị từ chối', () async {
+    final disk = _Disk({}, {});
+    final session = await _start(disk);
+    final cache = session.carts!;
+    final a = {'id': 'a'}, b = {'id': 'b'};
+    expect(
+      cache.save({
+        'number': 2,
+        'drafts': [a, b],
+      }),
+      isTrue,
+    );
+    disk.limit = disk.data.values.single.length + 32;
+    expect(
+      cache.save({
+        'number': 3,
+        'drafts': [
+          b,
+          {'id': 'c', 'name': 'X' * 500},
+        ],
+        'current': a,
+      }),
+      isFalse,
+    );
+    cache.close(clear: false);
+    final next = await _start(disk.newTab());
+    final data = next.carts!.takeInitial()!;
+    expect(data['drafts'], [b]);
+    expect(data['current'], isNull);
+    expect(data['incomplete'], true);
+  });
+
+  testWidgets('Bỏ qua từng giỏ tạm bị lỗi thay vì xóa cả quầy', (t) async {
+    final tab = _Tab();
+    final api = CounterApi();
+    await mount(t, WebPosPage(api: api, cache: _cache(tab)));
+    await scan(t, 'A');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cất giỏ'));
+    await t.pumpAndSettle();
+    final cache = _cache(tab);
+    final data = cache.takeInitial()!;
+    (data['drafts'] as List).insert(0, {'id': 'invalid'});
+    expect(cache.save(data), isTrue);
+    await _reload(t, api, tab);
+    expect(find.text('Giỏ tạm (1)'), findsOneWidget);
+    expect(find.textContaining('Chỉ khôi phục được một phần'), findsOneWidget);
+    expect(api.orders, isEmpty);
+  });
+
+  test(
+    'Không xóa đơn chờ đã lưu khi hết chỗ, không mở lại đơn sau xác nhận',
+    () async {
+      final disk = _Disk({}, {});
+      final first = await _start(disk);
+      final sale = _saved('qa', pending: true);
+      expect(first.carts!.save(sale), isTrue);
+      disk.limit = 0;
+      expect(first.carts!.save(sale), isFalse);
+      first.carts!.close(clear: false);
+      final next = await _start(disk.newTab());
+      expect(next.carts!.takeInitial()!['pending'], sale['pending']);
+      expect(next.carts!.save(null), isTrue);
+      next.carts!.close(clear: false);
+      final last = await _start(disk.newTab());
+      expect(last.carts!.takeInitial(), isNull);
+    },
+  );
   testWidgets('Xóa giỏ xóa bản trong tab, hết chỗ lưu cảnh báo và bỏ bản cũ', (
     t,
   ) async {
@@ -648,8 +753,10 @@ void main() {
     expect(find.textContaining('Không lưu được giỏ'), findsOneWidget);
     expect(find.text('Giỏ hàng (2)'), findsOneWidget);
     tab.full = false;
-    await scan(t, 'B');
+    await t.tap(find.text('Thử lưu giỏ'));
     await t.pumpAndSettle();
+    expect(find.textContaining('Không lưu được giỏ'), findsNothing);
+    expect(api.orders, isEmpty);
     expect(tab.value, isNotNull);
     await t.tap(find.text('Xóa giỏ'));
     await t.pumpAndSettle();

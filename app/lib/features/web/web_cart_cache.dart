@@ -118,7 +118,7 @@ class WebCartCache {
       // Nâng cấp giỏ đang mở từ bản chỉ hỗ trợ F5. Chỉ xóa bản cũ sau khi ghi xong.
       if (legacy._initial != null) {
         if (!cache.save(legacy._initial)) {
-          cache.close(clear: false);
+          cache.close(clear: true);
           return legacy;
         }
         cache._initial = legacy.takeInitial();
@@ -266,28 +266,77 @@ class WebCartCache {
     }
   }
 
+  void _write(Map<String, Object?> data) {
+    final box = _cipher.encryptSync(
+      utf8.encode(
+        jsonEncode(
+          persistent
+              ? {...data, 'saved': DateTime.now().millisecondsSinceEpoch}
+              : data,
+        ),
+      ),
+      secretKeyData: _key!,
+      aad: _aad(),
+    );
+    tab.write(base64Encode(box.concatenation()));
+  }
+
+  // Không cho bản cũ của một giỏ đã mở hoặc đã thu tiền xuất hiện lại.
+  // Khi hết dung lượng, thử giữ các giỏ vẫn đang cất, báo thiếu ở lần mở sau.
+  bool _keepParked(Map<String, Object?> data) {
+    final parked = data['drafts'];
+    if (!persistent || parked is! List) return false;
+    try {
+      final raw = tab.read();
+      final previous = raw == null ? null : _decode(raw);
+      if (previous?['pending'] != null &&
+          jsonEncode(previous!['pending']) == jsonEncode(data['pending'])) {
+        return true;
+      }
+      void writePartial(List rows) => _write({
+        'number': data['number'],
+        'drafts': rows,
+        'incomplete': true,
+      });
+      if (parked.isNotEmpty ||
+          data['current'] != null ||
+          data['pending'] != null) {
+        try {
+          writePartial(parked);
+          return true;
+        } catch (_) {
+          // Có thể chính giỏ vừa cất đã vượt hạn mức.
+        }
+      }
+      final old = previous?['drafts'];
+      if (old is! List || old.isEmpty) return false;
+      final stillParked = parked.map(jsonEncode).toSet();
+      final safe = old
+          .where((row) => stillParked.contains(jsonEncode(row)))
+          .toList();
+      if (safe.isEmpty) return false;
+      if (safe.length == old.length &&
+          previous!['current'] == null &&
+          previous['pending'] == null) {
+        // Bản trước còn nguyên, kể cả khi không đủ chỗ thêm cờ cảnh báo.
+        return true;
+      }
+      writePartial(safe);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   bool save(Map<String, Object?>? data) {
     if (_closed) return false;
     if (data == null) return _remove();
+    if (_key == null) return false;
     try {
-      final key = _key;
-      if (key == null) return false;
-      final box = _cipher.encryptSync(
-        utf8.encode(
-          jsonEncode(
-            persistent
-                ? {...data, 'saved': DateTime.now().millisecondsSinceEpoch}
-                : data,
-          ),
-        ),
-        secretKeyData: key,
-        aad: _aad(),
-      );
-      tab.write(base64Encode(box.concatenation()));
+      _write(data);
       return true;
     } catch (_) {
-      // Hết hạn mức hoặc cấm lưu. Không để giỏ cũ sống lại sau khi đã thu.
-      _remove();
+      if (!_keepParked(data)) _remove();
       return false;
     }
   }

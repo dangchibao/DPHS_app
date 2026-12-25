@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -11,7 +10,67 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import '../settings/bank_account.dart';
+import '../settings/bank_account_page.dart' show BankTransferDetails;
 import 'web_ops_widgets.dart';
+
+Future<BankAccount?> _readAccount(OpsClient client) async {
+  final data = await client.get('/web/bank');
+  if (data['configured'] == false) return null;
+  if (data['configured'] != true) throw const FormatException();
+  final account = BankAccount.fromJson({
+    ...data,
+    'qr_png': data['qr_png'] ?? '',
+  });
+  account.validate();
+  return account;
+}
+
+/// Quầy được giữ khi đổi trang. Bỏ thông tin nhận tiền cũ khi ẩn quầy.
+class WebTransferAccount extends StatefulWidget {
+  const WebTransferAccount({super.key, required this.client});
+  final OpsClient client;
+  @override
+  State<WebTransferAccount> createState() => _WebTransferAccountState();
+}
+
+class _WebTransferAccountState extends State<WebTransferAccount> {
+  Future<BankAccount?>? request;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (TickerMode.valuesOf(context).enabled) {
+      request ??= _readAccount(widget.client);
+    } else {
+      request = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<BankAccount?>(
+    future: request,
+    builder: (context, result) {
+      if (result.connectionState != ConnectionState.done) {
+        return BusyBar(request != null);
+      }
+      if (result.hasError) {
+        return InlineMessage(
+          'Chưa tải được tài khoản nhận tiền. Kiểm tra lại trước khi khách chuyển khoản.',
+          tone: Tone.warning,
+          action: TextButton(
+            onPressed: () {
+              final next = _readAccount(widget.client);
+              setState(() {
+                request = next;
+              });
+            },
+            child: const Text('Thử lại'),
+          ),
+        );
+      }
+      return BankTransferDetails(account: result.data);
+    },
+  );
+}
 
 /// Tài khoản và ảnh QR chuyển khoản của cửa hàng, hiện ở màn Bán hàng khi khách chuyển khoản.
 class WebBankPage extends StatefulWidget {
@@ -28,8 +87,23 @@ class _WebBankPageState extends State<WebBankPage> {
       holder = TextEditingController(),
       reason = TextEditingController();
   Uint8List? qr;
-  String error = '', updatedAt = '';
-  bool busy = true, saved = false;
+  String error = '';
+  bool busy = true, saved = false, loaded = false;
+  (String, String)? qrFor;
+
+  (String, String) get destination => (bank.text.trim(), number.text.trim());
+  bool get oldQr => qr != null && qrFor != null && qrFor != destination;
+
+  void changed(String _) => setState(() {
+    if (qr != null &&
+        bank.text.trim().isNotEmpty &&
+        number.text.trim().isNotEmpty) {
+      qrFor ??= destination;
+    }
+    requestId = const Uuid().v7();
+    saved = false;
+    error = '';
+  });
   String requestId = const Uuid().v7();
 
   @override
@@ -47,18 +121,23 @@ class _WebBankPageState extends State<WebBankPage> {
   }
 
   Future<void> load() async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
     try {
-      final data = await client.get('/web/bank');
-      if (data['configured'] == true && mounted) {
-        bank.text = '${data['bank_name']}';
-        number.text = '${data['account_number']}';
-        holder.text = '${data['account_holder']}';
-        final png = '${data['qr_png'] ?? ''}';
-        updatedAt = '${data['updated_at'] ?? ''}';
-        setState(() => qr = png.isEmpty ? null : base64Decode(png));
+      final account = await _readAccount(client);
+      if (!mounted) return;
+      bank.text = account?.bank ?? '';
+      number.text = account?.number ?? '';
+      holder.text = account?.holder ?? '';
+      qr = account?.qr;
+      qrFor = qr == null ? null : destination;
+      loaded = true;
+    } catch (_) {
+      if (mounted) {
+        error = 'Chưa tải được thông tin nhận tiền. Hãy thử lại trước khi sửa.';
       }
-    } catch (e) {
-      error = friendlyError(e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -87,6 +166,9 @@ class _WebBankPageState extends State<WebBankPage> {
       if (mounted) {
         setState(() {
           qr = result;
+          qrFor = bank.text.trim().isEmpty || number.text.trim().isEmpty
+              ? null
+              : destination;
           requestId = const Uuid().v7();
         });
       }
@@ -98,6 +180,7 @@ class _WebBankPageState extends State<WebBankPage> {
   }
 
   Future<void> save() async {
+    if (busy || !loaded || oldQr) return;
     final account = BankAccount(
       bank: bank.text,
       number: number.text,
@@ -119,14 +202,21 @@ class _WebBankPageState extends State<WebBankPage> {
       saved = false;
     });
     try {
-      await client.post('/web/bank', {
+      final result = await client.post('/web/bank', {
         'id': requestId,
         ...account.toJson(),
         'reason': reason.text.trim(),
       });
+      if (!mounted) return;
+      if (result['ok'] != true || result['id'] != requestId) {
+        throw StateError(
+          'Chưa xác nhận được việc lưu tài khoản. Kiểm tra lại trước khi nhận tiền.',
+        );
+      }
       requestId = const Uuid().v7();
+      qrFor = qr == null ? null : destination;
       reason.clear();
-      if (mounted) setState(() => saved = true);
+      setState(() => saved = true);
     } catch (e) {
       if (mounted) setState(() => error = friendlyError(e));
     } finally {
@@ -142,86 +232,110 @@ class _WebBankPageState extends State<WebBankPage> {
         subtitle: 'Hiện cho thu ngân khi khách chọn Chuyển khoản. Ảnh QR tĩnh không tự điền số tiền và không xác nhận đã nhận tiền; kiểm tra giao dịch ngân hàng trước khi ghi thanh toán.',
       ),
       BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-      if (saved)
-        const InlineMessage(
-          'Đã lưu. Màn Bán hàng sẽ hiện tài khoản này khi chọn Chuyển khoản.',
-          tone: Tone.success,
+      if (error.isNotEmpty)
+        InlineMessage(
+          error,
+          tone: Tone.danger,
+          action: loaded
+              ? null
+              : TextButton(onPressed: load, child: const Text('Thử lại')),
         ),
-      SectionCard(
-        title: 'Thông tin nhận tiền',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: bank,
-              enabled: !busy,
-              maxLength: 100,
-              decoration: const InputDecoration(labelText: 'Ngân hàng'),
-            ),
-            TextField(
-              controller: number,
-              enabled: !busy,
-              maxLength: 40,
-              decoration: const InputDecoration(labelText: 'Số tài khoản'),
-            ),
-            TextField(
-              controller: holder,
-              enabled: !busy,
-              maxLength: 100,
-              decoration: const InputDecoration(labelText: 'Chủ tài khoản'),
-            ),
-            if (qr != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Image.memory(
-                  qr!,
-                  height: 240,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) =>
-                      const Text('Không đọc được ảnh QR. Chọn ảnh khác.'),
-                ),
+      if (loaded) ...[
+        if (saved)
+          const InlineMessage(
+            'Đã lưu. Màn Bán hàng sẽ hiện tài khoản này khi chọn Chuyển khoản.',
+            tone: Tone.success,
+          ),
+        SectionCard(
+          title: 'Thông tin nhận tiền',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: bank,
+                onChanged: changed,
+                enabled: !busy,
+                maxLength: 100,
+                decoration: const InputDecoration(labelText: 'Ngân hàng'),
               ),
-            Wrap(
-              spacing: 12,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: busy ? null : pick,
-                  icon: const Icon(Icons.image_outlined),
-                  label: const Text('Chọn ảnh QR (PNG/JPEG)'),
-                ),
-                if (qr != null)
-                  TextButton(
-                    onPressed: busy ? null : () => setState(() => qr = null),
-                    child: const Text('Bỏ ảnh QR'),
+              TextField(
+                controller: number,
+                onChanged: changed,
+                enabled: !busy,
+                maxLength: 40,
+                decoration: const InputDecoration(labelText: 'Số tài khoản'),
+              ),
+              TextField(
+                controller: holder,
+                onChanged: changed,
+                enabled: !busy,
+                maxLength: 100,
+                decoration: const InputDecoration(labelText: 'Chủ tài khoản'),
+              ),
+              if (oldQr)
+                const InlineMessage(
+                  'Ngân hàng hoặc số tài khoản đã đổi. Chọn ảnh QR mới hoặc bỏ ảnh cũ trước khi lưu.',
+                  tone: Tone.warning,
+                )
+              else if (qr != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Image.memory(
+                    qr!,
+                    height: 240,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) =>
+                        const Text('Không đọc được ảnh QR. Chọn ảnh khác.'),
                   ),
-              ],
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: Gap.md),
-      SectionCard(
-        title: 'Lưu thay đổi',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: reason,
-              enabled: !busy,
-              maxLength: 200,
-              decoration: const InputDecoration(
-                labelText: 'Lý do thay đổi (bắt buộc, ghi vào nhật ký)',
+                ),
+              Wrap(
+                spacing: 12,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : pick,
+                    icon: const Icon(Icons.image_outlined),
+                    label: const Text('Chọn ảnh QR (PNG/JPEG)'),
+                  ),
+                  if (qr != null)
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () {
+                              qr = null;
+                              qrFor = null;
+                              changed('');
+                            },
+                      child: const Text('Bỏ ảnh QR'),
+                    ),
+                ],
               ),
-            ),
-            const SizedBox(height: Gap.sm),
-            FilledButton(
-              onPressed: busy ? null : save,
-              child: const Text('Lưu tài khoản'),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+        const SizedBox(height: Gap.md),
+        SectionCard(
+          title: 'Lưu thay đổi',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: reason,
+                onChanged: changed,
+                enabled: !busy,
+                maxLength: 200,
+                decoration: const InputDecoration(
+                  labelText: 'Lý do thay đổi (bắt buộc, ghi vào nhật ký)',
+                ),
+              ),
+              const SizedBox(height: Gap.sm),
+              FilledButton(
+                onPressed: busy || oldQr ? null : save,
+                child: const Text('Lưu tài khoản'),
+              ),
+            ],
+          ),
+        ),
+      ],
     ],
   );
 }

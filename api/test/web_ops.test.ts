@@ -696,6 +696,10 @@ it("Tìm tên dài, dấu tổ hợp và ký tự đặc biệt như văn bản 
           return (await json(await list(f.db, f.a, url))).rows;
         };
         expect(await read("khan quang do")).toMatchObject([{ id: "v1" }]);
+        expect(await read("KHĂN QUÀNG ĐỎ")).toMatchObject([{ id: "v1" }]);
+        expect(await read("quang do")).toMatchObject([{ id: "v1" }]);
+        expect(await read("khan quang da")).toHaveLength(0);
+        expect(await read("khan quang to")).toHaveLength(0);
         expect(await read("khăn quàng đỏ đồng phục 100%_[QA]*")).toHaveLength(
           1,
         );

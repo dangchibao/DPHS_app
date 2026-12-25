@@ -7,6 +7,11 @@ import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
 
+DateTime _today() {
+  final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+  return DateTime(now.year, now.month, now.day);
+}
+
 String _iso(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
@@ -43,7 +48,11 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
   }
 
   Future<void> load() async {
+    if (busy) return;
     setState(() {
+      rows = [];
+      employees = [];
+      rejections = [];
       busy = true;
       error = '';
     });
@@ -67,6 +76,7 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
   }
 
   void shift(int by) {
+    if (busy) return;
     setState(() => month = DateTime(month.year, month.month + by));
     load();
   }
@@ -75,8 +85,12 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) =>
-          _MarkDialog(client: client, employees: employees, row: row),
+      builder: (_) => _MarkDialog(
+        client: client,
+        employees: employees,
+        row: row,
+        month: month,
+      ),
     );
     if (saved == true && mounted) {
       toast(context, 'Đã ghi chấm công.');
@@ -100,7 +114,12 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
           subtitle: 'Chọn nhân viên, ngày và số công. Chấm lại ngày đó để sửa; bản mới nhất được tính lương.',
           actions: [
             FilledButton.icon(
-              onPressed: busy || employees.isEmpty ? null : () => mark(),
+              onPressed:
+                  busy ||
+                      month.isAfter(_today()) ||
+                      !employees.any((e) => e['active'] == 1)
+                  ? null
+                  : () => mark(),
               icon: const Icon(Icons.how_to_reg_outlined),
               label: const Text('Chấm công'),
             ),
@@ -126,7 +145,11 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
               ),
               IconButton(
                 tooltip: 'Tháng sau',
-                onPressed: busy ? null : () => shift(1),
+                onPressed:
+                    busy ||
+                        DateTime(month.year, month.month + 1).isAfter(_today())
+                    ? null
+                    : () => shift(1),
                 icon: const Icon(Icons.chevron_right),
               ),
             ],
@@ -134,7 +157,12 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
         ),
         const SizedBox(height: Gap.md),
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (error.isNotEmpty)
+          InlineMessage(
+            error,
+            tone: Tone.danger,
+            action: TextButton(onPressed: load, child: const Text('Thử lại')),
+          ),
         if (rejections.isNotEmpty)
           InlineMessage(
             '${rejections.length} bản chấm công bị từ chối vì kỳ lương đã chốt: ${rejections.map((r) => '${r['display_name']} ${_dmy('${r['work_day']}')}').join(', ')}.',
@@ -159,7 +187,7 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
             icon: Icons.event_available_outlined,
             title: 'Chưa có chấm công trong tháng này',
           )
-        else
+        else if (rows.isNotEmpty)
           AppTable(
             columns: const ['Ngày', 'Nhân viên', 'Công', 'Lý do'],
             rightAligned: const {2},
@@ -180,7 +208,13 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
 }
 
 class _MarkDialog extends StatefulWidget {
-  const _MarkDialog({required this.client, required this.employees, this.row});
+  const _MarkDialog({
+    required this.client,
+    required this.employees,
+    required this.month,
+    this.row,
+  });
+  final DateTime month;
   final OpsClient client;
   final List<Map<String, Object?>> employees;
   final Map<String, Object?>? row;
@@ -192,9 +226,12 @@ class _MarkDialogState extends State<_MarkDialog> {
   late String? employee = widget.row == null
       ? null
       : '${widget.row!['employee_id']}';
-  late DateTime day = widget.row == null
-      ? DateTime.now().toUtc().add(const Duration(hours: 7))
-      : DateTime.parse('${widget.row!['work_day']}');
+  late DateTime? day = widget.row != null
+      ? DateTime.parse('${widget.row!['work_day']}')
+      : DateUtils.isSameMonth(widget.month, _today())
+      ? _today()
+      : null;
+  final pending = PendingSubmission(WebOperation.attendance);
   late int units = widget.row == null ? 2 : intOf(widget.row!['day_units']);
   final reason = TextEditingController();
   final requestId = const Uuid().v7();
@@ -214,8 +251,13 @@ class _MarkDialogState extends State<_MarkDialog> {
   }
 
   Future<void> save() async {
+    if (busy || pending.conflict) return;
     if (employee == null) {
       setState(() => error = 'Chọn nhân viên.');
+      return;
+    }
+    if (day == null) {
+      setState(() => error = 'Chọn ngày làm việc trong tháng đang xem.');
       return;
     }
     if (reason.text.trim().isEmpty) {
@@ -227,10 +269,10 @@ class _MarkDialogState extends State<_MarkDialog> {
       error = '';
     });
     try {
-      await widget.client.post('/web/attendance', {
+      await pending.post(widget.client, {
         'id': requestId,
         'employee_id': employee,
-        'day': _iso(day),
+        'day': _iso(day!),
         'units': units,
         'reason': reason.text.trim(),
       });
@@ -239,7 +281,7 @@ class _MarkDialogState extends State<_MarkDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = pending.message(e);
         });
       }
     }
@@ -251,6 +293,9 @@ class _MarkDialogState extends State<_MarkDialog> {
     width: 480,
     busy: busy,
     error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : save,
+    retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context, false),
@@ -276,23 +321,40 @@ class _MarkDialogState extends State<_MarkDialog> {
                   child: Text('${e['display_name']}'),
                 ),
           ],
-          onChanged: busy ? null : (v) => setState(() => employee = v),
+          onChanged: busy || widget.row != null
+              ? null
+              : (v) => setState(() => employee = v),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: busy
+          onPressed: busy || widget.row != null
               ? null
               : () async {
+                  final end = DateTime(
+                    widget.month.year,
+                    widget.month.month + 1,
+                    0,
+                  );
+                  final today = _today();
                   final picked = await showDatePicker(
                     context: context,
-                    initialDate: day,
-                    firstDate: DateTime(2024),
-                    lastDate: DateTime.now().add(const Duration(days: 1)),
+                    initialDate: day ?? widget.month,
+                    firstDate: widget.month,
+                    lastDate: end.isBefore(today) ? end : today,
                   );
-                  if (picked != null) setState(() => day = picked);
+                  if (mounted && picked != null) {
+                    setState(() {
+                      day = picked;
+                      error = '';
+                    });
+                  }
                 },
           icon: const Icon(Icons.calendar_month_outlined),
-          label: Text('Ngày ${_dmy(_iso(day))}'),
+          label: Text(
+            day == null
+                ? 'Chọn ngày · ${widget.month.month}/${widget.month.year}'
+                : 'Ngày ${_dmy(_iso(day!))}',
+          ),
         ),
         const SizedBox(height: 12),
         SegmentedButton<int>(
@@ -310,6 +372,7 @@ class _MarkDialogState extends State<_MarkDialog> {
         const SizedBox(height: 8),
         TextField(
           controller: reason,
+          enabled: !busy,
           maxLength: 200,
           decoration: const InputDecoration(labelText: 'Lý do / ghi chú'),
         ),

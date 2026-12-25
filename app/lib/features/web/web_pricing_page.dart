@@ -83,7 +83,10 @@ class _WebPricingPageState extends State<WebPricingPage> {
   }
 
   Future<void> load() async {
+    if (busy) return;
     setState(() {
+      rows = [];
+      schools = [];
       busy = true;
       error = '';
     });
@@ -133,14 +136,19 @@ class _WebPricingPageState extends State<WebPricingPage> {
         actions: [
           if (widget.canEdit)
             FilledButton.icon(
-              onPressed: busy ? null : () => edit(),
+              onPressed: busy || error.isNotEmpty ? null : () => edit(),
               icon: const Icon(Icons.add),
               label: const Text('Tạo mới'),
             ),
         ],
       ),
       BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      if (error.isNotEmpty)
+        InlineMessage(
+          error,
+          tone: Tone.danger,
+          action: TextButton(onPressed: load, child: const Text('Thử lại')),
+        ),
       if (rows.isEmpty && !busy && error.isEmpty)
         const EmptyState(
           icon: Icons.sell_outlined,
@@ -148,7 +156,7 @@ class _WebPricingPageState extends State<WebPricingPage> {
           message:
               'Tạo bảng giá riêng cho một trường hoặc khuyến mãi theo mùa.',
         )
-      else
+      else if (rows.isNotEmpty)
         AppTable(
           columns: const [
             'Tên',

@@ -18,14 +18,45 @@ export async function webAttendance(
   const actor = await counterActor(db, webActor);
   if (body) {
     const entryId = id(body.id, "Mã chấm công");
-    if (await processed(db, actor, entryId))
-      return Response.json({ ok: true, repeated: true });
     const employee = id(body.employee_id, "Nhân viên"),
       day = validWorkDay(body.day),
       units = body.units,
       reason = text(body.reason, "Lý do chấm công", 200);
     if (typeof units !== "number" || ![0, 1, 2].includes(units))
       throw new ApiError(400, "Công là 0 / 0,5 / 1 ngày.");
+    // ID dùng chung giữa các nghiệp vụ. Chỉ xác nhận lần gửi lại đúng
+    // nhân viên, người chấm, ngày công và lý do đã ghi tại quầy này.
+    async function confirm(repeated: boolean) {
+      const result = await db
+        .prepare(
+          `SELECT a.id FROM attendance_entries a
+          WHERE a.store_id=? AND a.id=? AND a.device_id=? AND a.user_id=?
+            AND a.employee_id=? AND a.work_day=? AND a.day_units=? AND a.reason=?
+            AND NOT EXISTS (SELECT 1 FROM attendance_rejections r WHERE r.store_id=a.store_id AND r.id=a.id)`,
+        )
+        .bind(
+          actor.store_id,
+          entryId,
+          actor.device_id,
+          actor.user_id,
+          employee,
+          day,
+          units,
+          reason,
+        )
+        .first();
+      if (!result)
+        throw new ApiError(
+          409,
+          "Mã chấm công đã dùng hoặc bản chấm bị từ chối. Kiểm tra lại bảng công.",
+          "IDEMPOTENCY_CONFLICT",
+        );
+      return Response.json(
+        { ok: true, id: entryId, repeated },
+        { status: repeated ? 200 : 201 },
+      );
+    }
+    if (await processed(db, actor, entryId)) return confirm(true);
     const created = new Date().toISOString();
     if (day > new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10))
       throw new ApiError(400, "Không chấm công cho ngày tương lai.");
@@ -49,7 +80,7 @@ export async function webAttendance(
         "Kỳ lương đã chốt; cần hủy chốt kỳ lương trước khi sửa công.",
         "PAYROLL_LOCKED",
       );
-    await submit(db, actor, entryId, [
+    const inserted = await submit(db, actor, entryId, [
       {
         table: "attendance_entries",
         row: {
@@ -66,7 +97,7 @@ export async function webAttendance(
         },
       },
     ]);
-    return Response.json({ ok: true }, { status: 201 });
+    return confirm(!inserted);
   }
   const from = validWorkDay(url.searchParams.get("from")),
     to = validWorkDay(url.searchParams.get("to"));

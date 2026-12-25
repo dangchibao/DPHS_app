@@ -8,8 +8,7 @@ import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
-import '../settings/bank_account.dart';
-import '../settings/bank_account_page.dart' show BankTransferDetails;
+import 'web_bank_page.dart' show WebTransferAccount;
 import 'web_cart_cache.dart';
 import 'web_combos_page.dart';
 import 'web_invoice_pdf.dart';
@@ -71,7 +70,6 @@ class _WebPosPageState extends State<WebPosPage> {
   final discount = TextEditingController();
   final received = TextEditingController();
   String method = 'cash', error = '';
-  BankAccount? bankAccount;
   bool busy = false, receivedTouched = false;
   String requestId = const Uuid().v7();
   Key pickerKey = UniqueKey();
@@ -195,20 +193,6 @@ class _WebPosPageState extends State<WebPosPage> {
       }
     } catch (_) {
       /* Không xem được combo thì không hiện nút thêm combo. */
-    }
-    try {
-      final data = await client.get('/web/bank');
-      if (mounted && data['configured'] == true) {
-        final account = BankAccount.fromJson({
-          'bank_name': data['bank_name'],
-          'account_number': data['account_number'],
-          'account_holder': data['account_holder'],
-          'qr_png': data['qr_png'] ?? '',
-        });
-        setState(() => bankAccount = account);
-      }
-    } catch (_) {
-      /* Chưa cấu hình hoặc không có quyền xem: bán chuyển khoản không hiện QR. */
     }
   }
 
@@ -752,10 +736,21 @@ class _WebPosPageState extends State<WebPosPage> {
       if (cache.restoreFailed) throw const FormatException();
       final data = cache.takeInitial();
       if (data == null) return;
+      draftNumber = data['number'] as int;
+      var partial = data['incomplete'] == true;
+      for (final raw in data['drafts'] as List? ?? const []) {
+        try {
+          drafts.add(_decodeDraft(raw as Map<String, Object?>));
+        } catch (_) {
+          partial = true;
+        }
+      }
       final current = data['current'] as Map<String, Object?>?;
       final pending = data['pending'] as Map<String, Object?>?;
-      draftNumber = data['number'] as int;
-      drafts.addAll(rowsOf(data, 'drafts').map(_decodeDraft));
+      if (partial) {
+        cartNotice =
+            'Chỉ khôi phục được một phần. Còn ${drafts.length} giỏ tạm. Kiểm tra Hóa đơn trước khi thu tiền.';
+      }
       if (current != null) loadDraft(_decodeDraft(current));
       if (pending != null) {
         if (pending['id'] != requestId || cart.isEmpty) {
@@ -773,13 +768,13 @@ class _WebPosPageState extends State<WebPosPage> {
         scheduleQuote();
         syncReceived();
       }
+      if (partial) return;
       cartNotice = current == null
           ? 'Đã khôi phục ${drafts.length} giỏ tạm.'
           : 'Đã khôi phục giỏ. Kiểm tra lại số lượng và tiền trước khi thu.';
     } catch (_) {
-      drafts.clear();
       resetSale();
-      cache.save(null);
+      saveCarts();
       cartNotice =
           'Không mở được giỏ cũ. Nếu vừa thu tiền, hãy đối chiếu Hóa đơn.';
     }
@@ -1369,7 +1364,8 @@ class _WebPosPageState extends State<WebPosPage> {
             error = '';
           }),
         ),
-        if (method == 'bank') BankTransferDetails(account: bankAccount),
+        if (method == 'bank')
+          WebTransferAccount(key: ValueKey('bank-$requestId'), client: client),
         const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1488,11 +1484,16 @@ class _WebPosPageState extends State<WebPosPage> {
               const SizedBox(height: 8),
             ],
             if (saveFailed)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Không lưu được giỏ trong tab. Đừng tải lại trang.',
-                  style: TextStyle(color: AppColors.warning),
+              InlineMessage(
+                'Không lưu được giỏ đầy đủ. Đừng đóng hoặc tải lại trang. Kiểm tra dung lượng trình duyệt.',
+                tone: Tone.warning,
+                action: TextButton(
+                  onPressed: busy || scanning
+                      ? null
+                      : () {
+                          setState(() => saveCarts(pending: retryBody));
+                        },
+                  child: const Text('Thử lưu giỏ'),
                 ),
               ),
             if (message.isNotEmpty)

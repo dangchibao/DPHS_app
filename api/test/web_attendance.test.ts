@@ -34,8 +34,36 @@ it("Web chấm công: ghi, sửa lại lấy bản mới nhất, chặn ngày t�
         reason: "Đi làm cả ngày",
         ...extra,
       }).then(json);
-    await mark(1);
-    await mark(1); // gửi lại cùng mã
+    expect(await mark(1)).toMatchObject({
+      ok: true,
+      id: uid(1),
+      repeated: false,
+    });
+    expect(await mark(1)).toMatchObject({
+      ok: true,
+      id: uid(1),
+      repeated: true,
+    });
+    for (const changed of [
+      { units: 1 },
+      { reason: "Sửa công" },
+      { employee_id: "u1" },
+      { day: "2020-02-29" },
+    ]) {
+      await expect(mark(1, changed)).rejects.toMatchObject({
+        status: 409,
+        code: "IDEMPOTENCY_CONFLICT",
+      });
+    }
+    await expect(
+      webAttendance(f.db, { ...a, user_id: "u2" }, base, {
+        id: uid(1),
+        employee_id: "u2",
+        day: today,
+        units: 2,
+        reason: "Đi làm cả ngày",
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
     expect(
       (
         f.sqlite.prepare("SELECT COUNT(*) n FROM attendance_entries").get() as {
@@ -52,6 +80,7 @@ it("Web chấm công: ghi, sửa lại lấy bản mới nhất, chặn ngày t�
     });
     await new Promise((r) => setTimeout(r, 5));
     await mark(5, { units: 1, reason: "Về sớm, nửa ngày" });
+    expect(await mark(1)).toMatchObject({ repeated: true });
     const month = today.slice(0, 8);
     const list = await json(
       await webAttendance(

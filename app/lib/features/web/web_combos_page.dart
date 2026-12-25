@@ -50,7 +50,10 @@ class _WebCombosPageState extends State<WebCombosPage> {
   }
 
   Future<void> load() async {
+    if (busy) return;
     setState(() {
+      rows = [];
+      products = [];
       busy = true;
       error = '';
     });
@@ -91,21 +94,26 @@ class _WebCombosPageState extends State<WebCombosPage> {
         actions: [
           if (widget.canEdit)
             FilledButton.icon(
-              onPressed: busy ? null : () => edit(),
+              onPressed: busy || error.isNotEmpty ? null : () => edit(),
               icon: const Icon(Icons.add),
               label: const Text('Tạo combo'),
             ),
         ],
       ),
       BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      if (error.isNotEmpty)
+        InlineMessage(
+          error,
+          tone: Tone.danger,
+          action: TextButton(onPressed: load, child: const Text('Thử lại')),
+        ),
       if (rows.isEmpty && !busy && error.isEmpty)
         const EmptyState(
           icon: Icons.inventory_outlined,
           title: 'Chưa có combo nào',
           message: 'Tạo combo để bán trọn bộ đồng phục với giá ưu đãi.',
         )
-      else
+      else if (rows.isNotEmpty)
         AppTable(
           columns: const ['Combo', 'Giá cả bộ', 'Gồm', 'Trạng thái'],
           rightAligned: const {1},
