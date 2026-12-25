@@ -311,6 +311,7 @@ class _WebPosPageState extends State<WebPosPage> {
     if (lists.isEmpty) return const [];
     final only = lists.length == 1 ? lists.single : null;
     return [
+      const SizedBox(height: 8),
       InlineMessage(
         'Khách đại lý đang tính theo giá bán lẻ.',
         tone: Tone.warning,
@@ -1479,10 +1480,6 @@ class _WebPosPageState extends State<WebPosPage> {
             ),
           ],
         ),
-        if (bankError.isNotEmpty && !pricing) ...[
-          const SizedBox(height: 8),
-          InlineMessage(bankError, tone: Tone.warning),
-        ],
         if (method == 'cash' && cart.isNotEmpty && !pricing && total > 0) ...[
           const SizedBox(height: 8),
           Wrap(
@@ -1519,7 +1516,11 @@ class _WebPosPageState extends State<WebPosPage> {
 
   Widget footer(bool picking) {
     final waiting = scanning || pricing;
-    final message = ruleError.isNotEmpty ? ruleError : error;
+    final message = [
+      ruleError,
+      error,
+      if (!waiting && !picking) bankError,
+    ].firstWhere((m) => m.isNotEmpty, orElse: () => '');
     final label = busy
         ? 'Đang xử lý…'
         : scanning

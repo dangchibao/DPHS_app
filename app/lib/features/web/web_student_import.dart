@@ -384,12 +384,12 @@ class _StudentImportDialogState extends State<StudentImportDialog> {
               tone: wrong.isNotEmpty ? Tone.warning : Tone.info,
             ),
             AppTable(
-              columns: const ['Mã', 'Học sinh', 'Phụ huynh', 'SĐT'],
+              columns: const ['Học sinh', 'Mã', 'Phụ huynh', 'SĐT'],
               rows: [
                 for (final r in rows.take(5))
                   [
-                    r.code.isEmpty ? 'Tự tạo' : r.code,
                     r.name,
+                    r.code.isEmpty ? 'Tự tạo' : r.code,
                     r.parent.isEmpty ? 'Phụ huynh em ${r.name}' : r.parent,
                     r.phone,
                   ],

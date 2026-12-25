@@ -266,7 +266,12 @@ it("Thu gộp trừ hóa đơn cũ trước, có lịch sử từng lần và g�
     ).rejects.toMatchObject({ code: "DEBT_CHANGED" });
     await expect(collect({ ...body, amount: 550001 })).rejects.toMatchObject({
       code: "BUSINESS_CONFLICT",
+      message: "Số thu vượt số còn nợ (550.000 đ).",
     });
+    // Đang xem số cũ thì báo công nợ đã đổi, dù số nhập đã vượt số còn nợ.
+    await expect(
+      collect({ ...body, amount: 600000, expected_debt: 600000 }),
+    ).rejects.toMatchObject({ code: "DEBT_CHANGED" });
     const paid = await collect(body, f.cashier);
     expect(paid).toMatchObject({
       amount: 300000,
@@ -316,12 +321,33 @@ it("Thu gộp trừ hóa đơn cũ trước, có lịch sử từng lần và g�
     });
     expect(JSON.parse(audit[0].changes_json).payments).toHaveLength(3);
     // Thu từng hóa đơn vẫn như cũ và trả về mã khoản thu để in phiếu.
-    const single = await collect({
+    const one = {
       id: uid(21),
       document_id: third.document_id,
       amount: 100000,
-    });
+      expected_debt: 250000,
+    };
+    await expect(
+      collect({ ...one, expected_debt: 300000 }),
+    ).rejects.toMatchObject({ code: "DEBT_CHANGED" });
+    const single = await collect(one);
     expect(single).toMatchObject({ remaining: 150000, repeated: false });
+    // Hóa đơn đã thu hết ở quầy khác cũng báo công nợ đã đổi.
+    await expect(
+      collect({
+        id: uid(22),
+        document_id: second.document_id,
+        amount: 100000,
+        expected_debt: 100000,
+      }),
+    ).rejects.toMatchObject({ code: "DEBT_CHANGED" });
+    await expect(
+      collect({
+        id: uid(22),
+        document_id: second.document_id,
+        amount: 100000,
+      }),
+    ).rejects.toThrow("Hóa đơn này không còn nợ.");
     const history = await webDebts(
       f.db,
       f.owner,

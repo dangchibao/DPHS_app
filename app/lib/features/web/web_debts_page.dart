@@ -247,9 +247,12 @@ class _CollectDialogState extends State<_CollectDialog> {
         for (final d in rowsOf(data))
           if (widget.onlyDocument == null || d['id'] == widget.onlyDocument) d,
       ];
-      selected = docs.length > 1
-          ? combined
-          : docs.firstOrNull?['id'] as String?;
+      // Tải lại thì giữ hóa đơn đang chọn nếu còn nợ.
+      if (!docs.any((d) => d['id'] == selected)) {
+        selected = docs.length > 1
+            ? combined
+            : docs.firstOrNull?['id'] as String?;
+      }
       amount.text = docs.isEmpty ? '' : groupedVnd(balance);
     } catch (e) {
       error = friendlyError(e);
@@ -270,11 +273,11 @@ class _CollectDialogState extends State<_CollectDialog> {
         pending ??
         Map<String, Object?>.unmodifiable({
           'id': const Uuid().v7(),
-          if (selected == combined) ...{
-            'customer_id': widget.customerId,
-            'expected_debt': owed,
-          } else
+          if (selected == combined)
+            'customer_id': widget.customerId
+          else
             'document_id': selected,
+          'expected_debt': balance,
           'amount': value,
           'method': method,
         });
@@ -306,8 +309,9 @@ class _CollectDialogState extends State<_CollectDialog> {
         pending = null;
         await load();
         if (mounted && error.isEmpty) {
-          error =
-              'Công nợ của khách vừa thay đổi. Kiểm tra lại số tiền rồi thu.';
+          error = docs.isEmpty
+              ? 'Khoản nợ này vừa được thu xong ở nơi khác. Không thu thêm tiền của khách.'
+              : 'Công nợ của khách vừa thay đổi. Kiểm tra lại số tiền rồi thu.';
         }
       } else if (e is CloudError && e.code == 'COLLECTION_CONFLICT') {
         conflict = true;

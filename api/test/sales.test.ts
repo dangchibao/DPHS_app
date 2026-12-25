@@ -140,6 +140,31 @@ describe("Hóa đơn tại API", () => {
         ?.quantity,
     ).toBe(9);
   });
+  it("Hóa đơn của máy offline theo mức giảm 10% của máy dù chủ đặt mức thấp hơn trên Web", async () => {
+    database.sqlite.exec(
+      "INSERT INTO store_settings(store_id,key,value) VALUES('s1','cashier_discount_percent','5')",
+    );
+    const sale = (discount: number) =>
+      push(
+        database.db,
+        { ...actor, role: "cashier", issued_role: "cashier" },
+        {
+          mutations: [
+            {
+              id: "cashier-sale",
+              records: discounted(100000, discount, {
+                manual_discount: discount,
+              }),
+            },
+          ],
+        },
+      );
+    await expect(sale(10001)).rejects.toMatchObject({ code: "DISCOUNT_LIMIT" });
+    await sale(10000);
+    expect(
+      database.sqlite.prepare("SELECT total FROM documents").get()?.total,
+    ).toBe(90000);
+  });
   it("Không chấp nhận cộng giảm thủ công trá hình, vẫn nhận revision offline đã duyệt", async () => {
     const promotion = await commercial("promo", "promotion", { value: 50000 });
     await commercial("promo", "promotion", { value: 1000 }, 0, "v2");

@@ -2,8 +2,9 @@
 
 Người dùng đã cho phép tiếp tục tự động giữa các phase. Đây là mốc tích hợp đang phát triển, chưa phải nghiệm thu toàn bộ yêu cầu và chưa dùng cho dữ liệu thật.
 
-## Web 0.7.8+15 · schema 31
+## Web 0.7.9+16 · schema 31
 
+- 25/12 · [Khách đại lý, thu gộp nợ, in phiếu, đổi giá hàng loạt, nhập danh sách lớp](web-completion-20261225.md). Sửa lỗi mất con trỏ khi đang gõ, giữ số lần gọi D1 cố định cho đơn dài, hóa đơn tối đa 48 dòng.
 - 25/12 · [Hủy đơn may, in phiếu may](web-tailoring-cancel-20261225.md). Nhập số tiền trả lại khách, giữ phần cọc còn lại, xóa nợ. Dữ liệu mẫu cũ tự nâng cấp khi mở Web.
 - 25/12 · [Tiền trong ca, kiểm kê, thẻ kho và nhiều size](web-shift-stock-20261225.md). Chặn hai quầy ghi đè nhau, tự lấy số phiếu mới khi nhiều quầy bán cùng lúc.
 - 25/12 · [Giữ hàng, tiến độ may, đổi trả và chuyển kho](web-operations-20261225.md). Kiểm tra gửi lại cùng mã, số tiền xác nhận, lịch sử và tồn kho trên bản sao của hai cửa hàng mẫu. Xem [cách mở Web và thử giỏ tạm](web-main-20261224.md).

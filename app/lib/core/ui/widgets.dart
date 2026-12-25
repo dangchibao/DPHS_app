@@ -96,7 +96,10 @@ class PageHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: Gap.md),
       child: LayoutBuilder(
-        builder: (context, box) => box.maxWidth < Breakpoints.phone
+        // Nhiều nút thì xếp xuống dưới để tiêu đề không bị ép thành nhiều dòng.
+        builder: (context, box) =>
+            box.maxWidth < Breakpoints.phone ||
+                actions.length > 3 && box.maxWidth < 1000
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

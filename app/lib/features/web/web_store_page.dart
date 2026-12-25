@@ -56,7 +56,8 @@ class _WebStorePageState extends State<WebStorePage> {
   void changed(String _) => setState(() {
     requestId = const Uuid().v7();
     saved = false;
-    error = '';
+    // Nơi khác vừa sửa thì giữ dòng báo, vì nút "Tải lại" nằm ở đó.
+    if (!stale) error = '';
   });
 
   void accept(Map<String, Object?> data) {
@@ -119,7 +120,10 @@ class _WebStorePageState extends State<WebStorePage> {
       saved = true;
     } catch (e) {
       if (mounted) {
-        stale = e is CloudError && e.code == 'STALE_EDIT';
+        // Mã đã dùng: lần lưu trước đã ghi nhưng mất phản hồi, rồi nơi khác sửa.
+        stale =
+            e is CloudError &&
+            const {'STALE_EDIT', 'IDEMPOTENCY_CONFLICT'}.contains(e.code);
         error = friendlyError(e);
       }
     } finally {

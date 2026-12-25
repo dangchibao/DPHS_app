@@ -45,8 +45,11 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
     moreHistory = false;
     historyCursor = '';
     error = null;
+    unissued = '';
   }
 
+  /// Kỳ vừa xem mà chưa có phiếu nào được chốt.
+  String unissued = '';
   bool busy = false, moreEmployees = false, moreHistory = false;
   bool sending = false;
   @override
@@ -124,6 +127,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
             rows = [if (next) ...rows, ...rowsOf(data)];
             historyCursor = data['cursor'] as String;
             moreHistory = data['has_more'] == true;
+            if (rows.isEmpty) unissued = '$requestedMonth-01';
           }
         });
       }
@@ -372,7 +376,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
                 decoration: const InputDecoration(
                   labelText: 'Kỳ lương',
                   hintText: '2026-11',
-                  helperText: 'Năm-tháng, ví dụ 2026-11',
+                  helperText: 'Năm-tháng',
                 ),
               ),
             ),
@@ -481,10 +485,14 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
           title: 'Chưa có nhân viên tại cửa hàng',
         )
       else if (!busy && error == null && quote == null && rows.isEmpty)
-        const EmptyState(
+        EmptyState(
           icon: Icons.payments_outlined,
-          title: 'Chọn nhân viên và kỳ lương',
-          message: 'Bấm Xem kỳ lương để mở phiếu đã chốt, hoặc Dự tính hiện tại để xem tạm tính.',
+          title: unissued.isEmpty
+              ? 'Chọn nhân viên và kỳ lương'
+              : '${periodName(unissued)} chưa chốt lương',
+          message: unissued.isEmpty
+              ? 'Bấm Xem kỳ lương để mở phiếu đã chốt, hoặc Dự tính hiện tại để xem tạm tính.'
+              : 'Bấm Dự tính hiện tại để xem tạm tính rồi chốt.',
         ),
       if (moreHistory)
         Align(

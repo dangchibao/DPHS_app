@@ -1,5 +1,6 @@
 import { auditStatement } from "./audit";
 import type { Actor } from "./auth";
+import { defaultCashierDiscount } from "./sales";
 import { ApiError, checkPermission, rolePermissions, sha256 } from "./security";
 import {
   counterActor,
@@ -8,9 +9,6 @@ import {
   requireWeb,
   retryNumber,
 } from "./web_ops";
-
-/** Phần giảm tay tối đa của thu ngân khi chủ chưa cấu hình (xem sales.ts). */
-const defaultDiscount = 10;
 
 function line(value: unknown, field: string, max: number, breaks = false) {
   const clean = String(value ?? "")
@@ -49,7 +47,9 @@ async function read(db: D1Database, actor: Actor) {
       .bind(actor.store_id),
   ]);
   const saved = new Map(settings.results.map((r) => [r.key, r.value])),
-    percent = Number(saved.get("cashier_discount_percent") ?? defaultDiscount);
+    percent = Number(
+      saved.get("cashier_discount_percent") ?? defaultCashierDiscount,
+    );
   return {
     code: store.results[0]?.code ?? "",
     name: store.results[0]?.name ?? "",
@@ -58,7 +58,7 @@ async function read(db: D1Database, actor: Actor) {
     slip_note: saved.get("slip_note") ?? "",
     cashier_discount_percent: Number.isFinite(percent)
       ? percent
-      : defaultDiscount,
+      : defaultCashierDiscount,
     lww_key: saved.get("info_version") ?? null,
     can_edit:
       rolePermissions[actor.role].includes("configure") &&

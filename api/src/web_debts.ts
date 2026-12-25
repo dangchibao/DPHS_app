@@ -216,27 +216,31 @@ async function collect(
       )
       .bind(actor.store_id, documentId)
       .first<{ customer_id: string; outstanding: number }>();
-    if (!debt || debt.outstanding <= 0)
-      throw new ApiError(409, "Hóa đơn này không còn nợ.");
-    customer = debt.customer_id;
-    debts = [{ id: documentId, outstanding: debt.outstanding }];
-  } else {
-    debts = await unpaid(db, actor, customerId!);
-    if (!debts.length) throw new ApiError(409, "Khách này không còn nợ.");
-  }
+    customer = debt?.customer_id ?? null;
+    debts =
+      debt && debt.outstanding > 0
+        ? [{ id: documentId, outstanding: debt.outstanding }]
+        : [];
+  } else debts = await unpaid(db, actor, customerId!);
   const owed = debts.reduce((n, d) => n + d.outstanding, 0);
-  if (amount > owed)
-    throw new ApiError(
-      409,
-      `Số thu vượt số còn nợ (${owed}).`,
-      "BUSINESS_CONFLICT",
-    );
-  // Khoản gộp chia theo danh sách người thu đang xem. Danh sách đổi thì xem lại.
+  // Người khác vừa thu hoặc khách vừa mua thêm: để người thu xem lại số mới
+  // trước, kể cả khi số tiền đang nhập đã vượt số còn nợ.
   if (body.expected_debt != null && body.expected_debt !== owed)
     throw new ApiError(
       409,
       "Công nợ của khách vừa thay đổi. Tải lại rồi thu.",
       "DEBT_CHANGED",
+    );
+  if (!owed)
+    throw new ApiError(
+      409,
+      documentId ? "Hóa đơn này không còn nợ." : "Khách này không còn nợ.",
+    );
+  if (amount > owed)
+    throw new ApiError(
+      409,
+      `Số thu vượt số còn nợ (${new Intl.NumberFormat("vi-VN").format(owed)} đ).`,
+      "BUSINESS_CONFLICT",
     );
   const nowIso = new Date().toISOString(),
     records: SyncRecord[] = [];

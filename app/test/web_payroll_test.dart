@@ -59,6 +59,44 @@ void main() {
       },
     );
   }
+  testWidgets('Kỳ chưa chốt lương được báo rõ, đổi kỳ thì trở lại lời nhắc', (
+    tester,
+  ) async {
+    final api = CloudApi(
+      'https://fixture.test',
+      client: MockClient(
+        (req) async => http.Response(
+          jsonEncode(
+            req.url.queryParameters.containsKey('employee_id')
+                ? {'rows': [], 'cursor': '', 'has_more': false}
+                : {
+                    'employees': [
+                      {'id': 'u1', 'display_name': 'QA', 'active': 1},
+                    ],
+                    'cursor': 'u1',
+                    'has_more': false,
+                  },
+          ),
+          200,
+        ),
+      ),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebPayrollPage(api: api)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Chọn nhân viên và kỳ lương'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '2026-11');
+    await tester.tap(find.text('Xem kỳ lương'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kỳ 11/2026 chưa chốt lương'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '2026-10');
+    await tester.pumpAndSettle();
+    expect(find.text('Chọn nhân viên và kỳ lương'), findsOneWidget);
+  });
   testWidgets(
     'Web xem lương mobile hiển thị đúng hoa hồng/thưởng và chặn kỳ sai trước API',
     (tester) async {

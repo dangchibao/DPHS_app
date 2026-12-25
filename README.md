@@ -2,9 +2,11 @@
 
 Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA hỗ trợ bán hàng, quản lý và báo cáo khi có mạng. Tiền nguyên VND, UI tiếng Việt.
 
-## Web 0.7.8+15 trên nhánh main
+## Web 0.7.9+16 trên nhánh main
 
 Mở [Mo-Web-DPHS.cmd](Mo-Web-DPHS.cmd) bằng cách nhấp đúp trong thư mục dự án trên Windows. Web và API chạy trên máy này với hai cửa hàng mẫu. Khi máy chủ đã chạy, vào [Đồng phục Ngọc Thanh](http://localhost:8080/). Xem tài khoản thử trong tệp riêng `artifacts/qa-web/TAI-KHOAN-QA.txt`. Chọn **Hỗ trợ nâng cao** ở màn đăng nhập để xem phiên bản. Không dùng dữ liệu thật. Xem [cách mở lại và các bước thử](docs/phases/web-main-20261224.md).
+
+**25/12/2026 · [Khách đại lý, thu gộp nợ, in phiếu, đổi giá hàng loạt và nhập danh sách lớp](docs/phases/web-completion-20261225.md)**. Chủ vào **Thông tin cửa hàng** nhập địa chỉ, số điện thoại để in lên phiếu và đặt mức giảm giá tối đa cho thu ngân. Khách nợ nhiều hóa đơn thì thu một lần bằng **Thu gộp**. Mỗi hóa đơn tối đa 48 dòng hàng. Khách chuyển khoản thì nhập đúng số phải thu.
 
 **25/12/2026 · [Hủy đơn may và in phiếu may](docs/phases/web-tailoring-cancel-20261225.md)**. Chủ hoặc quản lý mở đơn trong **May riêng**, chọn **Hủy đơn** rồi nhập số tiền trả lại khách. Phần cọc còn lại cửa hàng giữ, nợ được xóa, tồn kho không đổi. Nhận đơn xong có thể in phiếu cho khách giữ. Cập nhật API và cơ sở dữ liệu lên schema 31 trước khi dùng bản Web này.
 

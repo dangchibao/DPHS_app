@@ -304,6 +304,57 @@ void main() {
     expect(find.text('Thu tiền'), findsOneWidget);
   });
 
+  testWidgets('Thu một hóa đơn mà nơi khác vừa thu thì giữ hóa đơn đang chọn', (
+    t,
+  ) async {
+    var left = 100000;
+    final api = _Api((uri, body) {
+      if (body != null) {
+        left = left == 100000 ? 60000 : 0;
+        throw const CloudError(409, 'DEBT_CHANGED', 'Công nợ vừa thay đổi.');
+      }
+      return {
+        'rows': [
+          for (final (id, debt) in [
+            ('d1', left == 0 ? 0 : 50000),
+            ('d2', left),
+          ])
+            if (debt > 0)
+              {
+                'id': id,
+                'code': 'HD-$id',
+                'total': 100000,
+                'outstanding': debt,
+              },
+        ],
+      };
+    });
+    await _show(
+      t,
+      _opener((c) => showCollectDialog(c, OpsClient(api), 'c1', 'An')),
+    );
+    await _press(t, find.text('Mở'));
+    await _press(t, find.textContaining('còn nợ 100.000'));
+    await _press(t, find.text('Thu tiền'));
+    expect(api.posts.last, {
+      'id': isA<String>(),
+      'document_id': 'd2',
+      'expected_debt': 100000,
+      'amount': 100000,
+      'method': 'cash',
+    });
+    expect(find.textContaining('vừa thay đổi. Kiểm tra lại'), findsOneWidget);
+    expect(
+      t.widget<TextField>(_field('Số tiền thu')).controller!.text,
+      '60.000',
+    );
+    await _press(t, find.text('Thu tiền'));
+    expect(api.posts.last['document_id'], 'd2');
+    expect(find.textContaining('Không thu thêm tiền'), findsOneWidget);
+    expect(find.text('Thu tiền'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('Lịch sử thu gồm cả tiền hoàn và phần trả hàng giảm nợ', (
     t,
   ) async {
@@ -696,7 +747,7 @@ void main() {
   testWidgets(
     'Thông tin cửa hàng: lưu đúng phiên bản, nơi khác sửa thì tải lại',
     (t) async {
-      var stale = false;
+      var stale = '';
       final saved = <String, Object?>{
         'name': 'Cửa hàng 1',
         'code': 'NT-CN01',
@@ -710,8 +761,8 @@ void main() {
       late final _Api api;
       api = _Api((uri, body) {
         if (body == null) return {...saved};
-        if (stale) {
-          throw const CloudError(409, 'STALE_EDIT', 'Vừa được sửa ở nơi khác.');
+        if (stale.isNotEmpty) {
+          throw CloudError(409, stale, 'Vừa được sửa ở nơi khác.');
         }
         saved
           ..addAll(body)
@@ -743,15 +794,19 @@ void main() {
         'base_lww': null,
       });
       expect(find.textContaining('Đã lưu.'), findsOneWidget);
-      stale = true;
-      await t.enterText(_field('Địa chỉ'), 'Nơi khác');
-      await _press(t, find.text('Lưu thông tin'));
-      expect(api.posts.last['base_lww'], 'v1');
-      await _press(t, find.text('Tải lại'));
-      expect(
-        t.widget<TextField>(_field('Địa chỉ')).controller!.text,
-        '12 Trần Phú',
-      );
+      for (final code in ['STALE_EDIT', 'IDEMPOTENCY_CONFLICT']) {
+        stale = code;
+        await t.enterText(_field('Địa chỉ'), 'Nơi khác');
+        await _press(t, find.text('Lưu thông tin'));
+        expect(api.posts.last['base_lww'], 'v1');
+        await t.enterText(_field('Địa chỉ'), 'Nơi khác nữa');
+        await t.pumpAndSettle();
+        await _press(t, find.text('Tải lại'));
+        expect(
+          t.widget<TextField>(_field('Địa chỉ')).controller!.text,
+          '12 Trần Phú',
+        );
+      }
       expect(t.takeException(), isNull);
     },
   );

@@ -11,7 +11,11 @@ import {
   promotionDiscount,
 } from "./commercial";
 
-/** Giới hạn giảm tay của thu ngân, theo phần trăm tiền hàng (mặc định 10%). */
+/** Mức giảm tay của thu ngân khi chủ chưa đặt, theo phần trăm tiền hàng. Bản
+ * Windows/Android luôn tự chặn ở mức này. */
+export const defaultCashierDiscount = 10;
+
+/** Giới hạn giảm tay của thu ngân. */
 export async function checkCashierDiscount(
   db: D1Database,
   actor: Actor,
@@ -27,10 +31,17 @@ export async function checkCashierDiscount(
     .bind(actor.store_id)
     .first<{ value: string }>();
   // Tính theo phần vạn để nhận cả mức lẻ như 7,5%.
-  const percent = Number(setting?.value ?? 10);
-  const limit = Number.isFinite(percent)
-    ? Math.round(Math.min(Math.max(percent, 0), 100) * 100)
-    : 0;
+  const percent = Number(setting?.value ?? defaultCashierDiscount);
+  // Máy Windows/Android chưa nhận được mức chủ đặt trên Web. Hóa đơn của máy về
+  // sau khi đã giao hàng nên không từ chối theo mức thấp hơn mức máy tự chặn.
+  const lowest =
+    actor.device_id === `web-counter-${actor.store_id}`
+      ? 0
+      : defaultCashierDiscount;
+  const limit = Math.round(
+    Math.min(Math.max(Number.isFinite(percent) ? percent : 0, lowest), 100) *
+      100,
+  );
   if (discount * 10000n > BigInt(amount) * BigInt(limit))
     throw new ApiError(
       403,

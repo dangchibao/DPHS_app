@@ -95,6 +95,7 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Chọn Chuyển hàng đi, kiểm tra đúng nơi nhận, từng size và số lượng. Bấm vào phiếu đã gửi để in phiếu giao kèm hàng.',
       'Khi hàng đến, mở Nhận hàng trên phiếu tương ứng. Đếm và nhập số thực nhận từng dòng, kể cả 0.',
       'Nếu nhận thiếu, ghi lý do. Kiểm tra kết quả trên phiếu sau khi xác nhận.',
+      'Gửi nhầm thì nơi nhận nhập 0 và ghi lý do. Nơi gửi lấy hàng về rồi cộng lại bằng Điều chỉnh kho.',
     ],
     _Tab.debt => [
       'Tìm theo tên có dấu, không dấu hoặc số điện thoại. Bật lọc quá hạn khi cần.',
