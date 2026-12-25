@@ -207,7 +207,7 @@ export default {
           "Phiếu giữ hàng vừa được giao hoặc giải phóng ở quầy khác. Mở lại phiếu để kiểm tra.",
         ],
         [
-          /TRANSFER_REFERENCE|TRANSFER_STOCK|UNIQUE constraint failed: transfer_receipts\./,
+          /TRANSFER_REFERENCE|TRANSFER_STOCK|UNIQUE constraint failed: transfer_(?:receipts|deliveries|events)\./,
           "DOCUMENT_CHANGED",
           "Phiếu chuyển kho vừa thay đổi. Tải lại danh sách để kiểm tra.",
         ],

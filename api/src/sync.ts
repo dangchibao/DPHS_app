@@ -10,7 +10,7 @@ import { validateTailorRule, validateTailorEvents } from "./tailoring";
 import { validateReturns } from "./returns";
 import { validateReservations } from "./reservations";
 import { validateSizeRule } from "./sizes";
-import { validateTransfers } from "./transfers";
+import { transferCancelled, validateTransfers } from "./transfers";
 import { redactAuditChanges } from "./audit_redaction";
 import {
   attendanceColumns,
@@ -481,6 +481,11 @@ function validateRecord(
       if (row.type === "CANCELLED")
         checkPermission(actor.role, "voidInvoice", actor.issued_role);
       else if (
+        row.type === transferCancelled &&
+        transfers.has(String(row.document_id))
+      )
+        checkPermission(actor.role, "stock", actor.issued_role);
+      else if (
         ["TAILOR_SEWING", "TAILOR_READY", "TAILOR_DELIVERED"].includes(
           String(row.type),
         )
@@ -791,6 +796,9 @@ async function pushOnce(
       mutation.records,
     );
     const transfers = await validateTransfers(db, actor, mutation.records, id);
+    // Hàng cộng lại khi hủy thuộc phiếu đã phát hành, không kèm chứng từ mới.
+    const transferDocuments = new Set(transfers.ids);
+    if (transfers.cancelled) transferDocuments.add(transfers.cancelled.id);
     const externalDocuments = new Set([
       ...returns,
       ...reservations,
@@ -848,7 +856,7 @@ async function pushOnce(
       externalDocuments,
     );
     for (const record of mutation.records)
-      validateRecord(record, actor, sales, returns, transfers.ids);
+      validateRecord(record, actor, sales, returns, transferDocuments);
     const immutableRecords = mutation.records.filter(
       (r) => !mutableTables.has(r.table),
     );
@@ -886,7 +894,7 @@ async function pushOnce(
     }
     const seen = new Set<string>();
     for (const record of mutation.records) {
-      validateRecord(record, actor, sales, returns, transfers.ids);
+      validateRecord(record, actor, sales, returns, transferDocuments);
       const recordKey = `${record.table}:${record.row.id}`;
       if (seen.has(recordKey))
         throw new ApiError(400, "Một bundle không được lặp cùng bản ghi.");
@@ -1264,6 +1272,25 @@ async function pushOnce(
           "TRANSFER_DISPATCH_SYNC",
           String(event.row.document_id),
           String(event.row.reason),
+        ),
+      );
+    }
+    if (transfers.cancelled) {
+      const { id: document, code, reason } = transfers.cancelled;
+      statements.push(
+        await auditStatement(
+          db,
+          actor,
+          "TRANSFER_CANCEL",
+          document,
+          reason,
+          {
+            quantity: mutation.records.reduce(
+              (total, r) => total + Number(r.row.quantity ?? 0),
+              0,
+            ),
+          },
+          code,
         ),
       );
     }

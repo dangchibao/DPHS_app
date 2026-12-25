@@ -154,6 +154,7 @@ it("Web chuyển kho giữa hai cửa hàng: gửi, nhận thiếu, không nhậ
     });
     await expect(receive(uid(5), { v1: 3 })).rejects.toMatchObject({
       status: 409,
+      code: "DOCUMENT_CHANGED",
     });
     expect(quantity(f, "s2")).toBe(3);
     const after = await json(await webTransfers(f.db, f.a, base));

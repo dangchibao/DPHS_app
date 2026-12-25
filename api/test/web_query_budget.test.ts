@@ -178,6 +178,24 @@ it("Phiếu dài nhất vẫn nằm trong số lượt gọi D1 của gói miễ
         counts: Object.fromEntries(items(20).map((i) => [i.variant_id, 2])),
       }),
     );
+    await f.within(() =>
+      webTransfers(f.db, f.a, base, {
+        action: "send",
+        id: uid(10),
+        target_store_id: "s2",
+        target_device_id: "web-counter-s2",
+        reason: "Gửi nhầm cửa hàng",
+        items: items(20),
+      }),
+    );
+    await f.within(() =>
+      webTransfers(f.db, f.a, base, {
+        action: "cancel",
+        id: uid(11),
+        document_id: uid(10),
+        reason: "Gửi nhầm cửa hàng",
+      }),
+    );
     const lines = f.sqlite
       .prepare(
         "SELECT id FROM invoice_lines WHERE document_id=? ORDER BY rowid",

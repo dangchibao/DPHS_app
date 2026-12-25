@@ -74,12 +74,150 @@ function project(
       ),
   ];
 }
+export const transferCancelled = "TRANSFER_CANCELLED";
+
+/**
+ * Hủy phiếu gửi nhầm và cộng hàng lại quầy gửi. Mỗi phiếu xuất chỉ có một dòng
+ * transfer_deliveries, do bên nhận ghi khi xác nhận hoặc bên gửi ghi khi hủy.
+ * Nhận và hủy cùng lúc thì D1 bỏ trọn lô đến sau, hàng không bị cộng hai nơi.
+ */
+async function validateCancellation(
+  db: D1Database,
+  actor: Actor,
+  records: SyncRecord[],
+  mutationId: string,
+) {
+  checkPermission(actor.role, "stock", actor.issued_role);
+  const events = records
+      .filter((r) => r.table === "document_events")
+      .map((r) => r.row),
+    movements = records
+      .filter((r) => r.table === "stock_movements")
+      .map((r) => r.row),
+    event = events[0];
+  if (
+    events.length !== 1 ||
+    events.length + movements.length !== records.length
+  )
+    throw new ApiError(
+      400,
+      "Hủy chuyển kho chỉ gồm một sự kiện hủy và hàng cộng lại kho.",
+    );
+  // Máy bán hàng làm việc được khi mất mạng nên không biết bên kia đã nhận chưa.
+  if (!actor.online_proxy)
+    throw new ApiError(403, "Phiếu chuyển kho chỉ hủy được trên Web.");
+  if (
+    event.store_id !== actor.store_id ||
+    event.user_id !== actor.user_id ||
+    event.related_id !== null
+  )
+    throw new ApiError(403, "Hủy chuyển kho sai người hoặc cửa hàng.");
+  instant(event.created_at);
+  const reason = text(event.reason, "Lý do hủy", 200),
+    id = text(event.document_id, "Phiếu chuyển");
+  const [found, sent] = await db.batch<Row>([
+    db
+      .prepare(
+        `SELECT d.code,d.device_id,d.issued_at,x.received_store_id closed_by,
+        json_extract(d.metadata_json,'$.target_device_id')='web-counter-'||json_extract(d.metadata_json,'$.target_store_id') online_target,
+        EXISTS(SELECT 1 FROM transfer_events e WHERE e.store_id=d.store_id AND e.document_id=d.id) dispatched
+        FROM documents d LEFT JOIN transfer_deliveries x ON x.store_id=d.store_id AND x.document_id=d.id
+        WHERE d.store_id=? AND d.id=? AND d.type='CK' AND d.kind='transfer_out'`,
+      )
+      .bind(actor.store_id, id),
+    db
+      .prepare(
+        "SELECT variant_id,quantity FROM invoice_lines WHERE store_id=? AND document_id=?",
+      )
+      .bind(actor.store_id, id),
+  ]);
+  const doc = found.results?.[0],
+    lines = sent.results ?? [];
+  if (!doc) throw new ApiError(404, "Không tìm thấy phiếu chuyển kho.");
+  if (doc.closed_by)
+    throw new ApiError(
+      409,
+      doc.closed_by === actor.store_id
+        ? "Phiếu này đã được hủy trước đó."
+        : "Cửa hàng nhận đã xác nhận phiếu này nên không hủy được nữa. Cần lấy hàng về thì nhờ bên nhận lập phiếu chuyển ngược lại.",
+      "DOCUMENT_CHANGED",
+    );
+  if (doc.device_id !== actor.device_id)
+    throw new ApiError(
+      409,
+      "Phiếu này gửi từ máy khác của cửa hàng. Trên Web chỉ hủy được phiếu gửi từ quầy trình duyệt.",
+    );
+  if (doc.dispatched && !doc.online_target)
+    throw new ApiError(
+      409,
+      "Nơi nhận là máy Windows/Android, có thể đã nhận hàng lúc mất mạng. Nhờ bên nhận nhập 0 và ghi lý do, rồi cộng hàng lại bằng Điều chỉnh kho.",
+    );
+  if (String(doc.issued_at) > String(event.created_at))
+    throw new ApiError(409, "Đồng hồ thiết bị sai.", "CLOCK_SKEW");
+  for (const movement of movements) {
+    scope(movement, actor);
+    text(movement.reason, "Lý do kho");
+    if (
+      movement.kind !== "reversal" ||
+      movement.document_id !== id ||
+      movement.created_at !== event.created_at
+    )
+      throw new ApiError(400, "Hàng cộng lại không khớp phiếu bị hủy.");
+  }
+  if (
+    movements.length !== lines.length ||
+    lines.some(
+      (line) =>
+        !movements.some(
+          (m) =>
+            m.variant_id === line.variant_id && m.quantity === line.quantity,
+        ),
+    )
+  )
+    throw new ApiError(400, "Cần cộng lại đúng toàn bộ hàng đã xuất.");
+  const closing: Row = {
+    id: event.id,
+    store_id: actor.store_id,
+    document_id: id,
+    received_store_id: actor.store_id,
+    received_device_id: actor.device_id,
+    receipt_code: doc.code,
+    counts_json: JSON.stringify(
+      lines.map((line) => ({ variant_id: line.variant_id, quantity: 0 })),
+    ),
+    reason,
+    user_id: actor.user_id,
+    receiver_name: actor.name,
+    created_at: event.created_at,
+  };
+  const projections = project(db, mutationId, "transfer_deliveries", closing);
+  // Phiếu lập xong nhưng chưa gửi được: chiếm luôn lượt gửi duy nhất, để lần
+  // gửi lại đến cùng lúc không đưa phiếu đã hủy sang máy nhận.
+  if (!doc.dispatched)
+    projections.push(
+      ...project(db, mutationId, "transfer_events", {
+        id: event.id,
+        store_id: actor.store_id,
+        device_id: actor.device_id,
+        document_id: id,
+        user_id: actor.user_id,
+        reason,
+        created_at: event.created_at,
+      }),
+    );
+  return { id, code: String(doc.code), reason, projections };
+}
+
 export async function validateTransfers(
   db: D1Database,
   actor: Actor,
   records: SyncRecord[],
   mutationId: string,
-): Promise<{ ids: Set<string>; projections: D1PreparedStatement[] }> {
+): Promise<{
+  ids: Set<string>;
+  projections: D1PreparedStatement[];
+  cancelled?: { id: string; code: string; reason: string };
+}> {
   const docs = records
       .filter((r) => r.table === "documents" && r.row.type === "CK")
       .map((r) => r.row),
@@ -91,6 +229,19 @@ export async function validateTransfers(
       .map((r) => r.row);
   const ids = new Set<string>(),
     projections: D1PreparedStatement[] = [];
+  if (
+    records.some(
+      (r) => r.table === "document_events" && r.row.type === transferCancelled,
+    )
+  ) {
+    const { projections, ...cancelled } = await validateCancellation(
+      db,
+      actor,
+      records,
+      mutationId,
+    );
+    return { ids, projections, cancelled };
+  }
   if (!docs.length && !events.length && !receipts.length)
     return { ids, projections };
   checkPermission(actor.role, "stock", actor.issued_role);
@@ -234,7 +385,8 @@ export async function validateTransfers(
       const lookup = await db.batch<Row>([
         db
           .prepare(
-            "SELECT * FROM transfer_offers WHERE store_id=? AND device_id=? AND id=?",
+            `SELECT o.*,(SELECT x.received_store_id FROM transfer_deliveries x WHERE x.store_id=o.source_store_id AND x.document_id=o.id) closed_by
+            FROM transfer_offers o WHERE o.store_id=? AND o.device_id=? AND o.id=?`,
           )
           .bind(
             actor.store_id,
@@ -249,6 +401,12 @@ export async function validateTransfers(
       ]);
       const offer = lookup[0].results?.[0],
         previous = lookup[1].results?.[0];
+      if (offer && offer.closed_by === offer.source_store_id)
+        throw new ApiError(
+          409,
+          "Bên gửi đã hủy phiếu này. Đừng nhập hàng vào kho. Nếu hàng đã tới, nhờ bên gửi lập phiếu mới.",
+          "DOCUMENT_CHANGED",
+        );
       if (
         !offer ||
         String(offer.dispatched_at) > String(doc.issued_at) ||

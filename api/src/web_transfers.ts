@@ -1,6 +1,7 @@
 import type { Actor } from "./auth";
 import { ApiError, checkPermission, sha256, text } from "./security";
 import type { SyncRecord } from "./sync";
+import { transferCancelled } from "./transfers";
 import {
   counterActor,
   pageOffset,
@@ -19,7 +20,8 @@ type Row = Record<string, unknown>;
  * Chuyển kho trên Web: quầy trình duyệt gửi hàng cho máy/quầy của cửa hàng khác
  * và nhận hàng được gửi tới quầy. Dùng đúng các bản ghi CK của native
  * (phiếu xuất → sự kiện gửi → phiếu nhận có biên nhận) nên validator chuyển kho,
- * sổ kho và đối soát chênh lệch giữ nguyên.
+ * sổ kho và đối soát chênh lệch giữ nguyên. Phiếu gửi nhầm được hủy khi bên nhận
+ * chưa xác nhận, hàng cộng lại quầy gửi.
  */
 export async function webTransfers(
   db: D1Database,
@@ -31,12 +33,16 @@ export async function webTransfers(
   checkPermission(webActor.role, "stock", webActor.issued_role);
   const actor = await counterActor(db, webActor);
   if (body) {
-    const action = body.action;
-    if (action === "send" || action === "receive")
-      return retryNumber("TRANSFER_REQUEST_CONFLICT", () =>
-        action === "send" ? send(db, actor, body) : receive(db, actor, body),
-      );
-    throw new ApiError(400, "Thao tác chuyển kho không hợp lệ.");
+    const run =
+      body.action === "send"
+        ? send
+        : body.action === "receive"
+          ? receive
+          : body.action === "cancel"
+            ? cancel
+            : null;
+    if (!run) throw new ApiError(400, "Thao tác chuyển kho không hợp lệ.");
+    return retryNumber("TRANSFER_REQUEST_CONFLICT", () => run(db, actor, body));
   }
   // Cửa hàng chưa từng dùng Web vẫn nhận được hàng: tạo sẵn quầy trình duyệt
   // của các cửa hàng khác để chọn làm nơi nhận, không cần máy native.
@@ -59,17 +65,22 @@ export async function webTransfers(
         `SELECT d.id,d.code,d.issued_at,d.metadata_json,
         EXISTS(SELECT 1 FROM transfer_events e WHERE e.store_id=d.store_id AND e.document_id=d.id) dispatched,
         x.receipt_code,x.counts_json received_counts,x.reason receipt_reason,x.receiver_name,x.created_at received_at,
+        COALESCE(x.received_store_id=d.store_id,0) cancelled,
+        (x.id IS NULL AND d.device_id=? AND (json_extract(d.metadata_json,'$.target_device_id')='web-counter-'||json_extract(d.metadata_json,'$.target_store_id')
+          OR NOT EXISTS(SELECT 1 FROM transfer_events e WHERE e.store_id=d.store_id AND e.document_id=d.id))) can_cancel,
         (SELECT json_group_array(json_object('variant_id',l.variant_id,'name',l.name,'size',l.size,'color',l.color,'quantity',l.quantity)) FROM invoice_lines l WHERE l.store_id=d.store_id AND l.document_id=d.id) items_json
         FROM documents d LEFT JOIN transfer_deliveries x ON x.store_id=d.store_id AND x.document_id=d.id
         WHERE d.store_id=? AND d.type='CK' AND d.kind='transfer_out' ORDER BY d.issued_at DESC,d.id DESC LIMIT 101 OFFSET ?`,
       )
-      .bind(actor.store_id, pageOffset(url, 100, "sent_page")),
+      .bind(actor.device_id, actor.store_id, pageOffset(url, 100, "sent_page")),
     db
       .prepare(
         `SELECT o.id,o.source_code,o.source_store_code,o.source_device_code,o.dispatched_at,o.items_json,o.notes,
         r.id receipt_id,r.counts_json received_counts,r.reason receipt_reason
         FROM transfer_offers o LEFT JOIN transfer_receipts r ON r.store_id=o.store_id AND r.offer_id=o.id
-        WHERE o.store_id=? AND o.device_id=? AND (?=0 OR r.id IS NULL) ORDER BY o.dispatched_at DESC,o.id DESC LIMIT 101 OFFSET ?`,
+        WHERE o.store_id=? AND o.device_id=? AND (?=0 OR r.id IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM transfer_deliveries x WHERE x.store_id=o.source_store_id AND x.document_id=o.id AND x.received_store_id=o.source_store_id)
+        ORDER BY o.dispatched_at DESC,o.id DESC LIMIT 101 OFFSET ?`,
       )
       .bind(
         actor.store_id,
@@ -304,9 +315,98 @@ async function send(
         throw error;
     }
   }
+  // Bấm gửi lại sau khi mất mạng, trong lúc màn hình khác đã hủy phiếu này.
+  const cancelled = await db
+    .prepare(
+      "SELECT 1 n FROM transfer_deliveries WHERE store_id=?1 AND document_id=?2 AND received_store_id=?1",
+    )
+    .bind(actor.store_id, docId)
+    .first();
+  if (cancelled)
+    throw new ApiError(
+      409,
+      "Phiếu này đã bị hủy ở màn hình khác, hàng đã cộng lại vào quầy. Lập phiếu mới nếu vẫn cần chuyển.",
+      "DOCUMENT_CHANGED",
+    );
   return Response.json(
     { id: doc.id, code: doc.code, dispatched: true },
     { status: sent ? 200 : 201 },
+  );
+}
+
+async function cancel(
+  db: D1Database,
+  actor: Actor,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const requestId = id(body.id, "Mã yêu cầu"),
+    docId = id(body.document_id, "Phiếu chuyển"),
+    reason = text(body.reason, "Lý do hủy", 200);
+  const [priors, docs, lines] = await db.batch<Row>([
+    db
+      .prepare(
+        "SELECT document_id,type,reason,user_id FROM document_events WHERE store_id=? AND id=?",
+      )
+      .bind(actor.store_id, requestId),
+    db
+      .prepare(
+        "SELECT code FROM documents WHERE store_id=? AND id=? AND type='CK' AND kind='transfer_out'",
+      )
+      .bind(actor.store_id, docId),
+    db
+      .prepare(
+        "SELECT variant_id,quantity FROM invoice_lines WHERE store_id=? AND document_id=?",
+      )
+      .bind(actor.store_id, docId),
+  ]);
+  const prior = priors.results[0],
+    doc = docs.results[0];
+  if (!doc) throw new ApiError(404, "Không tìm thấy phiếu chuyển kho.");
+  if (
+    prior &&
+    (prior.type !== transferCancelled ||
+      prior.document_id !== docId ||
+      prior.user_id !== actor.user_id ||
+      prior.reason !== reason)
+  )
+    throw conflict();
+  if (!prior) {
+    const nowIso = new Date().toISOString();
+    const records: SyncRecord[] = [
+      {
+        table: "document_events",
+        row: {
+          id: requestId,
+          store_id: actor.store_id,
+          document_id: docId,
+          type: transferCancelled,
+          related_id: null,
+          reason,
+          user_id: actor.user_id,
+          created_at: nowIso,
+        },
+      },
+      ...lines.results.map((line) => ({
+        table: "stock_movements",
+        row: {
+          id: uuidv7(),
+          store_id: actor.store_id,
+          device_id: actor.device_id,
+          variant_id: line.variant_id,
+          quantity: line.quantity,
+          kind: "reversal",
+          document_id: docId,
+          reason: `Hủy chuyển ${doc.code}`,
+          user_id: actor.user_id,
+          created_at: nowIso,
+        },
+      })),
+    ];
+    if (!(await submit(db, actor, requestId, records))) throw conflict();
+  }
+  return Response.json(
+    { id: requestId, document_id: docId, code: doc.code, cancelled: true },
+    { status: prior ? 200 : 201 },
   );
 }
 
@@ -359,7 +459,12 @@ async function receive(
     .prepare("SELECT id FROM transfer_receipts WHERE store_id=? AND offer_id=?")
     .bind(actor.store_id, offerId)
     .first();
-  if (received) throw new ApiError(409, "Phiếu chuyển này đã được nhận.");
+  if (received)
+    throw new ApiError(
+      409,
+      "Phiếu chuyển này đã được nhận rồi. Đóng cửa sổ để xem danh sách mới.",
+      "DOCUMENT_CHANGED",
+    );
   const sent = JSON.parse(String(offer.items_json)) as Row[];
   if (Object.keys(map).length !== sent.length)
     throw new ApiError(400, "Cần nhập số thực nhận từng món, kể cả 0.");

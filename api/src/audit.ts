@@ -50,6 +50,7 @@ export async function auditStatement(
     "RESERVATION_SYNC",
     "TRANSFER_SYNC",
     "TRANSFER_DISPATCH_SYNC",
+    "TRANSFER_CANCEL",
   ].includes(action);
   const document =
     documentAction && !documentCode && !catalogEntity

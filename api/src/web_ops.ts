@@ -310,6 +310,7 @@ export async function submit(
  * Mỗi bên chờ một khoảng ngẫu nhiên, dài dần, để không đụng nhau lần nữa.
  * `repeated` là mã lỗi khi yêu cầu song song cùng mã đã ghi trước: lần chạy sau
  * đọc phiếu đó và đối chiếu nội dung. Không khớp thì trả lại đúng lỗi này.
+ * Phiếu chuyển vừa được nhận hoặc hủy ở nơi khác cũng đọc lại để báo rõ lý do.
  */
 export async function retryNumber(
   repeated: string | null,
@@ -322,7 +323,7 @@ export async function retryNumber(
       const known = error instanceof ApiError;
       const collision = known
         ? error.code === repeated
-        : /UNIQUE constraint failed: (documents\.store_id, documents\.code|documents\.id|audit_logs\.store_id, audit_logs\.device_id, audit_logs\.chain_index|processed_mutations\.store_id, processed_mutations\.id)/.test(
+        : /UNIQUE constraint failed: (documents\.store_id, documents\.code|documents\.id|audit_logs\.store_id, audit_logs\.device_id, audit_logs\.chain_index|processed_mutations\.store_id, processed_mutations\.id|transfer_(?:receipts|deliveries)\.store_id)/.test(
             String(error),
           );
       if (!collision || (known && attempt >= 4)) throw error;
