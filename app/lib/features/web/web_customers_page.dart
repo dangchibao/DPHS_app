@@ -36,7 +36,11 @@ class _WebCustomersPageState extends State<WebCustomersPage>
     );
     if (saved == true && mounted) {
       toast(context, 'Đã lưu khách hàng.');
-      load();
+      if (row == null) {
+        await load();
+      } else {
+        await refreshPage();
+      }
     }
   }
 
@@ -76,7 +80,7 @@ class _WebCustomersPageState extends State<WebCustomersPage>
       const SizedBox(height: Gap.md),
       pager,
       BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      if (error.isNotEmpty) listError,
       if (rows.isEmpty && !busy && error.isEmpty)
         EmptyState(
           icon: Icons.people_outline,
@@ -116,7 +120,7 @@ class _WebCustomersPageState extends State<WebCustomersPage>
                                 '${rows[i]['id']}',
                                 '${rows[i]['name']}',
                               );
-                              if (mounted) load();
+                              if (mounted) await refreshPage();
                             },
                             child: const Text('Thu nợ'),
                           ),

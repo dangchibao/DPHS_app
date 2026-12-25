@@ -11,6 +11,11 @@ import 'package:ngoc_thanh_pos/features/reports/report_service.dart';
 import 'package:ngoc_thanh_pos/features/web/web_attendance_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_backup_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_data.dart';
+import 'package:ngoc_thanh_pos/features/web/web_invoices_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_reservations_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_returns_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_tailoring_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_transfers_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_pages.dart';
 import 'package:ngoc_thanh_pos/features/web/web_payroll_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_payroll_rule_dialog.dart';
@@ -88,6 +93,267 @@ class _Hub extends WebDataHub {
 }
 
 void main() {
+  testWidgets('Nhận đơn may tải lại phụ thu khi mất mạng và khi chưa có bảng', (
+    t,
+  ) async {
+    var count = 0;
+    final api = _Api((url, body) {
+      if (url.queryParameters['rules'] != '1') return {'rows': []};
+      if (++count == 1) throw TimeoutException('QA');
+      return {
+        'rows': [
+          if (count > 2)
+            {
+              'id': 'r1',
+              'name': 'May',
+              'config': {'base_fee': 0, 'rates': {}, 'options': {}},
+            },
+        ],
+      };
+    });
+    addTearDown(api.close);
+    await _show(
+      t,
+      WebTailoringPage(api: api, canSell: true, canCollect: true),
+      width: 390,
+    );
+    await _tap(t, 'Nhận đơn may');
+    await _tap(t, 'Thử lại');
+    expect(find.textContaining('Chưa có bảng phụ thu may'), findsOneWidget);
+    await _tap(t, 'Thử lại');
+    expect(find.textContaining('Chưa có bảng phụ thu may'), findsNothing);
+    expect(find.text('Xác nhận đơn may'), findsOneWidget);
+    expect(find.text('Mẫu sản phẩm'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Giải phóng hàng giữ ở 320 px chỉ nhận đúng mã, mất mạng gửi lại cùng lý do',
+    (t) async {
+      final posts = <_Data>[];
+      final api = _Api((url, body) {
+        if (body == null) {
+          return {
+            'rows': [
+              {
+                'id': 'hold',
+                'code': 'DH-QA',
+                'customer_name': 'An',
+                'state': posts.length == 3 ? 'released' : 'active',
+                'own': 1,
+                'total': 50000,
+              },
+            ],
+          };
+        }
+        posts.add(body);
+        if (posts.length == 1) throw TimeoutException('QA');
+        return {
+          'id': 'hold',
+          'request_id': posts.length == 2 ? 'other' : body['request_id'],
+          'released': true,
+        };
+      });
+      addTearDown(api.close);
+      await _show(
+        t,
+        WebReservationsPage(api: api, canSell: false, onDeliver: (_) {}),
+        width: 320,
+      );
+      await _tap(t, 'Giải phóng');
+      await _tap(t, 'Giải phóng hàng');
+      expect(posts, isEmpty);
+      await t.enterText(find.byType(TextField).last, 'Khách hủy');
+      await _tap(t, 'Giải phóng hàng');
+      await _tap(t, 'Thử giải phóng lại');
+      await _tap(t, 'Thử giải phóng lại');
+      expect(posts, hasLength(3));
+      expect(posts.first['request_id'], isNotEmpty);
+      expect(posts.first['reason'], 'Khách hủy');
+      expect(posts.first['id'], 'hold');
+      expect(posts, everyElement(equals(posts.first)));
+      expect(find.text('Đã giải phóng'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Đơn may gửi lại cùng mã, không hiện nút chuyển từ trạng thái cũ khi mất mạng',
+    (t) async {
+      var reads = 0;
+      final posts = <_Data>[];
+      const row = {
+        'id': 'mr',
+        'code': 'MR-QA',
+        'customer_name': 'An',
+        'due_date': '2026-12-26',
+        'total': 50000,
+        'status': 0,
+      };
+      final api = _Api((url, body) {
+        if (body != null) {
+          posts.add(body);
+          return {
+            'id': body['id'],
+            'document_id': posts.length == 1 ? 'other' : 'mr',
+            'status': 1,
+          };
+        }
+        if (url.queryParameters['id'] == null) {
+          return {
+            'rows': [row],
+          };
+        }
+        if (++reads == 2) throw TimeoutException('QA');
+        return {
+          'order': {
+            ...row,
+            'tailoring': {
+              'due_date': '2026-12-26',
+              'measurements': {},
+              'option_labels': [],
+            },
+          },
+          'events': [
+            if (reads > 2) {'type': 'TAILOR_SEWING'},
+          ],
+        };
+      });
+      addTearDown(api.close);
+      await _show(
+        t,
+        WebTailoringPage(api: api, canSell: false, canCollect: true),
+        width: 390,
+      );
+      await _tap(t, 'MR-QA · An');
+      await _tap(t, 'Chuyển sang: Đang may');
+      await _tap(t, 'Cập nhật');
+      await _tap(t, 'Thử cập nhật lại');
+      expect(posts, hasLength(2));
+      expect(posts.first['id'], isNotEmpty);
+      expect(posts.first['reason'], 'Đang may');
+      expect(posts.first, equals(posts.last));
+      expect(find.text('Chuyển sang: Đang may'), findsNothing);
+      await _tap(t, 'Thử lại');
+      expect(find.text('Chuyển sang: May xong'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Hóa đơn xem trang 2, từ chối chi tiết sai mã rồi mở lại vẫn ở trang 2',
+    (t) async {
+      var reads = 0;
+      final pages = <String>[];
+      const doc = {
+        'id': 'hd',
+        'code': 'HD-QA',
+        'type': 'HD',
+        'customer_name': 'An',
+        'total': 20000,
+      };
+      final api = _Api((url, body) {
+        if (url.queryParameters['id'] != null) {
+          return {
+            'document': {...doc, if (++reads == 1) 'id': 'other'},
+          };
+        }
+        final page = url.queryParameters['page'] ?? '1';
+        pages.add(page);
+        if (pages.length == 2) throw TimeoutException('QA');
+        return {
+          'rows': [doc],
+          'has_more': page == '1',
+        };
+      });
+      addTearDown(api.close);
+      await _show(
+        t,
+        WebInvoicesPage(
+          api: api,
+          canCollect: true,
+          canReturn: true,
+          canVoid: true,
+        ),
+        width: 390,
+      );
+      await t.tap(find.byTooltip('Trang tiếp'));
+      await t.pumpAndSettle();
+      await _tap(t, 'Thử lại');
+      await _tap(t, 'HD-QA · An');
+      expect(find.text('In / PDF'), findsNothing);
+      await _tap(t, 'Thử lại');
+      expect(find.text('In / PDF'), findsOneWidget);
+      await _tap(t, 'Đóng');
+      expect(pages, ['1', '2', '2', '2']);
+      expect(find.text('Trang 2'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Chuyển kho lỗi trang sau ẩn hàng chờ cũ và tải lại đúng trang', (
+    t,
+  ) async {
+    final pages = <String>[];
+    final api = _Api((url, body) {
+      final page = url.queryParameters['inbox_page'] ?? '1';
+      pages.add(page);
+      if (pages.length == 2) throw TimeoutException('QA');
+      return {
+        'targets': [
+          {'id': 'd'},
+        ],
+        'incoming': [
+          {'source_code': 'CK-QA-$page', 'items_json': '[]', 'notes': ''},
+        ],
+        'more_incoming': page == '1',
+      };
+    });
+    addTearDown(api.close);
+    await _show(t, WebTransfersPage(api: api), width: 320);
+    expect(find.text('Nhận hàng'), findsOneWidget);
+    await t.tap(find.byTooltip('Trang tiếp'));
+    await t.pumpAndSettle();
+    expect(find.text('Nhận hàng'), findsNothing);
+    expect(find.text('Không có hàng nào đang chờ nhận'), findsNothing);
+    expect(
+      t
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Chuyển hàng đi'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await _tap(t, 'Thử lại');
+    expect(pages, ['1', '2', '2']);
+    expect(find.textContaining('CK-QA-2'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Đổi trả tải lại khi lỗi, không cho sửa chứng từ đã hủy', (
+    t,
+  ) async {
+    int count = 0;
+    final api = _Api((url, body) {
+      if (++count == 1) throw TimeoutException('QA');
+      return {
+        'document': {'id': 'hd', 'cancelled': 1, 'type': 'HD'},
+      };
+    });
+    addTearDown(api.close);
+    await _show(
+      t,
+      ReturnFlowDialog(client: OpsClient(api), documentId: 'hd', canVoid: true),
+      width: 320,
+    );
+    await _tap(t, 'Thử lại');
+    expect(find.text('Chứng từ này đã hủy.'), findsOneWidget);
+    expect(find.text('Thử lại'), findsNothing);
+    expect(find.text('Hủy cả hóa đơn'), findsNothing);
+    expect(find.text('Xác nhận đổi trả'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('Sao lưu lỗi không hiện số 0 giả hay xuất số liệu cũ ở 320 px', (
     t,
   ) async {

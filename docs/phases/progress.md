@@ -1,8 +1,13 @@
-# Tiến độ kiểm chứng — cập nhật 15/12/2026
+# Tiến độ kiểm chứng — cập nhật 25/12/2026
 
 Người dùng đã cho phép tiếp tục tự động giữa các phase. Đây là mốc tích hợp đang phát triển, chưa phải nghiệm thu toàn bộ yêu cầu và chưa dùng cho dữ liệu thật.
 
-## Trạng thái hiện tại — 0.7.0+7/schema 30
+## Web 0.7.6+13 · schema 30
+
+- 25/12 · [Giữ hàng, tiến độ may, đổi trả và chuyển kho](web-operations-20261225.md). Kiểm tra gửi lại cùng mã, số tiền xác nhận, lịch sử và tồn kho trên bản sao của hai cửa hàng mẫu. Xem [cách mở Web và thử giỏ tạm](web-main-20261224.md).
+- 25/12 · [Lương, danh mục, trường lớp và xuất Excel](web-management-20261225.md), [lưu giỏ, QR và chấm công](web-review-20261225.md). Các mốc trước có trong [README](../../README.md).
+
+## Mốc ngày 15/12 — 0.7.0+7/schema 30
 
 - 15/12 · [Bán đồng thời, kho, chuyển kho và may riêng Web](web-counter-ops-20261215.md). Đã đối chiếu 12 hóa đơn QA qua Worker cục bộ, gồm bốn phiên cùng mua một size. 215 kiểm thử API, 38 kiểm thử Flutter đạt. Chưa đo tải trên Cloudflare.
 

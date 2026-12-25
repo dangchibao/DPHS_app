@@ -677,7 +677,7 @@ void main() {
       final api = _FakeApi((path, body) {
         calls++;
         if (calls == 1) throw TimeoutException('QA');
-        if (calls == 2) return {'ok': false};
+        if (calls == 2) return {'ok': true, 'id': 'khac'};
         if (calls == 3) {
           throw const CloudError(409, 'STOCK_CONFLICT', 'Tồn không đủ');
         }
@@ -826,7 +826,7 @@ void main() {
     await _wide(t);
     final api = _FakeApi(
       (path, body) => body != null
-          ? {'ok': true}
+          ? {'ok': true, 'id': body['id']}
           : {
               'rows': [
                 {
@@ -882,7 +882,7 @@ void main() {
         (path, body) => body != null
             ? (++sends == 1
                   ? throw TimeoutException('QA')
-                  : {'ok': true, 'repeated': true})
+                  : {'ok': true, 'id': body['id'], 'repeated': true})
             : {
                 'rows': [
                   for (final size in ['S', 'M'])
@@ -1484,7 +1484,12 @@ void main() {
     final api = _FakeApi((path, body) {
       if (body != null) return pending.future;
       return {
-        'document': {'code': 'HD-01', 'type': 'HD', 'customer_id': 'c1'},
+        'document': {
+          'id': 'hd1',
+          'code': 'HD-01',
+          'type': 'HD',
+          'customer_id': 'c1',
+        },
         'lines': [
           {
             'id': 'l1',
@@ -1540,6 +1545,7 @@ void main() {
       if (body == null) {
         return {
           'document': {
+            'id': 'hd1',
             'code': 'HD-01',
             'type': 'HD',
             'customer_id': 'c1',
@@ -1574,7 +1580,11 @@ void main() {
       }
       sent.add(body);
       if (sent.length == 1) throw TimeoutException('QA');
-      return {'document_id': body['id'], 'code': 'DT-01'};
+      return {
+        'document_id': body['id'],
+        'code': 'DT-01',
+        'settlement': body['expected_settlement'],
+      };
     });
     await t.pumpWidget(
       MaterialApp(
@@ -1630,98 +1640,111 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('Đổi trả Web: chọn món, xem chênh lệch rồi xác nhận lưu phiếu', (
-    tester,
-  ) async {
-    await _wide(tester);
-    final api = _FakeApi((path, body) {
-      if (path.startsWith('/web/returns?id=')) {
-        return {
-          'document': {
-            'id': 'hd1',
-            'code': 'HD-001',
-            'type': 'HD',
-            'customer_id': 'c1',
-            'cancelled': 0,
-          },
-          'lines': [
-            {
-              'id': 'l1',
-              'name': 'Áo sơ mi',
-              'size': 'M',
-              'color': 'Trắng',
-              'quantity': 3,
-              'returned': 0,
-              'remaining': 3,
-              'unit_price': 100000,
-            },
-          ],
-        };
-      }
-      if (path == '/web/returns') {
-        if (body!['quote'] == true) {
+  testWidgets(
+    'Đổi trả Web: chỉ xác nhận khi số hoàn khớp, thử lại cùng phiếu',
+    (tester) async {
+      await _wide(tester);
+      final sent = <Map<String, Object?>>[];
+      final api = _FakeApi((path, body) {
+        if (path.startsWith('/web/returns?id=')) {
           return {
-            'quote': {
-              'returned_value': 100000,
-              'replacement_value': 0,
-              'debt_offset': 0,
-              'cash_due': 0,
-              'refund': 100000,
-              'received': 0,
-              'new_debt': 0,
-              'total': 100000,
+            'document': {
+              'id': 'hd1',
+              'code': 'HD-001',
+              'type': 'HD',
+              'customer_id': 'c1',
+              'cancelled': 0,
+            },
+            'lines': [
+              {
+                'id': 'l1',
+                'name': 'Áo sơ mi',
+                'size': 'M',
+                'color': 'Trắng',
+                'quantity': 3,
+                'returned': 0,
+                'remaining': 3,
+                'unit_price': 100000,
+              },
+            ],
+          };
+        }
+        if (path == '/web/returns') {
+          if (body!['quote'] == true) {
+            return {
+              'quote': {
+                'returned_value': 100000,
+                'replacement_value': 0,
+                'debt_offset': 0,
+                'cash_due': 0,
+                'refund': 100000,
+                'received': 0,
+                'new_debt': 0,
+                'total': 100000,
+              },
+            };
+          }
+          sent.add(body);
+          return {
+            'document_id': body['id'],
+            'code': 'DT-001',
+            'settlement': {
+              ...body['expected_settlement'] as Map,
+              if (sent.length == 1) 'refund': 99999,
             },
           };
         }
-        return {
-          'document_id': body['id'],
-          'code': 'DT-001',
-          'settlement': {'refund': 100000},
-        };
-      }
-      throw StateError('Không mong đợi $path');
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showDialog<bool>(
-                context: context,
-                builder: (_) =>
-                    ReturnFlowDialog(client: OpsClient(api), documentId: 'hd1'),
+        throw StateError('Không mong đợi $path');
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showDialog<bool>(
+                  context: context,
+                  builder: (_) => ReturnFlowDialog(
+                    client: OpsClient(api),
+                    documentId: 'hd1',
+                  ),
+                ),
+                child: const Text('mở'),
               ),
-              child: const Text('mở'),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('mở'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.add_circle_outline).first);
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.pumpAndSettle();
-    expect(find.text('Hoàn tiền cho khách'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Lý do đổi/trả (bắt buộc)'),
-      'Khách đổi ý',
-    );
-    await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Xác nhận đổi trả'));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(FilledButton, 'Xác nhận đổi trả').last,
-    );
-    await tester.pumpAndSettle();
-    final saved = api.calls
-        .lastWhere((c) => c.$2?['quote'] != true && c.$2 != null)
-        .$2!;
-    expect(saved['items'], [
-      {'line_id': 'l1', 'quantity': 1},
-    ]);
-    expect(saved['reason'], 'Khách đổi ý');
-    expect(saved['void_original'], false);
-    expect(saved['expected_cash_due'], 0);
-  });
+      );
+      await tester.tap(find.text('mở'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.add_circle_outline).first);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(find.text('Hoàn tiền cho khách'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Lý do đổi/trả (bắt buộc)'),
+        'Khách đổi ý',
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Xác nhận đổi trả'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Xác nhận đổi trả').last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Thử lại cùng phiếu'));
+      await tester.pumpAndSettle();
+      expect(sent, hasLength(2));
+      expect(sent.first, equals(sent.last));
+      expect(find.text('Thử lại cùng phiếu'), findsNothing);
+      final saved = api.calls
+          .lastWhere((c) => c.$2?['quote'] != true && c.$2 != null)
+          .$2!;
+      expect(saved['items'], [
+        {'line_id': 'l1', 'quantity': 1},
+      ]);
+      expect(saved['reason'], 'Khách đổi ý');
+      expect(saved['void_original'], false);
+      expect(saved['expected_cash_due'], 0);
+    },
+  );
 }

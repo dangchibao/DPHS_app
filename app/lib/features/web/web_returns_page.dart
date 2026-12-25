@@ -40,10 +40,9 @@ class _WebReturnsPageState extends State<WebReturnsPage>
         canVoid: widget.canVoid,
       ),
     );
-    if (done == true && mounted) {
-      toast(context, 'Đã lưu phiếu và cập nhật kho.');
-      await load();
-    }
+    if (!mounted || done == false) return;
+    if (done == true) toast(context, 'Đã lưu phiếu và cập nhật kho.');
+    await refreshPage();
   }
 
   @override
@@ -89,7 +88,7 @@ class _WebReturnsPageState extends State<WebReturnsPage>
       const SizedBox(height: Gap.md),
       pager,
       BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      if (error.isNotEmpty) listError,
       if (!busy && error.isEmpty && !showHistory)
         rows.isEmpty
             ? const EmptyState(
@@ -192,7 +191,7 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
   final received = TextEditingController();
   final customer = CustomerChoice();
   String method = 'cash', error = '';
-  bool busy = false, loading = true;
+  bool busy = false, loading = true, cancelled = false, conflict = false;
   late bool voidMode = widget.voidMode;
   Map<String, Object?>? quote;
   Timer? timer;
@@ -223,14 +222,24 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
   }
 
   Future<void> load() async {
+    setState(() {
+      loading = true;
+      error = '';
+    });
     try {
       final data = await widget.client.get('/web/returns', {
         'id': widget.documentId,
       });
       if (!mounted) return;
-      doc = Map<String, Object?>.from(data['document'] as Map);
+      final source = Map<String, Object?>.from(data['document'] as Map);
+      if (source['cancelled'] == 1) {
+        cancelled = true;
+        error = 'Chứng từ này đã hủy.';
+        return;
+      }
+      if (source['id'] != widget.documentId) throw const FormatException();
       lines = rowsOf(data, 'lines');
-      if (doc!['cancelled'] == 1) throw StateError('Chứng từ này đã hủy.');
+      doc = source;
       if (voidMode) setVoid(true);
     } catch (e) {
       error = friendlyError(e);
@@ -299,6 +308,17 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
 
   // Giá và công nợ cũ do máy chủ tính. Số khách đưa chỉ phân bổ phần
   // chênh lệch thành tiền thu và nợ mới, không cần gửi lại sau mỗi phím.
+  static const settlementFields = [
+    'returned_value',
+    'replacement_value',
+    'debt_offset',
+    'cash_due',
+    'refund',
+    'received',
+    'new_debt',
+    'total',
+  ];
+
   Future<void> requote(int mine) async {
     try {
       final data = await widget.client.post('/web/returns', {
@@ -307,6 +327,9 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       });
       if (!mounted || mine != ticket) return;
       final result = Map<String, Object?>.from(data['quote'] as Map);
+      if (settlementFields.any((key) => result[key] is! int)) {
+        throw const FormatException();
+      }
       quote = result;
       if (due <= 0) {
         amountEdited = false;
@@ -373,7 +396,15 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
     });
     try {
       final result = await widget.client.post('/web/returns', body);
-      if (result['document_id'] != body['id'] || result['code'] is! String) {
+      final code = result['code'], actual = result['settlement'];
+      final expected = body['expected_settlement'] as Map;
+      if (result['document_id'] != body['id'] ||
+          code is! String ||
+          code.trim().isEmpty ||
+          actual is! Map ||
+          settlementFields.any(
+            (key) => actual[key] is! int || actual[key] != expected[key],
+          )) {
         throw const FormatException();
       }
       if (mounted) Navigator.pop(context, true);
@@ -391,7 +422,12 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
         error = friendlyError(e);
       } else {
         retryBody = body;
-        error = e is CloudError && e.code == 'RETURN_CONFLICT' ? e.message : 'Chưa xác nhận được phiếu. Kiểm tra lịch sử hoặc thử lại cùng phiếu.';
+        if (e is CloudError && e.code == 'RETURN_CONFLICT') {
+          conflict = true;
+          error = e.message;
+        } else {
+          error = 'Chưa xác nhận được phiếu. Kiểm tra lịch sử hoặc thử lại cùng phiếu.';
+        }
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -460,20 +496,23 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       width: 720,
       busy: busy || loading,
       unconfirmed: busy || retryBody != null,
-      retry: submit,
+      retry: conflict ? null : submit,
       error: error,
       actions: [
         TextButton(
           onPressed: busy ? null : () => Navigator.pop(context, false),
           child: const Text('Đóng'),
         ),
-        FilledButton(
-          style: voidMode
-              ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
-              : null,
-          onPressed: busy || q == null || invalidTender ? null : submit,
-          child: Text(voidMode ? 'Hủy hóa đơn' : 'Xác nhận đổi trả'),
-        ),
+        if (doc == null && !loading && !cancelled)
+          FilledButton(onPressed: load, child: const Text('Thử lại'))
+        else if (doc != null)
+          FilledButton(
+            style: voidMode
+                ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
+                : null,
+            onPressed: busy || q == null || invalidTender ? null : submit,
+            child: Text(voidMode ? 'Hủy hóa đơn' : 'Xác nhận đổi trả'),
+          ),
       ],
       child: IgnorePointer(
         ignoring: busy || retryBody != null,

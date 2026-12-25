@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/friendly_error.dart';
+import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
 
 /// Danh sách có bộ lọc trên máy chủ. Một lần gõ mới vô hiệu hóa ngay
@@ -53,7 +54,7 @@ mixin WebResultList<T extends StatefulWidget> on State<T> {
     rows = rowsOf(data);
   }
 
-  Future<void> load({int target = 1}) async {
+  Future<void> load({int target = 1, bool backIfEmpty = false}) async {
     _start(target);
     final revision = _revision;
     try {
@@ -74,7 +75,23 @@ mixin WebResultList<T extends StatefulWidget> on State<T> {
     } finally {
       if (mounted && revision == _revision) setState(() => busy = false);
     }
+    if (backIfEmpty &&
+        mounted &&
+        revision == _revision &&
+        target > 1 &&
+        rows.isEmpty &&
+        error.isEmpty) {
+      await load(target: target - 1);
+    }
   }
+
+  Future<void> refreshPage() => load(target: page, backIfEmpty: true);
+
+  Widget get listError => InlineMessage(
+    error,
+    tone: Tone.danger,
+    action: TextButton(onPressed: refreshPage, child: const Text('Thử lại')),
+  );
 
   Widget get pager => ResultPager(
     page: page,

@@ -174,7 +174,13 @@ it("Web đổi/trả: trả một phần hoàn tiền, nhập lại kho; vượt
       reason: "Khách đổi ý",
       method: "cash",
     };
+    await expect(
+      webReturns(f.db, f.a, base, { ...body, id: uid(1) }),
+    ).rejects.toMatchObject({ status: 409, code: "RETURN_CONFLICT" });
     const done = await json(await webReturns(f.db, f.a, base, body));
+    await expect(
+      webReturns(f.db, { ...f.a, device_id: "other" }, base, body),
+    ).rejects.toMatchObject({ status: 409, code: "RETURN_CONFLICT" });
     expect(done.settlement).toMatchObject({ refund: 100000 });
     expect(done.code).toMatch(/^DT-CN01-WEB-\d{8}-001$/);
     expect((await json(await webReturns(f.db, f.a, base, body))).repeated).toBe(
@@ -532,11 +538,39 @@ it("Web giữ hàng: trừ tồn khả dụng, giao hàng thành hóa đơn, gi�
       customer_name: "Anh Nam",
       items: [{ variant_id: "v1", quantity: 1 }],
     });
-    await webReservations(f.db, f.a, base, {
+    const release = {
       action: "release",
       id: uid(23),
+      request_id: uid(24),
       reason: "Khách hủy",
-    });
+    };
+    const collision = { status: 409, code: "RESERVATION_CONFLICT" };
+    await expect(
+      webReservations(f.db, f.a, base, { ...release, request_id: uid(23) }),
+    ).rejects.toMatchObject(collision);
+    const receipt = { id: uid(23), request_id: uid(24), released: true };
+    expect(await json(await webReservations(f.db, f.a, base, release))).toEqual(
+      receipt,
+    );
+    expect(await json(await webReservations(f.db, f.a, base, release))).toEqual(
+      { ...receipt, repeated: true },
+    );
+    for (const change of [{ reason: "Khác" }, { request_id: uid(25) }]) {
+      await expect(
+        webReservations(f.db, f.a, base, { ...release, ...change }),
+      ).rejects.toMatchObject(collision);
+    }
+    for (const different of [{ user_id: "other" }, { device_id: "other" }]) {
+      await expect(
+        webReservations(f.db, { ...f.a, ...different }, base, release),
+      ).rejects.toMatchObject(collision);
+    }
+    expect(
+      count(
+        f,
+        "SELECT COUNT(*) n FROM reservation_events WHERE kind='release'",
+      ),
+    ).toBe(1);
     const after = await json(await webSellProducts(f.db, f.a, base));
     expect(after.rows[0]).toMatchObject({
       device_quantity: 1,
@@ -646,6 +680,8 @@ it("Web nhận đặt may riêng với tiền cọc, thu nợ và đi qua các b
       reason: "Bước 3",
     };
     expect(await json(await create(event))).toMatchObject({
+      id: uid(43),
+      document_id: uid(30),
       repeated: true,
       status: 3,
     });

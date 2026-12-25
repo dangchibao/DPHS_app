@@ -69,7 +69,7 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
     );
     if (saved == true && mounted) {
       toast(context, done);
-      load();
+      await refreshPage();
     }
   }
 
@@ -184,12 +184,7 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
           ],
         ),
         BusyBar(busy),
-        if (error.isNotEmpty)
-          InlineMessage(
-            error,
-            tone: Tone.danger,
-            action: TextButton(onPressed: load, child: const Text('Thử lại')),
-          ),
+        if (error.isNotEmpty) listError,
         if (error.isEmpty) ...[
           SectionCard(
             title: 'Trường (${schools.length})',

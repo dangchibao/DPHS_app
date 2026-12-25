@@ -85,7 +85,7 @@ class _WebDebtsPageState extends State<WebDebtsPage>
         ),
         pager,
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (error.isNotEmpty) listError,
         if (shown.isEmpty && !busy && error.isEmpty)
           EmptyState(
             icon: Icons.check_circle_outline,
@@ -135,7 +135,7 @@ class _WebDebtsPageState extends State<WebDebtsPage>
                         '${shown[i]['id']}',
                         '${shown[i]['name']}',
                       );
-                      if (mounted) load();
+                      if (mounted) await refreshPage();
                     },
                   ),
                 ],

@@ -154,6 +154,7 @@ export async function webReservations(
   if (body) {
     if (body.action === "release") {
       const documentId = safeId(body.id, "Phiếu giữ"),
+        requestId = safeId(body.request_id ?? uuidv7(), "Mã giải phóng"),
         reason = text(body.reason, "Lý do giải phóng", 200);
       const dh = await db
         .prepare(
@@ -166,30 +167,69 @@ export async function webReservations(
           404,
           "Chỉ giải phóng được phiếu giữ lập trên Web. Phiếu của máy khác hãy giải phóng trên máy đó.",
         );
-      const done = await db
-        .prepare(
-          "SELECT id FROM reservation_events WHERE store_id=? AND document_id=?",
+      // Tách mã yêu cầu khỏi mã phiếu. Quầy Web dùng chung cho nhiều trình duyệt.
+      const releaseId = await orderRequestHash(webActor, {
+        action: "release",
+        requestId,
+        documentId,
+        reason,
+      });
+      const receipt = { id: documentId, request_id: requestId, released: true };
+      const conflict = () =>
+        new ApiError(
+          409,
+          "Phiếu đã giao, đã giải phóng hoặc mã yêu cầu đã dùng. Kiểm tra lại phiếu giữ.",
+          "RESERVATION_CONFLICT",
+        );
+      const replay = async () => {
+        const event = await db
+          .prepare(
+            "SELECT id,kind,device_id,user_id,reason FROM reservation_events WHERE store_id=? AND document_id=?",
+          )
+          .bind(actor.store_id, documentId)
+          .first();
+        if (!event) return null;
+        if (
+          event.id !== releaseId ||
+          event.kind !== "release" ||
+          event.device_id !== actor.device_id ||
+          event.user_id !== actor.user_id ||
+          event.reason !== reason
         )
-        .bind(actor.store_id, documentId)
-        .first();
-      if (done) throw new ApiError(409, "Phiếu giữ đã giải phóng hoặc giao.");
-      await submit(db, actor, uuidv7(), [
-        {
-          table: "reservation_events",
-          row: {
-            id: uuidv7(),
-            store_id: actor.store_id,
-            device_id: actor.device_id,
-            document_id: documentId,
-            kind: "release",
-            related_document_id: null,
-            user_id: actor.user_id,
-            reason,
-            created_at: nowIso,
+          throw conflict();
+        return Response.json({ ...receipt, repeated: true });
+      };
+      const prior = await replay();
+      if (prior) return prior;
+      let inserted: boolean;
+      try {
+        inserted = await submit(db, actor, requestId, [
+          {
+            table: "reservation_events",
+            row: {
+              id: releaseId,
+              store_id: actor.store_id,
+              device_id: actor.device_id,
+              document_id: documentId,
+              kind: "release",
+              related_document_id: null,
+              user_id: actor.user_id,
+              reason,
+              created_at: nowIso,
+            },
           },
-        },
-      ]);
-      return Response.json({ id: documentId, released: true });
+        ]);
+      } catch (error) {
+        const confirmed = await replay();
+        if (confirmed) return confirmed;
+        throw error;
+      }
+      if (!inserted) {
+        const confirmed = await replay();
+        if (!confirmed) throw conflict();
+        return confirmed;
+      }
+      return Response.json(receipt);
     }
     checkPermission(webActor.role, "sell", webActor.issued_role);
     const mutationId = safeId(body.id ?? uuidv7(), "Mã giữ hàng"),
@@ -436,7 +476,12 @@ export async function webTailoring(
           "Mã cập nhật đã dùng cho thao tác khác.",
           "TAILORING_CONFLICT",
         );
-      return Response.json({ id: eventId, status: next, repeated: true });
+      return Response.json({
+        id: eventId,
+        document_id: documentId,
+        status: next,
+        repeated: true,
+      });
     }
     const order = await db
       .prepare(
@@ -478,7 +523,11 @@ export async function webTailoring(
         "Kiểm tra lại trạng thái đơn may.",
         "TAILORING_CONFLICT",
       );
-    return Response.json({ id: eventId, status: next });
+    return Response.json({
+      id: eventId,
+      document_id: documentId,
+      status: next,
+    });
   }
   if (body) return createTailoring(db, webActor, actor, body, nowIso);
   const documentId = url.searchParams.get("id");

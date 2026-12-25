@@ -228,7 +228,13 @@ async function createReturn(
   )
     throw new ApiError(400, "Số tiền xác nhận chưa hợp lệ.");
   const fingerprint = () =>
-    sha256(JSON.stringify([input, expected && fields.map((k) => expected[k])]));
+    sha256(
+      JSON.stringify([
+        webActor.device_id,
+        input,
+        expected && fields.map((k) => expected[k]),
+      ]),
+    );
   if (prior) {
     const m = JSON.parse(prior.metadata_json) as Record<string, unknown>;
     if (
@@ -606,7 +612,12 @@ async function createReturn(
         created_at: nowIso,
       },
     });
-  await submit(db, actor, input.id, records);
+  if (!(await submit(db, actor, input.id, records)))
+    throw new ApiError(
+      409,
+      "Mã phiếu đã dùng. Đối chiếu lịch sử đổi trả.",
+      "RETURN_CONFLICT",
+    );
   return Response.json(
     { document_id: input.id, code, settlement: quote },
     { status: 201 },

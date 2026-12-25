@@ -61,7 +61,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage>
         canVoid: widget.canVoid,
       ),
     );
-    if (mounted) load();
+    if (mounted) await refreshPage();
   }
 
   Widget badge(Map<String, Object?> r) {
@@ -143,7 +143,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage>
       ),
       const SizedBox(height: Gap.md),
       BusyBar(busy),
-      if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+      if (error.isNotEmpty) listError,
       pager,
       if (rows.isEmpty && !busy && error.isEmpty)
         const EmptyState(
@@ -223,10 +223,19 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
   }
 
   Future<void> load() async {
+    if (!mounted) return;
+    setState(() {
+      data = null;
+      error = '';
+    });
     try {
       final result = await widget.client.get('/web/invoices', {
         'id': widget.id,
       });
+      final document = result['document'];
+      if (document is! Map || document['id'] != widget.id) {
+        throw const FormatException();
+      }
       if (mounted) setState(() => data = result);
     } catch (e) {
       if (mounted) setState(() => error = friendlyError(e));
@@ -242,6 +251,8 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
         busy: error.isEmpty,
         error: error,
         actions: [
+          if (error.isNotEmpty)
+            FilledButton(onPressed: load, child: const Text('Thử lại')),
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Đóng'),
@@ -297,7 +308,7 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
                   canVoid: widget.canVoid,
                 ),
               );
-              if (done == true) await load();
+              if (done != false) await load();
             },
             child: const Text('Đổi/trả'),
           ),
@@ -315,7 +326,7 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
                   canVoid: true,
                 ),
               );
-              if (done == true) await load();
+              if (done != false) await load();
             },
             child: const Text('Hủy hóa đơn'),
           ),

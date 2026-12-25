@@ -3,12 +3,12 @@
 Cập nhật: 25/12/2026 · Codex · AI nào mở dự án cũng đọc tệp này trước, đủ để làm tiếp. Cách dùng: mục "Bàn giao" trong [AGENTS.md](AGENTS.md).
 
 ## 1. Mục tiêu
-Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Web 0.7.5+12, schema 30 trên `main`.
+Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Web 0.7.6+13, schema 30 trên `main`.
 
 ## 2. Đang làm dở
-Đã kiểm và cài [Web 0.7.5+12](docs/phases/web-management-20261225.md) (LEVEL 3) trên máy, nhánh main. Chạy Mo-Web-DPHS.cmd để mở lại. Dùng dữ liệu QA, không triển khai Cloudflare.
-- Thử lại chốt/hủy chốt/cấu hình lương, trường lớp, bảng giá, size, combo và phụ thu bằng cùng mã. Kiểm tra phản hồi và từ chối gửi lại khác nội dung. Giữ các trang lương đã tải, đổi kỳ xóa lịch sử cũ.
-- Chọn lại lớp khi lớp hoặc trường đã ngừng, tìm không dấu và giữ từ khóa trong báo cáo. Trang Sao lưu bỏ số liệu cũ khi tải lỗi, báo rõ bản Excel chưa đủ. Không tải tệp nếu đã rời trang trước khi API trả lời.
+Đã kiểm và cài [Web 0.7.6+13](docs/phases/web-operations-20261225.md) (LEVEL 3) trên máy, nhánh main. Mở Mo-Web-DPHS.cmd. Chỉ dùng dữ liệu QA, không triển khai Cloudflare.
+- Giải phóng và chuyển bước may giữ nguyên mã khi mất mạng. Kho so mã, đổi trả đối chiếu 8 số tiền. Tải lại đúng trang, ẩn chi tiết sai mã và phiếu chuyển cũ khi lỗi. Kiểm thử ghi trên bản sao D1 riêng của hai cửa hàng.
+- [Web 0.7.5](docs/phases/web-management-20261225.md) sửa lương, trường lớp, bảng giá, size, combo và phụ thu. Xuất Excel báo rõ dữ liệu chưa đủ. Không tải tệp khi đã rời trang.
 - [Web 0.7.4](docs/phases/web-review-20261225.md) sửa lưu giỏ khi sắp hết dung lượng, kiểm tra QR, chấm công và lỗi tải biểu mẫu. [Web 0.7.3](docs/phases/web-main-20261225.md) sửa tra khách, in tem và quét mã.
 Đã làm [khôi phục giỏ khi đóng trình duyệt](docs/phases/web-cart-restore-20261224.md) (LEVEL 3). WebCartCache lưu bản mã theo tài khoản, vai trò, cửa hàng và thiết bị, Web Locks tách quầy. F5, đóng tab và hết phiên giữ giỏ. Đăng xuất chủ động xóa nhóm giỏ của quầy hiện tại. Đơn chờ chỉ gửi lại khi chọn thử lại.
 Đã thống nhất bảng chọn size ở 8 nghiệp vụ Web, giới hạn số còn giữ và chuyển. Khi giỏ trống, Web xóa tiền khách đưa. Đã thử lại trên trình duyệt và cập nhật bản QA cục bộ.
@@ -23,7 +23,7 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 
 ## 3. Làm tiếp ngay
 1. Thử thoát hẳn và mở lại giao diện PWA sau khi hết phiên trên Safari và điện thoại thật. Kiểm tra máy quét và máy in khi có thiết bị QA.
-2. Kiểm tra trên điện thoại thật việc nhập số đo thập phân, phần trăm hoa hồng, phụ thu nhiều yêu cầu và tải Excel. Đối chiếu dữ liệu khi thiết bị QA khác sửa cùng lúc.
+2. Thử mất mạng trên thiết bị thật lúc giải phóng, chuyển bước may, thu nợ và nhận thiếu hàng. Đối chiếu dữ liệu khi hai thiết bị sửa cùng lúc. Cửa hàng mẫu thứ hai chưa có bảng phụ thu may, chỉ tạo bảng thử trên bản sao.
 3. Kiểm tra bản sao lưu ngoài máy. Đo thêm với tên hàng thực tế đã ẩn danh nếu có dữ liệu QA. Phạm vi đợt này chỉ local và main GitHub. Cloud cần yêu cầu mới. Cập nhật API trước rồi Web cùng đợt, giữ SESSION_SECRET ổn định.
 
 ## 4. Đã chốt, đừng làm lại
@@ -38,8 +38,9 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 |---|---|
 | Workers | TypeScript đạt, 224/224 kiểm thử, build dry-run đạt |
 | Định dạng API | Prettier đạt với --end-of-line auto trên Windows. Lệnh mặc định báo 113 tệp CRLF |
-| Flutter | analyze sạch, 146/146 kiểm thử Web, 8/8 kiểm thử công cụ Web. Chưa chạy toàn bộ native |
-| Web release | Đã xác minh 78 tệp trong ZIP. http://localhost:8080/ chạy 0.7.5+12, 77 tệp khớp bản dựng. HTTP 35/35 ở cả hai cửa hàng và 76 trường hợp bổ sung đạt |
+| Flutter | analyze sạch, 152/152 kiểm thử Web, 8/8 kiểm thử công cụ Web. Chưa chạy toàn bộ native |
+| Web release | Đã xác minh 78 tệp trong ZIP. http://localhost:8080/ chạy 0.7.6+13, 77 tệp khớp bản dựng. HTTP 35/35 ở cả hai cửa hàng và 76 trường hợp bổ sung đạt |
+| Kiểm tra 0.7.6 | 31/31 trên Chrome. Hai lượt kiểm giỏ qua 4 tiến trình mỗi lượt. Đủ phông chữ bản phát hành. Bản sao D1 đạt thu nợ, nhận thiếu, giữ, may, bán, đổi trả và thử lại |
 | Kiểm tra 0.7.5 | 25/25 ca trên Chrome, đọc lại XLSX. HTTP 5 bộ dữ liệu và lịch sử lương ở mỗi cửa hàng, chặn thủ kho ở lương, sao lưu và bán hàng |
 | Kiểm tra 0.7.4 | Chrome hai lượt, mỗi lượt bốn tiến trình, có thử gần đầy dung lượng. D1 tìm 19.999/20.000 tên mất 101–220 ms trang đầu, trang 334 đúng 19 mã cuối |
 | Khôi phục giỏ | Đóng hai tab, mở lại đúng cả hai quầy, giỏ cất và tiền thừa. Thử riêng WebCartCache qua 4 tiến trình Chrome liên tiếp, có đổi người và xóa giỏ |

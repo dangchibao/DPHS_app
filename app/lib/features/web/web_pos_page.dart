@@ -1848,6 +1848,8 @@ class _StudentPickerState extends State<_StudentPicker>
     busy: busy,
     error: error,
     actions: [
+      if (error.isNotEmpty)
+        FilledButton(onPressed: refreshPage, child: const Text('Thử lại')),
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: const Text('Đóng'),

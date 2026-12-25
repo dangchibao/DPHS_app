@@ -513,8 +513,13 @@ it("Kho Web lưu nhật ký một lần và từ chối đổi số lượng khi
       reason: "Kiểm kê",
       lines: [{ variant_id: "v1", quantity: -2 }],
     };
-    await webStock(f.db, f.a, base, body);
     expect(await json(await webStock(f.db, f.a, base, body))).toMatchObject({
+      ok: true,
+      id: body.id,
+    });
+    expect(await json(await webStock(f.db, f.a, base, body))).toMatchObject({
+      ok: true,
+      id: body.id,
       repeated: true,
     });
     for (const changed of [

@@ -1471,7 +1471,7 @@ export async function webStock(
           "Mã giao dịch đã dùng cho nội dung khác. Kiểm tra lại tồn kho.",
           "STOCK_REQUEST_CONFLICT",
         );
-      return Response.json({ ok: true, repeated: true });
+      return Response.json({ ok: true, id: mutationId, repeated: true });
     }
     if (await processed(db, actor, mutationId)) return replay();
     const found = await db.batch(checks);
@@ -1487,7 +1487,7 @@ export async function webStock(
         );
     });
     if (!(await submit(db, actor, mutationId, records))) return replay();
-    return Response.json({ ok: true }, { status: 201 });
+    return Response.json({ ok: true, id: mutationId }, { status: 201 });
   }
   checkPermission(actor.role, "stock", actor.issued_role);
   const search = limitedSearch(url);

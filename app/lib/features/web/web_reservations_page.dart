@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
@@ -45,70 +44,25 @@ class _WebReservationsPageState extends State<WebReservationsPage>
             ? 'Đã giữ hàng cho khách.'
             : 'Đã tạo phiếu giữ hàng ${DocumentRef(saved).number}.',
       );
-      load();
+      await load();
+    } else if (mounted) {
+      await refreshPage();
     }
   }
 
   Future<void> release(Map<String, Object?> row) async {
-    final reason = TextEditingController();
-    var problem = '', saving = false;
     final done = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setLocal) => OpsDialog(
-          title: 'Giải phóng · ${DocumentRef(row['code']).summary}',
-          width: 420,
-          busy: saving,
-          error: problem,
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(context, false),
-              child: const Text('Quay lại'),
-            ),
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      if (reason.text.trim().isEmpty) {
-                        setLocal(() => problem = 'Nhập lý do giải phóng.');
-                        return;
-                      }
-                      setLocal(() {
-                        saving = true;
-                        problem = '';
-                      });
-                      try {
-                        await client.post('/web/reservations', {
-                          'action': 'release',
-                          'id': row['id'],
-                          'reason': reason.text.trim(),
-                        });
-                        if (context.mounted) Navigator.pop(context, true);
-                      } catch (e) {
-                        setLocal(() {
-                          saving = false;
-                          problem = friendlyError(e);
-                        });
-                      }
-                    },
-              child: const Text('Giải phóng hàng'),
-            ),
-          ],
-          child: TextField(
-            controller: reason,
-            maxLength: 200,
-            decoration: const InputDecoration(
-              labelText: 'Lý do (khách không lấy, nhập nhầm...)',
-            ),
-          ),
-        ),
+      barrierDismissible: false,
+      builder: (_) => OrderEventDialog(
+        client: client,
+        documentId: '${row['id']}',
+        title: 'Giải phóng · ${DocumentRef(row['code']).summary}',
       ),
     );
-    reason.dispose();
-    if (done == true && mounted) {
-      toast(context, 'Đã giải phóng hàng giữ.');
-      load();
-    }
+    if (!mounted || done == false) return;
+    if (done == true) toast(context, 'Đã giải phóng hàng giữ.');
+    await refreshPage();
   }
 
   (String, Tone) state(String s) => switch (s) {
@@ -154,7 +108,7 @@ class _WebReservationsPageState extends State<WebReservationsPage>
         ),
         pager,
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (error.isNotEmpty) listError,
         if (shown.isEmpty && !busy && error.isEmpty)
           EmptyState(
             icon: Icons.bookmark_border,

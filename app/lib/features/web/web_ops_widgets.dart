@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/friendly_error.dart';
 import '../../core/money.dart';
@@ -926,6 +927,8 @@ enum WebOperation {
   send('/web/transfers'),
   receive('/web/transfers'),
   hold('/web/reservations'),
+  release('/web/reservations'),
+  advance('/web/tailoring'),
   tailor('/web/tailoring');
 
   const WebOperation(this.path);
@@ -937,6 +940,17 @@ enum WebOperation {
   };
 
   bool confirmed(Map<String, Object?> body, Map<String, Object?> result) {
+    if (this == release) {
+      return result['released'] == true &&
+          result['id'] == body['id'] &&
+          body['request_id'] != null &&
+          result['request_id'] == body['request_id'];
+    }
+    if (this == advance) {
+      return result['id'] == body['id'] &&
+          result['document_id'] == body['document_id'] &&
+          result['status'] == body['next_status'];
+    }
     final code = result['code'];
     if (catalog) {
       final entity = switch (body['action']) {
@@ -951,7 +965,7 @@ enum WebOperation {
           body['id'] != null &&
           result['request_id'] == body['id'];
     }
-    if (this == attendance || this == payroll) {
+    if (this == attendance || this == payroll || this == stock) {
       return result['ok'] == true && result['id'] == body['id'];
     }
     if (this == customer) {
@@ -961,7 +975,6 @@ enum WebOperation {
           result['request_id'] == body['request_id'] &&
           (body['id'] == null || id == body['id']);
     }
-    if (this == stock) return result['ok'] == true;
     if (code is! String || code.trim().isEmpty) return false;
     if (this == send || this == receive) {
       return result['id'] == body['id'] &&
@@ -1022,6 +1035,12 @@ class PendingSubmission {
 
   String message(Object e) {
     if (!pending) return friendlyError(e);
+    if (operation == WebOperation.advance ||
+        operation == WebOperation.release) {
+      return conflict
+          ? 'Thông tin không khớp. Đóng và kiểm tra lại trạng thái phiếu.'
+          : 'Chưa xác nhận được thay đổi. Giữ cửa sổ này và thử lại cùng nội dung khi có mạng.';
+    }
     if (operation.catalog || operation == WebOperation.payroll) {
       return conflict
           ? 'Mã lưu không khớp hoặc dữ liệu đã thay đổi. Đóng và tải lại để đối chiếu.'
@@ -1044,6 +1063,106 @@ class PendingSubmission {
         ? 'Chưa xác nhận được đơn may. Đừng thu cọc lần nữa. Thử lại cùng phiếu khi có mạng.'
         : 'Chưa xác nhận được phiếu. Giữ tab này và thử lại cùng phiếu khi có mạng.';
   }
+}
+
+/// Giữ mã và nội dung cập nhật đến khi nhận đúng xác nhận từ máy chủ.
+class OrderEventDialog extends StatefulWidget {
+  const OrderEventDialog({
+    super.key,
+    required this.client,
+    required this.documentId,
+    required this.title,
+    this.nextStatus,
+    this.initialNote = '',
+  });
+  final OpsClient client;
+  final String documentId, title, initialNote;
+  final int? nextStatus;
+  @override
+  State<OrderEventDialog> createState() => _OrderEventDialogState();
+}
+
+class _OrderEventDialogState extends State<OrderEventDialog> {
+  bool get releasing => widget.nextStatus == null;
+  late final note = TextEditingController(text: widget.initialNote);
+  late final submission = PendingSubmission(
+    releasing ? WebOperation.release : WebOperation.advance,
+  );
+  final requestId = const Uuid().v7();
+  bool busy = false;
+  String error = '';
+
+  @override
+  void dispose() {
+    note.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (busy) return;
+    final reason = note.text.trim();
+    if (releasing && reason.isEmpty) {
+      setState(() => error = 'Nhập lý do giải phóng.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await submission.post(widget.client, {
+        if (releasing) ...{
+          'action': 'release',
+          'id': widget.documentId,
+          'request_id': requestId,
+        } else ...{
+          'action': 'advance',
+          'document_id': widget.documentId,
+          'id': requestId,
+          'next_status': widget.nextStatus,
+        },
+        'reason': reason.isEmpty ? widget.initialNote : reason,
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = submission.message(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: widget.title,
+    width: 420,
+    busy: busy,
+    error: error,
+    unconfirmed: submission.pending,
+    retry: submission.conflict ? null : save,
+    retryLabel: releasing ? 'Thử giải phóng lại' : 'Thử cập nhật lại',
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context, false),
+        child: const Text('Quay lại'),
+      ),
+      FilledButton(
+        onPressed: busy ? null : save,
+        child: Text(releasing ? 'Giải phóng hàng' : 'Cập nhật'),
+      ),
+    ],
+    child: TextField(
+      controller: note,
+      maxLength: 200,
+      decoration: InputDecoration(
+        labelText: releasing
+            ? 'Lý do (khách không lấy, nhập nhầm...)'
+            : 'Ghi chú',
+      ),
+    ),
+  );
 }
 
 /// Hộp thoại công việc có thanh lỗi, nút chính bị khóa khi đang gửi.

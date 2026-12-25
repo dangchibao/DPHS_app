@@ -36,13 +36,14 @@ class _WebStockPageState extends State<WebStockPage>
       barrierDismissible: false,
       builder: (_) => _StockDialog(client: client, kind: kind),
     );
-    if (saved == true && mounted) {
+    if (!mounted || saved == false) return;
+    if (saved == true) {
       toast(
         context,
         kind == 'receipt' ? 'Đã nhập hàng.' : 'Đã điều chỉnh kho.',
       );
-      load();
     }
+    await refreshPage();
   }
 
   @override
@@ -113,7 +114,7 @@ class _WebStockPageState extends State<WebStockPage>
         const SizedBox(height: Gap.md),
         pager,
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (error.isNotEmpty) listError,
         if (shown.isEmpty && !busy && error.isEmpty)
           const EmptyState(
             icon: Icons.inventory_2_outlined,

@@ -51,6 +51,12 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
     setState(() {
       busy = true;
       error = '';
+      sentPage = sent;
+      inboxPage = inbox;
+      targets = [];
+      outgoing = [];
+      incoming = [];
+      moreSent = moreInbox = false;
     });
     try {
       final data = await client.get('/web/transfers', {
@@ -60,8 +66,6 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
       });
       if (mounted) {
         setState(() {
-          sentPage = sent;
-          inboxPage = inbox;
           moreSent = data['more_outgoing'] == true;
           moreInbox = data['more_incoming'] == true;
           targets = rowsOf(data, 'targets');
@@ -82,10 +86,11 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
       barrierDismissible: false,
       builder: (_) => _SendDialog(client: client, targets: targets),
     );
-    if (done == true && mounted) {
+    if (!mounted || done == false) return;
+    if (done == true) {
       toast(context, 'Đã gửi hàng. Bên nhận cần xác nhận số thực nhận.');
-      load();
     }
+    await load(inbox: inboxPage);
   }
 
   Future<void> receive(Map<String, Object?> offer) async {
@@ -94,9 +99,11 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
       barrierDismissible: false,
       builder: (_) => _ReceiveDialog(client: client, offer: offer),
     );
-    if (done == true && mounted) {
-      toast(context, 'Đã nhận hàng vào quầy trình duyệt.');
-      load();
+    if (!mounted || done == false) return;
+    if (done == true) toast(context, 'Đã nhận hàng vào quầy trình duyệt.');
+    await load(sent: sentPage, inbox: inboxPage);
+    if (mounted && error.isEmpty && inboxPage > 1 && incoming.isEmpty) {
+      await load(sent: sentPage, inbox: inboxPage - 1);
     }
   }
 
@@ -120,80 +127,90 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
           ],
         ),
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-        if (targets.isEmpty && !busy && error.isEmpty)
-          const InlineMessage(
-            'Chưa có cửa hàng hoặc máy nhận nào được duyệt ở chi nhánh khác.',
-            tone: Tone.warning,
+        if (error.isNotEmpty)
+          InlineMessage(
+            error,
+            tone: Tone.danger,
+            action: TextButton(
+              onPressed: () => load(sent: sentPage, inbox: inboxPage),
+              child: const Text('Thử lại'),
+            ),
           ),
-        ResultPager(
-          page: inboxPage,
-          more: moreInbox,
-          busy: busy,
-          onPage: (p) => load(inbox: p, sent: sentPage),
-        ),
-        SectionCard(
-          title: moreInbox || inboxPage > 1
-              ? 'Hàng gửi tới quầy, chờ nhận'
-              : 'Hàng gửi tới quầy, chờ nhận (${waiting.length})',
-          child: waiting.isEmpty
-              ? const EmptyState(
-                  icon: Icons.inbox_outlined,
-                  title: 'Không có hàng nào đang chờ nhận',
-                )
-              : Column(
-                  children: [
-                    for (final o in waiting)
-                      OperationRow(
-                        title: Text(
-                          '${DocumentRef(o['source_code']).title} · từ ${o['source_store_code']} / ${o['source_device_code']}',
+        if (!busy && error.isEmpty) ...[
+          if (targets.isEmpty)
+            const InlineMessage(
+              'Chưa có cửa hàng hoặc máy nhận nào được duyệt ở chi nhánh khác.',
+              tone: Tone.warning,
+            ),
+          ResultPager(
+            page: inboxPage,
+            more: moreInbox,
+            busy: busy,
+            onPage: (p) => load(inbox: p, sent: sentPage),
+          ),
+          SectionCard(
+            title: moreInbox || inboxPage > 1
+                ? 'Hàng gửi tới quầy, chờ nhận'
+                : 'Hàng gửi tới quầy, chờ nhận (${waiting.length})',
+            child: waiting.isEmpty
+                ? const EmptyState(
+                    icon: Icons.inbox_outlined,
+                    title: 'Không có hàng nào đang chờ nhận',
+                  )
+                : Column(
+                    children: [
+                      for (final o in waiting)
+                        OperationRow(
+                          title: Text(
+                            '${DocumentRef(o['source_code']).title} · từ ${o['source_store_code']} / ${o['source_device_code']}',
+                          ),
+                          subtitle: Text(
+                            '${_items(o['items_json']).map((i) => '${_itemText(i)}\u00a0×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
+                          ),
+                          trailing: FilledButton(
+                            onPressed: busy ? null : () => receive(o),
+                            child: const Text('Nhận hàng'),
+                          ),
                         ),
-                        subtitle: Text(
-                          '${_items(o['items_json']).map((i) => '${_itemText(i)}\u00a0×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
-                        ),
-                        trailing: FilledButton(
-                          onPressed: busy ? null : () => receive(o),
-                          child: const Text('Nhận hàng'),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
-        const SizedBox(height: Gap.md),
-        ResultPager(
-          page: sentPage,
-          more: moreSent,
-          busy: busy,
-          onPage: (p) => load(inbox: inboxPage, sent: p),
-        ),
-        SectionCard(
-          title: 'Phiếu đã gửi',
-          child: outgoing.isEmpty
-              ? const EmptyState(
-                  icon: Icons.local_shipping_outlined,
-                  title: 'Chưa gửi phiếu nào',
-                )
-              : AppTable(
-                  columns: const [
-                    'Phiếu',
-                    'Tình trạng',
-                    'Ngày',
-                    'Nơi nhận',
-                    'Hàng',
-                  ],
-                  rows: [for (final d in outgoing) _outRow(d)],
-                  badge: (c, v) => c == 1
-                      ? StatusPill(
-                          v,
-                          tone: v == 'Đã nhận đủ'
-                              ? Tone.success
-                              : v == 'Chờ nhận' || v == 'Nhận thiếu'
-                              ? Tone.warning
-                              : Tone.neutral,
-                        )
-                      : Text(v),
-                ),
-        ),
+                    ],
+                  ),
+          ),
+          const SizedBox(height: Gap.md),
+          ResultPager(
+            page: sentPage,
+            more: moreSent,
+            busy: busy,
+            onPage: (p) => load(inbox: inboxPage, sent: p),
+          ),
+          SectionCard(
+            title: 'Phiếu đã gửi',
+            child: outgoing.isEmpty
+                ? const EmptyState(
+                    icon: Icons.local_shipping_outlined,
+                    title: 'Chưa gửi phiếu nào',
+                  )
+                : AppTable(
+                    columns: const [
+                      'Phiếu',
+                      'Tình trạng',
+                      'Ngày',
+                      'Nơi nhận',
+                      'Hàng',
+                    ],
+                    rows: [for (final d in outgoing) _outRow(d)],
+                    badge: (c, v) => c == 1
+                        ? StatusPill(
+                            v,
+                            tone: v == 'Đã nhận đủ'
+                                ? Tone.success
+                                : v == 'Chờ nhận' || v == 'Nhận thiếu'
+                                ? Tone.warning
+                                : Tone.neutral,
+                          )
+                        : Text(v),
+                  ),
+          ),
+        ],
       ],
     );
   }

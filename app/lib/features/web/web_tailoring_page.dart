@@ -74,7 +74,9 @@ class _WebTailoringPageState extends State<WebTailoringPage>
         context,
         'Đã nhận đơn may ${DocumentRef(done['code']).number}. Đã thu ${vnd(intOf(done['paid']))}. ${change > 0 ? "Trả lại ${vnd(change)}" : "Còn thu ${vnd(intOf(done['debt']))}"}.',
       );
-      load();
+      await load();
+    } else if (mounted) {
+      await refreshPage();
     }
   }
 
@@ -84,7 +86,7 @@ class _WebTailoringPageState extends State<WebTailoringPage>
       builder: (_) =>
           _TailorDetail(client: client, id: id, canCollect: widget.canCollect),
     );
-    if (mounted) load();
+    if (mounted) await refreshPage();
   }
 
   @override
@@ -163,7 +165,7 @@ class _WebTailoringPageState extends State<WebTailoringPage>
         const SizedBox(height: Gap.md),
         pager,
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
+        if (error.isNotEmpty) listError,
         if (shown.isEmpty && !busy && error.isEmpty)
           EmptyState(
             icon: Icons.content_cut,
@@ -233,7 +235,6 @@ class _TailorDetail extends StatefulWidget {
 class _TailorDetailState extends State<_TailorDetail> {
   Map<String, Object?>? data;
   String error = '';
-  bool busy = false;
 
   @override
   void initState() {
@@ -242,8 +243,23 @@ class _TailorDetailState extends State<_TailorDetail> {
   }
 
   Future<void> load() async {
+    if (!mounted) return;
+    setState(() {
+      data = null;
+      error = '';
+    });
     try {
       final d = await widget.client.get('/web/tailoring', {'id': widget.id});
+      final order = d['order'];
+      if (order is! Map || order['id'] != widget.id) {
+        throw const FormatException();
+      }
+      final tailoring = order['tailoring'];
+      if (tailoring is! Map ||
+          tailoring['measurements'] is! Map ||
+          tailoring['option_labels'] is! List) {
+        throw const FormatException();
+      }
       if (mounted) setState(() => data = d);
     } catch (e) {
       if (mounted) setState(() => error = friendlyError(e));
@@ -263,48 +279,18 @@ class _TailorDetailState extends State<_TailorDetail> {
   }
 
   Future<void> advance(int next) async {
-    final note = TextEditingController(text: _steps[next]);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Chuyển sang: ${_steps[next]}'),
-        content: TextField(
-          controller: note,
-          maxLength: 200,
-          decoration: const InputDecoration(labelText: 'Ghi chú'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Quay lại'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Cập nhật'),
-          ),
-        ],
+      barrierDismissible: false,
+      builder: (_) => OrderEventDialog(
+        client: widget.client,
+        documentId: widget.id,
+        nextStatus: next,
+        title: 'Chuyển sang: ${_steps[next]}',
+        initialNote: _steps[next],
       ),
     );
-    final reason = note.text.trim();
-    note.dispose();
-    if (ok != true) return;
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      await widget.client.post('/web/tailoring', {
-        'action': 'advance',
-        'document_id': widget.id,
-        'next_status': next,
-        'reason': reason.isEmpty ? _steps[next] : reason,
-      });
-      await load();
-    } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+    if (mounted && ok != false) await load();
   }
 
   @override
@@ -316,6 +302,8 @@ class _TailorDetailState extends State<_TailorDetail> {
         busy: error.isEmpty,
         error: error,
         actions: [
+          if (error.isNotEmpty)
+            FilledButton(onPressed: load, child: const Text('Thử lại')),
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Đóng'),
@@ -331,7 +319,6 @@ class _TailorDetailState extends State<_TailorDetail> {
     return OpsDialog(
       title: DocumentRef(order['code']).title,
       width: 640,
-      busy: busy,
       error: error,
       actions: [
         if (widget.canCollect && debt > 0)
@@ -350,7 +337,7 @@ class _TailorDetailState extends State<_TailorDetail> {
           ),
         if (current < 3)
           FilledButton(
-            onPressed: busy ? null : () => advance(current + 1),
+            onPressed: () => advance(current + 1),
             child: Text('Chuyển sang: ${_steps[current + 1]}'),
           ),
         TextButton(
@@ -465,6 +452,10 @@ class _TailorDialogState extends State<_TailorDialog> {
   }
 
   Future<void> loadRules() async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
     try {
       final data = await widget.client.get('/web/tailoring', {'rules': '1'});
       rules = rowsOf(data);
@@ -585,12 +576,15 @@ class _TailorDialogState extends State<_TailorDialog> {
           onPressed: busy ? null : () => Navigator.pop(context),
           child: const Text('Hủy'),
         ),
-        FilledButton(
-          onPressed: busy || scanning || rule == null || overpaidBank
-              ? null
-              : save,
-          child: const Text('Xác nhận đơn may'),
-        ),
+        if (rule == null && !busy)
+          FilledButton(onPressed: loadRules, child: const Text('Thử lại'))
+        else
+          FilledButton(
+            onPressed: busy || scanning || rule == null || overpaidBank
+                ? null
+                : save,
+            child: const Text('Xác nhận đơn may'),
+          ),
       ],
       child: rule == null
           ? const SizedBox(height: 40)
