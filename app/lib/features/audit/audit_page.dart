@@ -88,6 +88,7 @@ const actionLabels = {
   'DATA_EXPORT_REQUEST': 'Yêu cầu xuất dữ liệu',
   'STAFF_ASSIGN_STORE': 'Gán nhân viên vào cửa hàng',
   'STORE_CREATE': 'Thêm cửa hàng',
+  'STORE_INFO_SAVE': 'Cập nhật thông tin cửa hàng',
   'DEVICE_INVITE': 'Tạo mã mời thiết bị',
   'DEVICE_ENROLL': 'Thiết bị xin tham gia',
   'DEVICE_APPROVE': 'Duyệt thiết bị',

@@ -1031,6 +1031,13 @@ async function checkoutOnce(
       "Giá đã thay đổi. Kiểm tra lại số phải thu.",
       "PRICE_CHANGED",
     );
+  // Tiền thừa trả từ két, nên chuyển khoản dư sẽ làm lệch tiền trong ca.
+  if (input.method === "bank" && input.received > total)
+    throw new ApiError(
+      400,
+      "Tiền chuyển khoản vượt tổng hóa đơn. Nhập đúng số phải thu.",
+      "BANK_OVERPAYMENT",
+    );
   // Khách: dùng khách có sẵn hoặc tạo mới theo tên. Nợ bắt buộc có khách.
   let customerId = input.customer_id;
   let customerName = input.customer_name,
@@ -1350,6 +1357,11 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
   const from = day
     ? new Date(Date.parse(`${day}T00:00:00.000Z`) - 7 * 3600000)
     : null;
+  // Hồ sơ khách xem cả đơn may. Danh sách hóa đơn và nút Mua lại thì không.
+  const types =
+    customer && url.searchParams.get("all") === "1"
+      ? "'HD','DT','MR'"
+      : "'HD','DT'";
   const rows = await db
     .prepare(
       `SELECT d.id,d.code,d.type,d.kind,d.issued_at,d.total,d.customer_id,c.name customer_name,
@@ -1360,7 +1372,7 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       (SELECT o.type FROM documents o WHERE o.store_id=d.store_id AND o.id=d.original_id) original_type,
       EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled
       FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
-      WHERE d.store_id=?1 AND d.type IN ('HD','DT') AND (?7='' OR d.customer_id=?7)
+      WHERE d.store_id=?1 AND d.type IN (${types}) AND (?7='' OR d.customer_id=?7)
       AND (?2='' OR ${documentContains("d.code", 2, 3)} OR (?2 IS NOT NULL AND (${nameContains("c.name", 6)} OR instr(lower(c.phone),lower(?2)))))
       ${from ? "AND d.issued_at>=?4 AND d.issued_at<?5" : "AND ?4=?4 AND ?5=?5"}
       ORDER BY d.issued_at DESC,d.id DESC LIMIT 101 OFFSET ?8`,
@@ -1381,6 +1393,33 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
 
 // ------------------------------------------------------------ khách hàng
 
+/** Loại khách quyết định bảng giá được dùng, nên chỉ người quản lý danh mục đổi. */
+async function checkKindChange(
+  db: D1Database,
+  actor: Actor,
+  current: string | undefined,
+  customerId: string,
+) {
+  checkPermission(actor.role, "catalog", actor.issued_role);
+  if (current === "school")
+    throw new ApiError(
+      409,
+      "Khách này là trường học. Sửa ở mục Trường & học sinh.",
+      "CUSTOMER_KIND",
+    );
+  // Lưu học sinh ghi lại phụ huynh, nên đại lý phải là một khách riêng.
+  const student = await db
+    .prepare("SELECT name FROM students WHERE store_id=? AND customer_id=?")
+    .bind(actor.store_id, customerId)
+    .first<{ name: string }>();
+  if (student)
+    throw new ApiError(
+      409,
+      `Khách này là phụ huynh của học sinh ${student.name}. Tạo khách riêng cho đại lý.`,
+      "CUSTOMER_KIND",
+    );
+}
+
 export async function webCustomers(
   db: D1Database,
   webActor: Actor,
@@ -1394,6 +1433,9 @@ export async function webCustomers(
     const name = text(body.name, "Tên khách", 160),
       phone = typeof body.phone === "string" ? body.phone.trim() : "";
     if (phone.length > 40) throw new ApiError(400, "Số điện thoại quá dài.");
+    const kind = body.kind ?? null;
+    if (kind !== null && kind !== "parent" && kind !== "dealer")
+      throw new ApiError(400, "Loại khách hàng không hợp lệ.");
     const requestId = id(body.request_id ?? uuidv7(), "Mã yêu cầu");
     const editing = body.id == null ? null : id(body.id, "Khách hàng");
     const fingerprint = await sha256(
@@ -1407,6 +1449,7 @@ export async function webCustomers(
         name,
         phone,
         ...("base_lww" in body ? [body.base_lww] : []),
+        ...(kind ? [{ kind }] : []),
       ]),
     );
     // Đối chiếu bản ghi tại thời điểm ghi nhận, kể cả khi khách đã được sửa sau đó.
@@ -1439,6 +1482,8 @@ export async function webCustomers(
       .first<{ kind: string; lww_key: string }>();
     if (body.id != null && !existing)
       throw new ApiError(404, "Không tìm thấy khách hàng.");
+    if (kind && kind !== (existing?.kind ?? "parent"))
+      await checkKindChange(db, actor, existing?.kind, customerId);
     const known = editing ? null : await knownCustomer(db, actor, name, phone);
     if (known)
       throw new ApiError(
@@ -1463,7 +1508,7 @@ export async function webCustomers(
             store_id: actor.store_id,
             name,
             phone,
-            kind: existing?.kind ?? "parent",
+            kind: kind ?? existing?.kind ?? "parent",
             updated_at: nowIso,
             lww_key: `${nowIso}|${actor.device_id}|${fingerprint}`,
           },
@@ -1478,12 +1523,14 @@ export async function webCustomers(
     );
   }
   const search = limitedSearch(url);
-  const size = url.searchParams.get("picker") === "1" ? 5 : 100;
+  const size = url.searchParams.get("picker") === "1" ? 5 : 100,
+    dealers = url.searchParams.get("dealers") === "1";
   const rows = await db
     .prepare(
       `SELECT c.id,c.name,c.phone,c.kind,c.lww_key,
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
       FROM customers c WHERE c.store_id=?1 AND (?2='' OR instr(lower(c.phone),lower(?2)) OR ${nameContains("c.name", 3, 5)})
+      ${dealers ? "AND c.kind='dealer'" : ""}
       ORDER BY (c.phone=?2 AND ?2!='') DESC,c.name,c.id LIMIT ?6 OFFSET ?4`,
     )
     .bind(
@@ -1701,151 +1748,4 @@ async function stockHistory(
     variant: variant.results[0],
     ...resultPage(rows.results, 50),
   });
-}
-
-// -------------------------------------------------------------- công nợ
-
-export async function webDebts(
-  db: D1Database,
-  webActor: Actor,
-  url: URL,
-  body?: Record<string, unknown>,
-) {
-  checkPermission(webActor.role, "collect", webActor.issued_role);
-  requireWeb(webActor);
-  const actor = await counterActor(db, webActor);
-  if (body) {
-    const requestId = id(body.id, "Mã giao dịch"),
-      documentId = id(body.document_id, "Hóa đơn"),
-      amount = money(body.amount),
-      method = body.method ?? "cash";
-    if (!amount) throw new ApiError(400, "Số tiền thu phải lớn hơn 0.");
-    if (method !== "cash" && method !== "bank")
-      throw new ApiError(400, "Hình thức thanh toán không hợp lệ.");
-    // Liên kết mã gửi lại với khoản thu thực tế, kể cả các lần thu trước
-    // khi Web hỗ trợ thử lại. Không nhận nhầm thanh toán lúc bán/đổi hàng.
-    async function receipt(repeated: boolean) {
-      const saved = await db
-        .prepare(
-          `SELECT p.document_id,p.user_id,p.device_id,p.amount,p.method,
-         (SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=m.store_id AND r.document_id=p.document_id) remaining
-         FROM processed_mutations m
-         LEFT JOIN change_feed f ON f.store_id=m.store_id AND f.mutation_id=m.id AND f.entity_type='payments'
-         LEFT JOIN payments p ON p.store_id=m.store_id AND p.id=f.entity_id
-           AND p.device_id=m.device_id AND p.direction='receive'
-           AND NOT EXISTS (SELECT 1 FROM change_feed d WHERE d.store_id=m.store_id AND d.mutation_id=m.id AND d.entity_type='documents')
-         WHERE m.store_id=? AND m.id=?`,
-        )
-        .bind(actor.store_id, requestId)
-        .first<Record<string, unknown>>();
-      if (!saved) return null;
-      if (
-        saved.user_id !== actor.user_id ||
-        saved.device_id !== actor.device_id ||
-        saved.document_id !== documentId ||
-        saved.amount !== amount ||
-        saved.method !== method ||
-        !Number.isSafeInteger(saved.remaining)
-      ) {
-        throw new ApiError(
-          409,
-          "Không khớp khoản thu đã ghi. Đối chiếu lịch sử trước khi thu tiếp.",
-          "COLLECTION_CONFLICT",
-        );
-      }
-      return Response.json({
-        ok: true,
-        id: requestId,
-        document_id: documentId,
-        amount,
-        method,
-        remaining: saved.remaining,
-        repeated,
-      });
-    }
-    const prior = await receipt(true);
-    if (prior) return prior;
-    const debt = await db
-      .prepare(
-        "SELECT r.customer_id,SUM(r.amount) outstanding FROM receivable_ledger r WHERE r.store_id=? AND r.document_id=? GROUP BY r.customer_id",
-      )
-      .bind(actor.store_id, documentId)
-      .first<{ customer_id: string; outstanding: number }>();
-    if (!debt || debt.outstanding <= 0)
-      throw new ApiError(409, "Hóa đơn này không còn nợ.");
-    if (amount > debt.outstanding)
-      throw new ApiError(
-        409,
-        `Số thu vượt số còn nợ (${debt.outstanding}).`,
-        "BUSINESS_CONFLICT",
-      );
-    const nowIso = new Date().toISOString(),
-      paymentId = uuidv7();
-    const inserted = await submit(db, actor, requestId, [
-      {
-        table: "payments",
-        row: {
-          id: paymentId,
-          store_id: actor.store_id,
-          device_id: actor.device_id,
-          document_id: documentId,
-          user_id: actor.user_id,
-          amount,
-          method,
-          direction: "receive",
-          created_at: nowIso,
-          note: "Thu công nợ (Web)",
-        },
-      },
-      {
-        table: "receivable_entries",
-        row: {
-          id: uuidv7(),
-          store_id: actor.store_id,
-          customer_id: debt.customer_id,
-          document_id: documentId,
-          payment_id: paymentId,
-          amount: -amount,
-          due_date: "",
-          created_at: nowIso,
-        },
-      },
-    ]);
-    const confirmed = await receipt(!inserted);
-    if (!confirmed) throw new ApiError(503, "Chưa xác nhận được khoản thu.");
-    return confirmed;
-  }
-  const customerId = url.searchParams.get("customer_id");
-  if (customerId) {
-    const rows = await db
-      .prepare(
-        `SELECT d.id,d.code,d.issued_at,d.total,SUM(r.amount) outstanding,MIN(CASE WHEN r.amount>0 THEN r.due_date END) due_date
-        FROM receivable_ledger r JOIN documents d ON d.store_id=r.store_id AND d.id=r.document_id
-        WHERE r.store_id=? AND r.customer_id=? GROUP BY d.id HAVING outstanding>0 ORDER BY d.issued_at`,
-      )
-      .bind(actor.store_id, customerId)
-      .all();
-    return Response.json({ rows: rows.results });
-  }
-  const search = limitedSearch(url);
-  const late = url.searchParams.get("late") === "1";
-  const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
-  const rows = await db
-    .prepare(
-      `SELECT c.id,c.name,c.phone,SUM(r.amount) debt,MIN(NULLIF(r.due_date,'')) due_date
-      FROM receivable_report_balances r JOIN customers c ON c.store_id=r.store_id AND c.id=r.customer_id
-      WHERE r.store_id=?1 AND r.amount>0 AND (?2='' OR instr(lower(c.phone),lower(?2)) OR ${nameContains("c.name", 3, 6)})
-      GROUP BY c.id HAVING (?4='' OR MIN(NULLIF(r.due_date,'')) < ?4)
-      ORDER BY debt DESC,c.id LIMIT 201 OFFSET ?5`,
-    )
-    .bind(
-      actor.store_id,
-      search,
-      foldName(search),
-      late ? today : "",
-      pageOffset(url, 200),
-      nameHint(search),
-    )
-    .all();
-  return Response.json(resultPage(rows.results, 200));
 }

@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { fixture, actor } from "./report_fixtures";
-import { webCheckout, webDebts, webStock } from "../src/web_ops";
+import { webDebts } from "../src/web_debts";
+import { webCheckout, webStock } from "../src/web_ops";
 import { webSchools } from "../src/web_schools";
 
 const stamp = "2026-11-15T12:00:00.000Z";

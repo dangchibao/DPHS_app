@@ -114,6 +114,7 @@ export async function authenticate(
       "/web/pricing",
       "/web/sizes",
       "/web/bank",
+      "/web/store",
       "/web/tailoring-rules",
       "/usage",
       "/audit/read",

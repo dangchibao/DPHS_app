@@ -579,7 +579,12 @@ const webCatalogActions = [
 // Chỉ đường ghi Web truyền các phiên bản đã đọc. Đồng bộ native vẫn dùng LWW.
 // Kiểm tra ngay trong batch D1, trước bất kỳ thay đổi nào. Nếu một dòng đã
 // thay đổi, payload_hash sẽ NULL và ràng buộc NOT NULL hủy trọn lô.
+// Khóa là tên bảng, hoặc "bảng:id" khi sửa nhiều dòng cùng bảng một lần.
 export type WebEditVersions = Record<string, unknown>;
+function openedVersion(base: WebEditVersions, { table, row }: SyncRecord) {
+  const own = `${table}:${row.id}`;
+  return own in base ? base[own] : base[table];
+}
 function beginWebEdit(
   db: D1Database,
   actor: Actor,
@@ -587,11 +592,12 @@ function beginWebEdit(
   hash: string,
   base: WebEditVersions,
 ) {
-  const checks: string[] = [];
-  const params: unknown[] = [];
-  for (const { table, row } of mutation.records) {
+  // Mỗi bảng một tham số JSON: D1 chỉ nhận 100 tham số mỗi lệnh.
+  const opened = new Map<string, unknown[]>();
+  for (const record of mutation.records) {
+    const { table, row } = record;
     const threshold = table === "stock_threshold_rules";
-    const expected = base[table];
+    const expected = openedVersion(base, record);
     if (
       (!threshold && !mutableTables.has(table)) ||
       (expected !== null && typeof expected !== "string")
@@ -609,19 +615,22 @@ function beginWebEdit(
         "STALE_EDIT",
       );
     }
-    if (threshold) {
-      checks.push(
-        "(SELECT version_key FROM stock_threshold_rules WHERE store_id=? AND variant_id=? ORDER BY version_key DESC LIMIT 1) IS ?",
-      );
-      params.push(actor.store_id, row.variant_id, expected);
-    } else {
-      const shared = table === "products" || table === "product_variants";
-      checks.push(
-        `(SELECT lww_key FROM ${table} WHERE id=?${shared ? "" : " AND store_id=?"}) IS ?`,
-      );
-      params.push(row.id, ...(shared ? [] : [actor.store_id]), expected);
-    }
+    opened.set(table, [
+      ...(opened.get(table) ?? []),
+      [threshold ? row.variant_id : row.id, expected],
+    ]);
   }
+  const params: unknown[] = [];
+  const checks = [...opened].map(([table, rows]) => {
+    params.push(JSON.stringify(rows));
+    const shared = table === "products" || table === "product_variants";
+    if (!shared) params.push(actor.store_id);
+    const current =
+      table === "stock_threshold_rules"
+        ? "(SELECT version_key FROM stock_threshold_rules WHERE variant_id=json_extract(j.value,'$[0]') AND store_id=? ORDER BY version_key DESC LIMIT 1)"
+        : `(SELECT lww_key FROM ${table} WHERE id=json_extract(j.value,'$[0]')${shared ? "" : " AND store_id=?"})`;
+    return `NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE ${current} IS NOT json_extract(j.value,'$[1]'))`;
+  });
   return db
     .prepare(
       `INSERT INTO processed_mutations (store_id,id,device_id,payload_hash,received_at) VALUES (?,?,?,CASE WHEN ${checks.join(" AND ")} THEN ? END,?)`,
@@ -703,7 +712,7 @@ async function pushOnce(
               actor.device_id,
               body.catalog_reason,
               mutation.records,
-              mutation.records.map((r) => base[r.table]),
+              mutation.records.map((r) => openedVersion(base, r)),
             ]
           : mutation.records,
       ),
@@ -1140,7 +1149,8 @@ async function pushOnce(
         );
       }
       for (const [table, [action, entity, reason]] of webCatalogActions) {
-        const main = mutation.records.find((r) => r.table === table);
+        const saved = mutation.records.filter((r) => r.table === table),
+          main = saved[0];
         if (!main) continue;
         statements.push(
           await auditStatement(
@@ -1152,6 +1162,7 @@ async function pushOnce(
             {
               mutation_id: id,
               active: main.row.active,
+              ...(saved.length > 1 ? { count: saved.length } : {}),
             },
             null,
             entity,
@@ -1291,10 +1302,36 @@ async function pushOnce(
         ),
       );
     }
-    for (const paymentId of collections) {
-      const payment = mutation.records.find(
-        (r) => r.table === "payments" && r.row.id === paymentId,
-      )!;
+    // Một lô chỉ thêm được một mắt xích nhật ký, nên thu gộp ghi chung một dòng.
+    if (collections.size > 1) {
+      const paid = mutation.records.filter((r) => r.table === "payments");
+      statements.push(
+        await auditStatement(
+          db,
+          actor,
+          "PAYMENT_SYNC",
+          String(
+            mutation.records.find((r) => r.table === "receivable_entries")!.row
+              .customer_id,
+          ),
+          "Thu gộp công nợ tại quầy Web",
+          {
+            amount: paid.reduce((n, r) => n + Number(r.row.amount), 0),
+            payments: paid.map(({ row }) => ({
+              payment_id: row.id,
+              document_id: row.document_id,
+              amount: row.amount,
+            })),
+          },
+          null,
+          "customer",
+        ),
+      );
+    } else if (collections.size === 1) {
+      const paymentId = [...collections][0],
+        payment = mutation.records.find(
+          (r) => r.table === "payments" && r.row.id === paymentId,
+        )!;
       statements.push(
         await auditStatement(
           db,

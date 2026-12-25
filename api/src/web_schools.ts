@@ -15,6 +15,8 @@ import {
 } from "./web_ops";
 
 const levels = ["Mầm non", "Tiểu học", "THCS", "THPT"];
+/** Mỗi học sinh ghi hai bản ghi (phụ huynh và học sinh), một lô tối đa 100. */
+const maxImport = 50;
 
 /** Mã khách ổn định từ mã trường/học sinh để gửi lại không tạo khách thứ hai. */
 async function derivedId(seed: string): Promise<string> {
@@ -125,6 +127,113 @@ export async function webSchools(
   });
 }
 
+function firstStudent(body: Record<string, unknown>): Record<string, unknown> {
+  const list = body.students;
+  if (
+    !Array.isArray(list) ||
+    list.length < 1 ||
+    list.length > maxImport ||
+    list.some((s) => !s || typeof s !== "object")
+  )
+    throw new ApiError(400, `Mỗi lần nhập từ 1 đến ${maxImport} học sinh.`);
+  return list[0];
+}
+
+/** Thêm nhiều học sinh vào một lớp trong một lần lưu: ghi đủ hoặc không ghi. */
+async function importStudents(
+  db: D1Database,
+  actor: Actor,
+  body: Record<string, unknown>,
+  version: (now: string) => string,
+): Promise<SyncRecord[]> {
+  const classId = id(body.class_id, "Lớp"),
+    codes = new Set<string>(),
+    ids = new Set<string>();
+  const students = (body.students as Record<string, unknown>[]).map((s) => {
+    const student = {
+      id: id(s.student_id, "Học sinh"),
+      code: text(s.code, "Mã học sinh", 60),
+      name: text(s.name, "Họ tên học sinh", 160),
+      parent: text(s.parent_name, "Tên phụ huynh", 160),
+      phone: String(s.phone ?? "")
+        .trim()
+        .slice(0, 40),
+    };
+    if (codes.has(student.code))
+      throw new ApiError(
+        409,
+        `Mã học sinh ${student.code} bị lặp trong danh sách.`,
+        "STUDENT_CODE",
+      );
+    codes.add(student.code);
+    ids.add(student.id);
+    return student;
+  });
+  if (ids.size !== students.length)
+    throw new ApiError(400, "Mã giao dịch của học sinh bị lặp.");
+  const [klass, taken] = await db.batch<Record<string, unknown>>([
+    db
+      .prepare(
+        "SELECT cl.id FROM school_classes cl JOIN schools s ON s.id=cl.school_id AND s.store_id=cl.store_id WHERE cl.store_id=? AND cl.id=? AND cl.active=1 AND s.active=1",
+      )
+      .bind(actor.store_id, classId),
+    db
+      .prepare(
+        "SELECT student_code FROM students WHERE store_id=?1 AND (student_code IN (SELECT value FROM json_each(?2)) OR id IN (SELECT value FROM json_each(?3))) ORDER BY student_code",
+      )
+      .bind(
+        actor.store_id,
+        JSON.stringify([...codes]),
+        JSON.stringify([...ids]),
+      ),
+  ]);
+  if (!klass.results[0])
+    throw new ApiError(409, "Lớp không hoạt động hoặc thuộc cửa hàng khác.");
+  if (taken.results.length)
+    throw new ApiError(
+      409,
+      `Mã học sinh đã được dùng: ${taken.results
+        .slice(0, 5)
+        .map((r) => r.student_code)
+        .join(", ")}${taken.results.length > 5 ? "…" : ""}.`,
+      "STUDENT_CODE",
+    );
+  const now = stamp();
+  const records: SyncRecord[] = [];
+  for (const s of students) {
+    const customerId = await derivedId(`student-customer:${s.id}`);
+    records.push(
+      {
+        table: "customers",
+        row: {
+          id: customerId,
+          store_id: actor.store_id,
+          name: s.parent,
+          phone: s.phone,
+          kind: "parent",
+          updated_at: now,
+          lww_key: version(now),
+        },
+      },
+      {
+        table: "students",
+        row: {
+          id: s.id,
+          store_id: actor.store_id,
+          class_id: classId,
+          student_code: s.code,
+          name: s.name,
+          customer_id: customerId,
+          active: 1,
+          updated_at: now,
+          lww_key: version(now),
+        },
+      },
+    );
+  }
+  return records;
+}
+
 async function save(
   db: D1Database,
   actor: Actor,
@@ -161,7 +270,16 @@ async function save(
               id(body.student_id, "Học sinh"),
               body,
             )
-          : null;
+          : action === "import_students"
+            ? await catalogChange(
+                db,
+                actor,
+                browserId,
+                "students",
+                id(firstStudent(body).student_id, "Học sinh"),
+                body,
+              )
+            : null;
   if (!change) throw new ApiError(400, "Thao tác danh bạ trường không hợp lệ.");
   if (change.previous) return change.previous;
   const records: SyncRecord[] = [];
@@ -309,6 +427,8 @@ async function save(
         },
       },
     );
+  } else if (action === "import_students") {
+    records.push(...(await importStudents(db, actor, body, change.version)));
   } else {
     throw new ApiError(400, "Thao tác danh bạ trường không hợp lệ.");
   }

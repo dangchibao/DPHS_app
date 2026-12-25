@@ -1,9 +1,9 @@
 import { it, expect } from "vitest";
 import { fixture, actor } from "./report_fixtures";
+import { webDebts } from "../src/web_debts";
 import {
   webCheckout,
   webCustomers,
-  webDebts,
   webInvoices,
   webSellProducts,
   webStock,

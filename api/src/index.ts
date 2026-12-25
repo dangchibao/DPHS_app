@@ -8,8 +8,8 @@ import {
   webInvoices,
   webCustomers,
   webStock,
-  webDebts,
 } from "./web_ops";
+import { webDebts } from "./web_debts";
 import { webReturns } from "./web_returns";
 import { webReservations, webTailoring } from "./web_orders";
 import { webCombos } from "./web_commerce";
@@ -19,6 +19,7 @@ import { webBackup } from "./web_backup";
 import { webPricing } from "./web_pricing";
 import { webSizes } from "./web_sizes";
 import { webBank } from "./web_bank";
+import { webStore } from "./web_store";
 import { webTailoringRules } from "./web_tailoring_rules";
 import { webSchools } from "./web_schools";
 import { webTransfers } from "./web_transfers";
@@ -436,6 +437,13 @@ async function route(request: Request, env: Env): Promise<Response> {
     );
   if (url.pathname === "/web/bank" && ["GET", "POST"].includes(request.method))
     return webBank(
+      env.DB,
+      await authenticate(request, env),
+      url,
+      request.method === "POST" ? await readBody() : undefined,
+    );
+  if (url.pathname === "/web/store" && ["GET", "POST"].includes(request.method))
+    return webStore(
       env.DB,
       await authenticate(request, env),
       url,

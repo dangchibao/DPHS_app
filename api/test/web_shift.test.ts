@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { fixture, actor } from "./report_fixtures";
-import { webCheckout, webDebts, webStock } from "../src/web_ops";
+import { webDebts } from "../src/web_debts";
+import { webCheckout, webStock } from "../src/web_ops";
 import { webReturns } from "../src/web_returns";
 import { webShift } from "../src/web_shift";
 import type { Role } from "../src/security";

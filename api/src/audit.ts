@@ -52,7 +52,7 @@ export async function auditStatement(
     "TRANSFER_DISPATCH_SYNC",
   ].includes(action);
   const document =
-    documentAction && !documentCode
+    documentAction && !documentCode && !catalogEntity
       ? await db
           .prepare("SELECT code FROM documents WHERE store_id=? AND id=?")
           .bind(actor.store_id, entity)
