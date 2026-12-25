@@ -7,7 +7,7 @@ import {
   id,
   nextCode,
   requireWeb,
-  reservedQuantity,
+  counterStock,
   retryNumber,
   submit,
   uuidv7,
@@ -165,13 +165,13 @@ async function send(
         db
           .prepare(
             `SELECT v.id,v.size,v.color,v.unit,v.cost,v.lww_key,v.active,p.name,p.school_year,p.active product_active,
-            COALESCE(a.quantity,0) device_quantity,(SELECT COUNT(*) FROM variant_price_history h WHERE h.variant_id=v.id AND h.version=v.lww_key) has_history
-            FROM product_variants v JOIN products p ON p.id=v.product_id
-            LEFT JOIN device_stock_allocations a ON a.store_id=? AND a.device_id=? AND a.variant_id=v.id WHERE v.id=?`,
+            (SELECT COUNT(*) FROM variant_price_history h WHERE h.variant_id=v.id AND h.version=v.lww_key) has_history
+            FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.id=?`,
           )
-          .bind(actor.store_id, actor.device_id, variant),
+          .bind(variant),
       ),
     );
+    const stock = await counterStock(db, actor, quantities.keys(), nowIso);
     const lines: { v: Row; quantity: number }[] = [];
     let index = 0;
     for (const [variant, quantity] of quantities) {
@@ -184,8 +184,7 @@ async function send(
           "Giá vốn chưa được ghi nhận. Mở Sản phẩm, lưu lại giá rồi chuyển.",
           "PRICE_VERSION",
         );
-      const reserved = await reservedQuantity(db, actor, variant, nowIso);
-      const available = (v.device_quantity as number) - reserved;
+      const { reserved, available } = stock(variant);
       if (available < quantity)
         throw new ApiError(
           409,

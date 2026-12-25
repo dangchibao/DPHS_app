@@ -277,6 +277,12 @@ export async function submit(
   // Gửi lại cùng mã sau khi mất mạng: không ghi lần hai, cũng không báo xung
   // đột vì nội dung (giờ, id dòng) được dựng lại khác lần đầu.
   if (await processed(db, actor, mutationId)) return false;
+  if (records.length > 100)
+    throw new ApiError(
+      400,
+      "Phiếu có quá nhiều dòng để lưu một lần. Tách thành hai phiếu nhỏ hơn.",
+      "TOO_MANY_LINES",
+    );
   let response: Response;
   try {
     response = await push(
@@ -401,24 +407,40 @@ export async function catalogChange(
 
 // ---------------------------------------------------------------- sản phẩm
 
-/** Số đang giữ cho khách trên máy này tại thời điểm `at`. */
-export async function reservedQuantity(
+/**
+ * Tồn quầy và số đang giữ cho khách tại thời điểm `at`, đọc mọi size trong một
+ * lượt. Gói miễn phí chỉ cho 50 lượt gọi D1 mỗi yêu cầu nên không hỏi từng dòng.
+ */
+export async function counterStock(
   db: D1Database,
   actor: Actor,
-  variantId: string,
+  variants: Iterable<string>,
   at: string,
   exclude: string | null = null,
-): Promise<number> {
-  const row = await db
+) {
+  const rows = await db
     .prepare(
-      `SELECT COALESCE(SUM(r.quantity),0) n FROM reservation_lines r
-      WHERE r.store_id=?1 AND r.device_id=?2 AND r.variant_id=?3 AND r.created_at<=?4 AND r.expires_at>?4
-      AND (?5 IS NULL OR r.document_id<>?5)
-      AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=r.store_id AND e.document_id=r.document_id AND e.created_at<=?4)`,
+      `SELECT i.value id,COALESCE(a.quantity,0) quantity,
+      COALESCE((SELECT SUM(r.quantity) FROM reservation_lines r
+        WHERE r.store_id=?1 AND r.device_id=?2 AND r.variant_id=i.value AND r.created_at<=?4 AND r.expires_at>?4
+        AND (?5 IS NULL OR r.document_id<>?5)
+        AND NOT EXISTS(SELECT 1 FROM reservation_events e WHERE e.store_id=r.store_id AND e.document_id=r.document_id AND e.created_at<=?4)),0) reserved
+      FROM json_each(?3) i
+      LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?2 AND a.variant_id=i.value`,
     )
-    .bind(actor.store_id, actor.device_id, variantId, at, exclude)
-    .first<{ n: number }>();
-  return row?.n ?? 0;
+    .bind(
+      actor.store_id,
+      actor.device_id,
+      JSON.stringify([...variants]),
+      at,
+      exclude,
+    )
+    .all<{ id: string; quantity: number; reserved: number }>();
+  const found = new Map(rows.results.map((r) => [r.id, r]));
+  return (variant: string) => {
+    const { quantity = 0, reserved = 0 } = found.get(variant) ?? {};
+    return { reserved, available: quantity - reserved };
+  };
 }
 
 // Chỉ Enter/quét mới chọn mã khớp hoàn toàn. Khi đang gõ, giữ mọi
@@ -499,13 +521,19 @@ interface Checkout {
   method: "cash" | "bank";
 }
 
+/** Một lần ghi nhận tối đa 100 bản ghi. Mỗi dòng bán cần hai, còn lại dành cho
+ * hóa đơn, khách mới, khoản thu và công nợ. */
+const maxSaleLines = 48;
 function parseCheckout(body: Record<string, unknown>): Checkout {
   if (
     !Array.isArray(body.items) ||
     body.items.length < 1 ||
-    body.items.length > 50
+    body.items.length > maxSaleLines
   )
-    throw new ApiError(400, "Giỏ hàng cần từ 1 đến 50 dòng.");
+    throw new ApiError(
+      400,
+      `Mỗi hóa đơn có từ 1 đến ${maxSaleLines} dòng hàng. Đơn dài hơn thì tách thành hai hóa đơn.`,
+    );
   const merged = new Map<string, number>();
   for (const raw of body.items) {
     if (!raw || typeof raw !== "object")
@@ -864,17 +892,14 @@ async function checkoutOnce(
       throw new ApiError(400, "Không giao hàng giữ kèm đơn theo trường.");
     input.customer_id = school.customer_id;
   }
-  const reservedNow = await Promise.all(
-    input.items.map((item) =>
-      reservedQuantity(
-        db,
-        actor,
-        item.variant_id,
-        reservedAt,
-        input.reservation_id,
-      ),
-    ),
+  const stock = await counterStock(
+    db,
+    actor,
+    input.items.map((item) => item.variant_id),
+    reservedAt,
+    input.reservation_id,
   );
+  const reservedNow = input.items.map((i) => stock(i.variant_id).reserved);
   const lines = input.items.map((item, i) => {
     const v = variants[i]?.results?.[0] as Record<string, unknown> | undefined;
     if (!v || v.active !== 1 || v.product_active !== 1)
@@ -1248,7 +1273,7 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
     if (!lines.results.length)
       throw new ApiError(404, "Không tìm thấy hóa đơn còn hiệu lực của khách.");
     if (
-      lines.results.length > 50 ||
+      lines.results.length > maxSaleLines ||
       lines.results.some(
         (l) => l.quantity > 100000 || !l.active || !l.product_active,
       )

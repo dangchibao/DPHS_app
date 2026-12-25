@@ -16,7 +16,7 @@ import {
   documentContains,
   nextCode,
   requireWeb,
-  reservedQuantity,
+  counterStock,
   retryNumber,
   submit,
   uuidv7,
@@ -299,17 +299,15 @@ async function reservations(
     );
     const expiry = new Date(Date.now() + duration * 3600000).toISOString();
     let total = 0n;
+    const stock = await counterStock(
+      db,
+      actor,
+      lines.map((l) => l.variant_id),
+      nowIso,
+    );
     for (let i = 0; i < lines.length; i++) {
       const v = variants[i],
-        allocation = await db
-          .prepare(
-            "SELECT quantity FROM device_stock_allocations WHERE store_id=? AND device_id=? AND variant_id=?",
-          )
-          .bind(actor.store_id, actor.device_id, v.id)
-          .first<{ quantity: number }>();
-      const available =
-        (allocation?.quantity ?? 0) -
-        (await reservedQuantity(db, actor, v.id, nowIso));
+        { available } = stock(v.id);
       if (available < lines[i].quantity)
         throw new ApiError(
           409,

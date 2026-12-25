@@ -21,7 +21,7 @@ import {
   documentContains,
   nextCode,
   requireWeb,
-  reservedQuantity,
+  counterStock,
   retryNumber,
   submit,
   uuidv7,
@@ -93,6 +93,12 @@ function parseReturn(body: Record<string, unknown>): ReturnInput {
         r.source_line_id == null ? null : safeId(r.source_line_id, "Dòng đổi"),
     };
   });
+  // Mỗi dòng cần hai bản ghi, một lần lưu tối đa 100. Báo ngay lúc tính tiền.
+  if (items.length + new Set(replacements.map((r) => r.variant_id)).size > 48)
+    throw new ApiError(
+      400,
+      "Phiếu đổi trả có tối đa 48 dòng, tính cả hàng trả và hàng đổi. Tách thành hai phiếu.",
+    );
   const method = body.method ?? "cash";
   if (method !== "cash" && method !== "bank")
     throw new ApiError(400, "Hình thức thanh toán không hợp lệ.");
@@ -345,17 +351,21 @@ async function createReturn(
     )
       throw new ApiError(400, "Hủy cần nhận lại toàn bộ số món còn lại.");
   }
-  const variants = new Map<string, Record<string, any>>();
-  for (const g of input.replacements) {
-    if (variants.has(g.variant_id)) continue;
-    const row = await db
-      .prepare(
-        `SELECT v.id,v.size,v.color,v.unit,v.cost,v.price,v.lww_key,p.id product_id,p.name,
-        (SELECT COUNT(*) FROM variant_price_history h WHERE h.variant_id=v.id AND h.version=v.lww_key) has_history
-        FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.id=? AND v.active=1 AND p.active=1`,
-      )
-      .bind(g.variant_id)
-      .first<Record<string, any>>();
+  const wanted = [...new Set(input.replacements.map((g) => g.variant_id))],
+    variants = new Map<string, Record<string, any>>();
+  const offered = wanted.length
+    ? await db
+        .prepare(
+          `SELECT v.id,v.size,v.color,v.unit,v.cost,v.price,v.lww_key,p.id product_id,p.name,
+          (SELECT COUNT(*) FROM variant_price_history h WHERE h.variant_id=v.id AND h.version=v.lww_key) has_history
+          FROM json_each(?) i JOIN product_variants v ON v.id=i.value JOIN products p ON p.id=v.product_id
+          WHERE v.active=1 AND p.active=1`,
+        )
+        .bind(JSON.stringify(wanted))
+        .all<Record<string, any>>()
+    : { results: [] };
+  for (const variant of wanted) {
+    const row = offered.results.find((v) => v.id === variant);
     if (!row) throw new ApiError(409, "Hàng thay thế đã ngừng bán.");
     if (!row.has_history)
       throw new ApiError(
@@ -363,7 +373,7 @@ async function createReturn(
         "Giá hàng thay thế chưa được ghi nhận. Lưu lại giá ở Sản phẩm.",
         "PRICE_VERSION",
       );
-    variants.set(g.variant_id, row);
+    variants.set(variant, row);
   }
   const plan = priceReplacements(
     input.replacements,
@@ -375,17 +385,10 @@ async function createReturn(
       ]),
     ),
   );
+  const stock = await counterStock(db, actor, plan.keys(), nowIso);
   for (const [variantId, p] of plan) {
-    const allocation = await db
-      .prepare(
-        "SELECT quantity FROM device_stock_allocations WHERE store_id=? AND device_id=? AND variant_id=?",
-      )
-      .bind(actor.store_id, actor.device_id, variantId)
-      .first<{ quantity: number }>();
     const available =
-      (allocation?.quantity ?? 0) -
-      (await reservedQuantity(db, actor, variantId, nowIso)) +
-      (inStock.get(variantId) ?? 0);
+      stock(variantId).available + (inStock.get(variantId) ?? 0);
     if (available < p.quantity) {
       const v = variants.get(variantId)!;
       throw new ApiError(

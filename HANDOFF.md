@@ -6,9 +6,9 @@ Cập nhật: 25/12/2026 · Claude Code · AI nào mở dự án cũng đọc t�
 Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Web 0.7.8+15, schema 31 trên `main`.
 
 ## 2. Đang làm dở
-**[Web 0.7.8+15](docs/phases/web-tailoring-cancel-20261225.md) xong 25/12** (LEVEL 3), đã cài bản QA cổng 8080. Không còn việc dở.
+**Web 0.7.9+16 đang làm** (LEVEL 3): bổ sung phần Web còn thiếu so với Windows. Đã xong giảm lượt gọi D1 (mỗi hóa đơn tối đa 48 dòng, `web_query_budget.test.ts`). Còn: khách đại lý, lịch sử thu nợ, thông tin cửa hàng trên phiếu, đổi giá nhiều size, nhập danh sách học sinh, lịch sử khách, in phiếu lương, thu, giữ, chuyển, cuối ca.
+**[Web 0.7.8+15](docs/phases/web-tailoring-cancel-20261225.md) xong 25/12** (LEVEL 3), đã cài bản QA cổng 8080.
 - Hủy đơn may: nhân viên nhập số tiền trả lại khách, cửa hàng giữ phần cọc còn lại, xóa nợ. Chỉ chủ hoặc quản lý, đơn đã giao không hủy. Tồn kho không đổi vì đơn may không trừ kho.
-- In phiếu may có số đo, đơn vừa nhận mở sẵn để in. In được phiếu hủy. Trên điện thoại, dòng danh sách ở 8 trang canh trái và nút hộp thoại cách nhau.
 - `scripts/qa-web.ps1` lưu dữ liệu QA vào `artifacts/qa-web-backup` rồi chạy migration còn thiếu, không cần dừng API.
 **[Web 0.7.7+14](docs/phases/web-shift-stock-20261225.md) xong 25/12.** Mở Mo-Web-DPHS.cmd. Chỉ dùng dữ liệu QA, không triển khai Cloudflare.
 - Mới: trang Tiền trong ca, kiểm kê và thẻ kho ở Kho hàng, thêm tới 15 size một lần, mã vạch nội bộ, in tem nhiều size, gõ thẳng số lượng.
