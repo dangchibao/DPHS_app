@@ -55,6 +55,29 @@ List<Map<String, Object?>> sortByNameVi(List<Map<String, Object?>> rows) {
   return [for (final k in keyed) rows[k.$1]];
 }
 
+/// Xếp size như máy chủ: XS, S, M, L, XL… rồi tới size số tăng dần, cùng size
+/// thì theo màu. Dùng cho danh sách máy chủ trả theo thứ tự tạo.
+List<Map<String, Object?>> sortBySize(List<Map<String, Object?>> rows) {
+  const letters = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+  int letter(String size) {
+    final at = letters.indexOf(size.toUpperCase());
+    return at < 0 ? letters.length : at;
+  }
+
+  int number(String size) =>
+      int.tryParse(RegExp(r'^\d+').stringMatch(size) ?? '') ?? 0;
+  return [...rows]..sort((a, b) {
+    final x = '${a['size'] ?? ''}'.trim(), y = '${b['size'] ?? ''}'.trim();
+    return [
+      letter(x).compareTo(letter(y)),
+      number(x).compareTo(number(y)),
+      x.compareTo(y),
+      '${a['color'] ?? ''}'.compareTo('${b['color'] ?? ''}'),
+      '${a['id'] ?? ''}'.compareTo('${b['id'] ?? ''}'),
+    ].firstWhere((c) => c != 0, orElse: () => 0);
+  });
+}
+
 /// Định dạng tiền VND có dấu chấm ngăn cách, ví dụ 1.250.000 đ.
 String vnd(num value) => formatWholeVnd(BigInt.from(value));
 

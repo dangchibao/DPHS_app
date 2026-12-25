@@ -301,6 +301,7 @@ export async function submit(
  * Các trình duyệt cùng chi nhánh dùng chung số quầy nên hai phiếu lập cùng lúc
  * có thể lấy trùng một số. D1 hủy toàn bộ lô của bên đến sau. Lập lại phiếu từ
  * tồn, giá và số mới, tối đa bốn lần. Không thử lại lỗi mạng hoặc nghiệp vụ.
+ * Mỗi bên chờ một khoảng ngẫu nhiên, dài dần, để không đụng nhau lần nữa.
  * `repeated` là mã lỗi khi yêu cầu song song cùng mã đã ghi trước: lần chạy sau
  * đọc phiếu đó và đối chiếu nội dung. Không khớp thì trả lại đúng lỗi này.
  */
@@ -325,6 +326,8 @@ export async function retryNumber(
           "Quầy đang ghi phiếu khác. Thử lại cùng phiếu.",
           "BUSY",
         );
+      const wait = Math.random() * 100 * attempt;
+      await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
 }

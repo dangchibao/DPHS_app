@@ -494,9 +494,15 @@ class _WebWorkspaceState extends State<WebWorkspace>
     widget.session.checkoutUnconfirmed = uncertain;
   }
 
+  /// Thông báo của trang trước nằm đè nút Thanh toán và nhận mất lượt bấm.
+  void clearNotices() => ScaffoldMessenger.of(context)
+    ..clearSnackBars()
+    ..removeCurrentSnackBar();
+
   void open(_Tab id) {
     if (submitting) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    clearNotices();
     setState(() {
       if (id == _Tab.sales) retailOpened = true;
       selected = id;
@@ -518,6 +524,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
       );
       return;
     }
+    clearNotices();
     setState(() {
       posReservation = reservationId;
       selected = _Tab.sales;

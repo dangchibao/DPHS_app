@@ -258,7 +258,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Nhập số đếm được cho từng dòng.'), findsOneWidget);
     expect(api.posts, isEmpty);
-    await t.enterText(_field('Đếm được').first, '9');
+    await t.enterText(_field('Số đếm').first, '9');
     await t.pumpAndSettle();
     expect(find.textContaining('Khớp với sổ'), findsOneWidget);
     await t.tap(find.text('Lưu 1 dòng lệch'));
@@ -307,7 +307,7 @@ void main() {
     for (final id in ['M', 'L']) {
       await t.tap(find.byKey(ValueKey('size-$id')));
       await t.pumpAndSettle();
-      await t.enterText(_field('Đếm được').first, '4');
+      await t.enterText(_field('Số đếm').first, '4');
       await t.pumpAndSettle();
     }
     await t.tap(find.text('Lưu 2 dòng lệch'));
@@ -347,7 +347,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('size-M')));
     await t.pumpAndSettle();
-    await t.enterText(_field('Đếm được'), '1');
+    await t.enterText(_field('Số đếm'), '1');
     await t.pumpAndSettle();
     await t.tap(find.text('Lưu 1 dòng lệch'));
     await t.pumpAndSettle();

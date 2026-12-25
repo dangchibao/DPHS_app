@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
@@ -18,6 +19,7 @@ import 'package:ngoc_thanh_pos/features/web/web_transfers_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_tailoring_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_sizes_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_tailoring_rules_page.dart';
+import 'package:printing/printing.dart';
 
 class _FakeApi extends CloudApi {
   _FakeApi(this.handler) : super('https://fixture.test');
@@ -229,6 +231,24 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Đã chọn 2 size · 13 tem'), findsOneWidget);
     expect(t.widget<FilledButton>(preview()).onPressed, isNotNull);
+
+    // Chỉ dựng tem đầu của từng size, tệp in vẫn đủ số bản.
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('net.nfet.printing'),
+      (call) async =>
+          call.method == 'printingInfo' ? {'canRaster': true} : null,
+    );
+    await t.tap(find.text('Xem trước'));
+    for (var i = 0; i < 100 && !t.any(find.byType(PdfPreview)); i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump();
+    }
+    final sheet = t.widget<PdfPreview>(find.byType(PdfPreview));
+    expect(sheet.pages, [0, 12]);
+    expect(sheet.dpi, closeTo(304.8, .1));
+    expect(find.textContaining('có đủ 13 tem'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
   testWidgets('Sửa khổ tem sau lỗi bỏ thông báo cũ và cho nhập lại', (t) async {

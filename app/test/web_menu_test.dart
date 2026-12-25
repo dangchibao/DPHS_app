@@ -183,6 +183,21 @@ void main() {
     );
   });
 
+  testWidgets('Chuyển trang thì bỏ thông báo cũ để không che nút', (t) async {
+    await _login(t, 'owner');
+    final page = t.element(find.text('Kho hàng').first);
+    ScaffoldMessenger.of(page)
+      ..showSnackBar(const SnackBar(content: Text('Đã lưu kiểm kê.')))
+      ..showSnackBar(const SnackBar(content: Text('Thông báo sau')));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.text('Đã lưu kiểm kê.'), findsOneWidget);
+    await t.tap(find.text('Kho hàng').first);
+    await t.pump();
+    await t.pump();
+    expect(find.byType(SnackBar), findsNothing);
+    await t.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+  });
   testWidgets('Chủ thấy đủ nhóm hệ thống, ẩn nhắc nhở được', (tester) async {
     await _login(tester, 'owner');
     expect(find.text('Nhân viên'), findsNothing);

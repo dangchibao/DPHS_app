@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
 import 'package:ngoc_thanh_pos/features/web/web_catalog_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_ops_widgets.dart';
 
 void main() {
   for (final back in [false, true]) {
@@ -597,6 +598,42 @@ void main() {
     },
   );
 
+  test('Danh mục xếp size chữ rồi size số, không theo thứ tự tạo', () {
+    Map<String, Object?> row(String name, String size, [String? color]) => {
+      'name': name,
+      'size': size,
+      'color': color ?? 'Trắng',
+    };
+    final sorted = sortByNameVi(
+      sortBySize([
+        row('Váy', '10'),
+        row('Áo sơ mi', '3XL'),
+        row('Áo sơ mi', 'L'),
+        row('Váy', '8'),
+        row('Áo sơ mi', 'm', 'Xanh'),
+        row('Áo sơ mi', 'M', 'Đỏ'),
+        row('Áo sơ mi', '2XL'),
+        row('Áo sơ mi', 'S'),
+        row('Áo sơ mi', 'xl'),
+        row('Áo sơ mi', 'FS'),
+      ]),
+    );
+    expect(
+      [for (final r in sorted) '${r['name']} ${r['size']}'],
+      [
+        'Áo sơ mi S',
+        'Áo sơ mi M',
+        'Áo sơ mi m',
+        'Áo sơ mi L',
+        'Áo sơ mi xl',
+        'Áo sơ mi FS',
+        'Áo sơ mi 2XL',
+        'Áo sơ mi 3XL',
+        'Váy 8',
+        'Váy 10',
+      ],
+    );
+  });
   testWidgets('Gõ tìm sản phẩm tự tải sau khi ngừng gõ', (tester) async {
     final gets = <Uri>[];
     await open(tester, gets: gets, reply: saved);

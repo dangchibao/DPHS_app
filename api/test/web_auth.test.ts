@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { testDatabase } from "./database";
 import worker, { type Env } from "../src/index";
@@ -138,6 +139,29 @@ it("Web không nhận sync token, không giả máy native hoặc truy cập led
     );
     sqlite.exec("UPDATE devices SET status='revoked' WHERE id='w1'");
     expect((await send("/auth/me", undefined, auth.token)).status).toBe(401);
+  } finally {
+    sqlite.close();
+  }
+});
+it("Mọi đường dẫn /web/ của máy chủ đều mở cho phiên Web", async () => {
+  const { sqlite, send, login } = await fixture();
+  try {
+    const { token } = (await (await send("/auth/web/login", login)).json()) as {
+      token: string;
+    };
+    // Lấy từ bảng định tuyến để trang mới không bị quên trong danh sách cho phép.
+    const paths = new Set(
+      readFileSync("src/index.ts", "utf8").match(/(?<==== ")\/web\/[^"]+/g),
+    );
+    expect(paths.size).toBeGreaterThan(15);
+    expect(paths).toContain("/web/shift");
+    const blocked = [];
+    for (const path of paths) {
+      const response = await send(path, undefined, token);
+      if (response.status === 401) blocked.push(`${path} 401`);
+      if (response.status === 403) blocked.push(`${path} 403`);
+    }
+    expect(blocked).toEqual([]);
   } finally {
     sqlite.close();
   }

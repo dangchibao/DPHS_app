@@ -101,6 +101,7 @@ export async function authenticate(
       "/web/invoices",
       "/web/customers",
       "/web/stock",
+      "/web/shift",
       "/web/debts",
       "/web/returns",
       "/web/reservations",

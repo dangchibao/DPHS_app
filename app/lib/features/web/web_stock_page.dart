@@ -620,7 +620,7 @@ class _StockDialogState extends State<_StockDialog> {
                         ],
                         onChanged: (_) => setState(() => error = ''),
                         decoration: InputDecoration(
-                          labelText: counting ? 'Đếm được' : 'Số lượng',
+                          labelText: counting ? 'Số đếm' : 'Số lượng',
                           isDense: true,
                         ),
                       ),

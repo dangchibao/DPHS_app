@@ -949,8 +949,13 @@ void main() {
     await open('Bán hàng');
     expect(find.textContaining('Thanh toán 100.000'), findsOneWidget);
     await open('Giữ hàng');
+    ScaffoldMessenger.of(t.element(find.text('Giao hàng')))
+        .showSnackBar(const SnackBar(content: Text('Đã giữ hàng cho khách.')));
+    await t.pump(const Duration(milliseconds: 400));
     await t.tap(find.text('Giao hàng'));
     await t.pumpAndSettle();
+    // Thông báo còn lại sẽ nằm đè nút Thanh toán của phiếu giao.
+    expect(find.text('Đã giữ hàng cho khách.'), findsNothing);
     expect(find.text('Giao phiếu DH-QA'), findsOneWidget);
     expect(find.textContaining('Áo A'), findsNothing);
     expect(find.textContaining('Áo B'), findsOneWidget);

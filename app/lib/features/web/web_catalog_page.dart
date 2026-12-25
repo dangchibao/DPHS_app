@@ -72,7 +72,7 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
       });
       if (!mounted || current != revision) return;
       setState(() {
-        rows = rowsOf(data);
+        rows = sortByNameVi(sortBySize(rowsOf(data)));
         next = data['cursor'] as String;
         more = data['has_more'] == true;
         pages = wanted;

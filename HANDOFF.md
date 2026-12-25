@@ -3,16 +3,13 @@
 Cập nhật: 25/12/2026 · Claude Code · AI nào mở dự án cũng đọc tệp này trước, đủ để làm tiếp. Cách dùng: mục "Bàn giao" trong [AGENTS.md](AGENTS.md).
 
 ## 1. Mục tiêu
-Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Web 0.7.6+13, schema 30 trên `main`.
+Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều quầy, kho, chuyển kho, may riêng, công nợ. Windows/Android tạm dừng. Web 0.7.7+14, schema 30 trên `main`.
 
 ## 2. Đang làm dở
-**Đang làm (25/12, Claude Code, LEVEL 3): Web 0.7.7.** Sửa lỗi sau 0.7.6 và thêm tính năng còn thiếu. Người dùng cho làm thẳng và đẩy `main`, không triển khai Cloudflare.
-- API xong, 238/238 đạt: so phiên bản khi hai quầy cùng sửa, tự thử lại khi trùng số phiếu hoặc nhật ký, nhận lại khách cũ theo tên và số điện thoại, `GET /web/shift`, `GET /web/stock?history=`, lưu tới 15 size một lần.
-- Giao diện xong: biểu mẫu gửi phiên bản lúc mở, trang Sản phẩm thêm nhiều size và lùi trang, gõ thẳng số lượng, nhắc thiếu tên khách, thử lại khi tải lỗi, máy chủ bận không đóng phiên ngay.
-- Tính năng mới xong: trang Tiền trong ca, thẻ kho và kiểm kê ở Kho hàng, in tem nhiều size, tạo mã vạch nội bộ.
-- Bước đang dừng: nâng 0.7.7+14, dựng bản QA ở cổng 8080, thử với API thật, viết trang phase, đẩy `main`.
-Đã kiểm và cài [Web 0.7.6+13](docs/phases/web-operations-20261225.md) (LEVEL 3) trên máy, nhánh main. Mở Mo-Web-DPHS.cmd. Chỉ dùng dữ liệu QA, không triển khai Cloudflare.
-- Giải phóng và chuyển bước may giữ nguyên mã khi mất mạng. Kho so mã, đổi trả đối chiếu 8 số tiền. Tải lại đúng trang, ẩn chi tiết sai mã và phiếu chuyển cũ khi lỗi. Kiểm thử ghi trên bản sao D1 riêng của hai cửa hàng.
+Không có việc dở. **[Web 0.7.7+14](docs/phases/web-shift-stock-20261225.md) xong 25/12 (LEVEL 3)**, đã cài bản QA cổng 8080. Mở Mo-Web-DPHS.cmd. Chỉ dùng dữ liệu QA, không triển khai Cloudflare.
+- Mới: trang Tiền trong ca, kiểm kê và thẻ kho ở Kho hàng, thêm tới 15 size một lần, mã vạch nội bộ, in tem nhiều size, gõ thẳng số lượng.
+- Sửa: hai quầy cùng sửa thì người lưu sau bị từ chối, trùng số phiếu thì chờ ngẫu nhiên rồi lập lại, nhận lại khách cũ theo tên và số điện thoại, thông báo cũ không che nút Thanh toán, máy chủ bận không đóng phiên ngay.
+- [Web 0.7.6](docs/phases/web-operations-20261225.md): giải phóng và chuyển bước may giữ nguyên mã khi mất mạng, kho so mã, đổi trả đối chiếu 8 số tiền, tải lại đúng trang.
 - [Web 0.7.5](docs/phases/web-management-20261225.md) sửa lương, trường lớp, bảng giá, size, combo và phụ thu. Xuất Excel báo rõ dữ liệu chưa đủ. Không tải tệp khi đã rời trang.
 - [Web 0.7.4](docs/phases/web-review-20261225.md) sửa lưu giỏ khi sắp hết dung lượng, kiểm tra QR, chấm công và lỗi tải biểu mẫu. [Web 0.7.3](docs/phases/web-main-20261225.md) sửa tra khách, in tem và quét mã.
 Đã làm [khôi phục giỏ khi đóng trình duyệt](docs/phases/web-cart-restore-20261224.md) (LEVEL 3). WebCartCache lưu bản mã theo tài khoản, vai trò, cửa hàng và thiết bị, Web Locks tách quầy. F5, đóng tab và hết phiên giữ giỏ. Đăng xuất chủ động xóa nhóm giỏ của quầy hiện tại. Đơn chờ chỉ gửi lại khi chọn thử lại.
@@ -30,21 +27,25 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 1. Thử thoát hẳn và mở lại giao diện PWA sau khi hết phiên trên Safari và điện thoại thật. Kiểm tra máy quét và máy in khi có thiết bị QA.
 2. Thử mất mạng trên thiết bị thật lúc giải phóng, chuyển bước may, thu nợ và nhận thiếu hàng. Đối chiếu dữ liệu khi hai thiết bị sửa cùng lúc. Cửa hàng mẫu thứ hai chưa có bảng phụ thu may, chỉ tạo bảng thử trên bản sao.
 3. Kiểm tra bản sao lưu ngoài máy. Đo thêm với tên hàng thực tế đã ẩn danh nếu có dữ liệu QA. Phạm vi đợt này chỉ local và main GitHub. Cloud cần yêu cầu mới. Cập nhật API trước rồi Web cùng đợt, giữ SESSION_SECRET ổn định.
+4. Hủy đơn may trên Web chưa có. Cần chủ chốt cách trả cọc, xử lý nợ và hàng đã trừ kho rồi mới làm.
 
 ## 4. Đã chốt, đừng làm lại
 - Web bán qua "Quầy trình duyệt" (`web-counter-<cửa hàng>`); máy chủ dựng chứng từ rồi gọi `push()`, giữ nguyên mọi kiểm tra cũ.
 - Hai quầy trùng số hóa đơn: đọc lại giá, số và tồn rồi ghi lại, tối đa 4 lần; không bỏ kiểm tra tồn ở lần thử lại.
 - Gửi lại cùng mã nhưng khác nội dung: từ chối, không ghi đè.
+- Biểu mẫu sửa gửi `lww_key` lúc mở (`base_lww`), khác bản đang có thì 409 `STALE_EDIT`. Kiểm kê gửi `expected`, tồn đã đổi thì 409 `STOCK_CHANGED`.
+- Thêm đường dẫn `/web/...` phải thêm vào danh sách `allowed` trong `api/src/auth.ts`, nếu không mọi phiên Web nhận 403. `web_auth.test.ts` kiểm việc này.
 - Đăng nhập Web chỉ hỏi tài khoản và mật khẩu.
 - Miễn phí hoàn toàn: không R2, không gói trả phí, không Firebase.
 
 ## 5. Đã kiểm và chưa kiểm
 | Việc | Kết quả đến 25/12 |
 |---|---|
-| Workers | TypeScript đạt, 224/224 kiểm thử, build dry-run đạt |
+| Workers | TypeScript đạt, 240/240 kiểm thử, build dry-run đạt |
 | Định dạng API | Prettier đạt với --end-of-line auto trên Windows. Lệnh mặc định báo 113 tệp CRLF |
-| Flutter | analyze sạch, 152/152 kiểm thử Web, 8/8 kiểm thử công cụ Web. Chưa chạy toàn bộ native |
-| Web release | Đã xác minh 78 tệp trong ZIP. http://localhost:8080/ chạy 0.7.6+13, 77 tệp khớp bản dựng. HTTP 35/35 ở cả hai cửa hàng và 76 trường hợp bổ sung đạt |
+| Flutter | analyze sạch, 173/173 kiểm thử Web và PDF. Chưa chạy toàn bộ native |
+| Web release | http://localhost:8080/ chạy 0.7.7+14, 76 tệp nhận qua HTTP khớp bản dựng. ZIP gần nhất là 0.7.6, chưa đóng gói 0.7.7 |
+| Kiểm tra 0.7.7 | HTTP với D1 thật trên bản sao: 12 đơn cùng lúc, tiền trong ca, kiểm kê, nhiều size, sửa trùng, tách cửa hàng. Chạy lại đủ các bước 0.7.6 ở hai cửa hàng. Đã xem trên trình duyệt 1280 px và 390 px. Chưa thử điện thoại, máy quét, máy in tem thật |
 | Kiểm tra 0.7.6 | 31/31 trên Chrome. Hai lượt kiểm giỏ qua 4 tiến trình mỗi lượt. Đủ phông chữ bản phát hành. Bản sao D1 đạt thu nợ, nhận thiếu, giữ, may, bán, đổi trả và thử lại |
 | Kiểm tra 0.7.5 | 25/25 ca trên Chrome, đọc lại XLSX. HTTP 5 bộ dữ liệu và lịch sử lương ở mỗi cửa hàng, chặn thủ kho ở lương, sao lưu và bán hàng |
 | Kiểm tra 0.7.4 | Chrome hai lượt, mỗi lượt bốn tiến trình, có thử gần đầy dung lượng. D1 tìm 19.999/20.000 tên mất 101–220 ms trang đầu, trang 334 đúng 19 mã cuối |

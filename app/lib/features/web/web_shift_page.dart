@@ -270,17 +270,17 @@ class _WebShiftPageState extends State<WebShiftPage> {
       KpiGrid(
         children: [
           KpiCard(
-            label: 'Tiền mặt thực thu',
+            label: 'Tiền mặt',
             value: vnd(cash),
             icon: Icons.payments_outlined,
             tone: Tone.success,
             hint: 'Đã trừ tiền hoàn khách',
           ),
           KpiCard(
-            label: 'Chuyển khoản thực thu',
+            label: 'Chuyển khoản',
             value: vnd(bank),
             icon: Icons.account_balance_outlined,
-            hint: 'Đối chiếu với sao kê ngân hàng',
+            hint: 'So với sao kê ngân hàng',
           ),
           KpiCard(
             label: 'Hàng bán trong ngày',

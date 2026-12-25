@@ -32,6 +32,9 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
       height = TextEditingController(text: '30');
   final labels = <_Label>[];
   Uint8List? bytes;
+
+  /// Thư viện tính độ nét theo khổ A4 nên tem nhỏ bị mờ: vẽ mỗi tem rộng 600 điểm ảnh.
+  double dpi = 300;
   String error = '';
   bool busy = false;
   int get total => labels.fold(0, (n, l) => n + l.copies);
@@ -41,6 +44,12 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
     width.dispose();
     height.dispose();
     super.dispose();
+  }
+
+  /// Tem đầu của từng size trong PDF. Các bản giống nhau nên không dựng lại cả trăm tem.
+  List<int> get samplePages {
+    var at = 0;
+    return [for (final l in labels) (at += l.copies) - l.copies];
   }
 
   /// Đổi mặt hàng, số bản hoặc khổ tem thì bản xem trước cũ không còn đúng.
@@ -70,7 +79,12 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
         widthMm: w,
         heightMm: h,
       );
-      if (mounted) setState(() => bytes = result);
+      if (mounted) {
+        setState(() {
+          bytes = result;
+          dpi = 600 * 25.4 / w;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -240,11 +254,19 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
             title: 'Chưa có bản xem trước',
             message: 'Chọn mặt hàng và khổ tem phù hợp rồi bấm Xem trước.',
           )
-        else
+        else ...[
+          if (total > labels.length)
+            InlineMessage(
+              'Bản xem trước hiện một tem cho mỗi size. Khi in hoặc lưu PDF có đủ $total tem.',
+            ),
           SizedBox(
             height: 420,
             child: PdfPreview(
               build: (_) => preview,
+              pages: samplePages,
+              dpi: dpi,
+              // Tem nhỏ, phóng hết chiều ngang thì mỗi lần chỉ thấy một tem.
+              maxPageWidth: 300,
               allowPrinting: false,
               allowSharing: false,
               canChangePageFormat: false,
@@ -252,6 +274,7 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
               canDebug: false,
             ),
           ),
+        ],
       ],
     );
   }
