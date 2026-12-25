@@ -26,7 +26,7 @@ Bản này bổ sung những phần bản Windows đã có mà Web còn thiếu.
 
 - Mỗi hóa đơn tối đa **48 dòng hàng**, mỗi lần thu gộp tối đa 48 hóa đơn. Một lần ghi nhận nhiều nhất 100 bản ghi, mỗi dòng hàng cần hai. Đơn dài hơn thì tách làm hai.
 - Hai người cùng thu một khách hoặc một hóa đơn: người sau được báo số nợ đã đổi, màn hình hiện số mới để xem lại, không thu trùng.
-- Gửi nhầm hàng sang cửa hàng khác: chưa có nút hủy phiếu chuyển. Nơi nhận nhập 0 và ghi lý do, nơi gửi lấy hàng về rồi cộng lại bằng **Điều chỉnh kho**.
+- Gửi nhầm hàng sang cửa hàng khác: bản này chưa có nút hủy phiếu chuyển, [Web 0.7.10](web-transfer-cancel-20261225.md) đã có.
 - Mức giảm giá của thu ngân áp dụng cho quầy Web. Máy Windows/Android vẫn tự chặn ở 10% và máy chủ nhận hóa đơn của máy theo mức đó, vì lúc hóa đơn về thì hàng đã giao.
 
 ## Kỹ thuật
