@@ -584,6 +584,27 @@ void main() {
               'expires_at': '2027-01-01T00:00:00Z',
             };
           }
+          if (path.startsWith('/web/reservations?id=')) {
+            return {
+              'document': {
+                'id': Uri.parse(path).queryParameters['id'],
+                'code': 'DH-CN01-WEB-20261225-007',
+                'total': 375000,
+                'customer_name': 'Khách thử',
+                'state': 'active',
+                'own': true,
+              },
+              'lines': [
+                {
+                  'name': 'Áo sơ mi',
+                  'size': 'M',
+                  'color': 'Trắng',
+                  'quantity': 2,
+                  'unit_price': 125000,
+                },
+              ],
+            };
+          }
           return {'rows': []};
         });
         await t.pumpWidget(
@@ -652,6 +673,13 @@ void main() {
           {'variant_id': 'M', 'quantity': transfer ? 1 : 2},
           {'variant_id': 'L', 'quantity': 1},
         ]);
+        if (!transfer) {
+          // Phiếu vừa giữ mở sẵn để in cho khách.
+          expect(find.textContaining('Đã giữ hàng'), findsOneWidget);
+          expect(find.text('Áo sơ mi · M/Trắng'), findsOneWidget);
+          expect(find.text('In phiếu giữ'), findsOneWidget);
+          await press(find.text('Đóng'));
+        }
         expect(find.byType(OpsDialog), findsNothing);
         expect(t.takeException(), isNull);
       },
@@ -1458,6 +1486,10 @@ void main() {
         ),
       );
       await t.tap(find.text('Mở'));
+      await t.pumpAndSettle();
+      // Khách nợ hai hóa đơn thì chọn sẵn thu gộp; ở đây thu riêng một hóa đơn.
+      expect(find.textContaining('Thu gộp · còn nợ 400.000'), findsOneWidget);
+      await t.tap(find.textContaining('Hóa đơn #001 · còn nợ'));
       await t.pumpAndSettle();
       final input = find.widgetWithText(TextField, 'Số tiền thu');
       await t.enterText(input, '200001');

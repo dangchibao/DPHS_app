@@ -401,7 +401,7 @@ async function reservations(
   if (documentId) {
     const doc = await db
       .prepare(
-        `SELECT d.id,d.code,d.issued_at,d.total,d.device_id,d.customer_id,c.name customer_name,c.phone customer_phone,
+        `SELECT d.id,d.code,d.issued_at,d.total,d.device_id,d.customer_id,c.name customer_name,c.phone customer_phone,c.kind customer_kind,
         json_extract(d.metadata_json,'$.expires_at') expires_at,json_extract(d.metadata_json,'$.notes') notes,${STATES} state
         FROM documents d LEFT JOIN customers c ON c.id=d.customer_id
         WHERE d.store_id=?1 AND d.id=?3 AND d.type='DH' AND d.kind='reservation'`,

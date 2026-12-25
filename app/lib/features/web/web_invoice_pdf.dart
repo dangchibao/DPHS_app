@@ -2,11 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
 
 import '../../core/format.dart';
 import '../tailoring/tailoring_rule.dart';
 import 'web_ops_widgets.dart';
+import 'web_slips.dart';
 
 String _money(int v) => vnd(v);
 
@@ -33,7 +33,10 @@ List<List<String>> tailorMeasurementRows(Object? measurements) {
 String _when(Object? iso) => dayText(iso);
 
 /// Dựng PDF hóa đơn từ dữ liệu chi tiết của `/web/invoices?id=`.
-Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
+Future<Uint8List> buildWebInvoicePdf(
+  Map<String, Object?> data, [
+  SlipStore store = const SlipStore(),
+]) async {
   final doc = Map<String, Object?>.from(data['document'] as Map);
   final lines = rowsOf(data, 'lines'), payments = rowsOf(data, 'payments');
   final meta = documentMetadata(doc);
@@ -46,15 +49,7 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
     _ => null,
   };
   final cancelled = rowsOf(data, 'events').any((e) => e['type'] == 'CANCELLED');
-  final regular = pw.Font.ttf(
-    await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),
-  );
-  final bold = pw.Font.ttf(
-    await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),
-  );
-  final pdf = pw.Document(
-    theme: pw.ThemeData.withFont(base: regular, bold: bold),
-  );
+  final pdf = await slipDocument();
   final paid = payments
       .where((p) => p['direction'] == 'receive')
       .fold<int>(0, (n, p) => n + intOf(p['amount']));
@@ -77,13 +72,7 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
       pageFormat: PdfPageFormat.a5,
       margin: const pw.EdgeInsets.all(22),
       build: (_) => [
-        pw.Center(
-          child: pw.Text(
-            'ĐỒNG PHỤC NGỌC THANH',
-            style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold),
-          ),
-        ),
-        pw.SizedBox(height: 6),
+        ...slipHeader(store),
         pw.Center(
           child: pw.Text(
             '$title${ref.recognized ? '  ${ref.number}' : ''}',
@@ -280,15 +269,11 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
         if (intOf(data['outstanding']) > 0)
           pw.Text('Còn nợ: ${_money(intOf(data['outstanding']))}'),
         pw.SizedBox(height: 16),
-        pw.Center(child: pw.Text('Cảm ơn quý phụ huynh!')),
-      ],
-      footer: (context) => pw.Align(
-        alignment: pw.Alignment.centerRight,
-        child: pw.Text(
-          '${context.pagesCount > 1 ? '${ref.code}    ·    ' : ''}${context.pageNumber}/${context.pagesCount}',
-          style: const pw.TextStyle(fontSize: 8),
+        pw.Center(
+          child: pw.Text(store.closing, textAlign: pw.TextAlign.center),
         ),
-      ),
+      ],
+      footer: (context) => slipFooter(context, ref.code),
     ),
   );
   return pdf.save();
@@ -297,78 +282,16 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
 /// Xem trước PDF hóa đơn; in qua hộp thoại in của trình duyệt hoặc lưu file.
 Future<void> showWebInvoicePdf(
   BuildContext context,
+  OpsClient client,
   Map<String, Object?> data,
 ) async {
-  final bytes = await buildWebInvoicePdf(data);
+  final bytes = await buildWebInvoicePdf(data, await SlipStore.load(client));
   final code = '${(data['document'] as Map)['code']}';
   if (!context.mounted) return;
-  await showDialog<void>(
-    context: context,
-    builder: (context) => Dialog(
-      child: SizedBox(
-        width: 760,
-        height: 680,
-        child: Column(
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  Text(
-                    DocumentRef(code).title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => Printing.layoutPdf(
-                          name: code,
-                          onLayout: (_) async => bytes,
-                        ),
-                        icon: const Icon(Icons.print_outlined),
-                        label: const Text('In'),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.icon(
-                        onPressed: () => Printing.sharePdf(
-                          bytes: bytes,
-                          filename: '$code.pdf',
-                        ),
-                        icon: const Icon(Icons.save_alt),
-                        label: const Text('Lưu PDF'),
-                      ),
-                      IconButton(
-                        tooltip: 'Đóng',
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: PdfPreview(
-                build: (_) => bytes,
-                allowPrinting: false,
-                allowSharing: false,
-                canChangePageFormat: false,
-                canChangeOrientation: false,
-                canDebug: false,
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
+  await showSlipPdf(
+    context,
+    title: DocumentRef(code).title,
+    file: code,
+    bytes: bytes,
   );
 }

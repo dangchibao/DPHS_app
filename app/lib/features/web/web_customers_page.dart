@@ -5,18 +5,25 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_debts_page.dart';
+import 'web_invoices_page.dart';
 import 'web_ops_widgets.dart';
 import 'web_result_list.dart';
 
-/// Danh sách khách hàng: tìm, thêm, sửa và thu nợ nhanh.
+/// Danh sách khách hàng: tìm, thêm, sửa, xem đã mua gì và thu nợ nhanh.
 class WebCustomersPage extends StatefulWidget {
   const WebCustomersPage({
     super.key,
     required this.api,
     required this.canCollect,
+    this.canReturn = false,
+    this.canVoid = false,
+    this.canSetDealer = false,
   });
   final CloudApi api;
-  final bool canCollect;
+  final bool canCollect, canReturn, canVoid;
+
+  /// Loại khách quyết định bảng giá được dùng, nên chỉ người quản lý danh mục đổi.
+  final bool canSetDealer;
   @override
   State<WebCustomersPage> createState() => _WebCustomersPageState();
 }
@@ -27,12 +34,27 @@ class _WebCustomersPageState extends State<WebCustomersPage>
   late final client = OpsClient(widget.api);
   @override
   String get endpoint => '/web/customers';
+  bool dealersOnly = false;
+  @override
+  Map<String, String> get filters => {if (dealersOnly) 'dealers': '1'};
+
+  Future<void> history(Map<String, Object?> row) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _CustomerHistory(page: widget, row: row),
+    );
+    if (mounted) await refreshPage();
+  }
 
   Future<void> edit([Map<String, Object?>? row]) async {
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _CustomerEditor(client: client, row: row),
+      builder: (_) => _CustomerEditor(
+        client: client,
+        row: row,
+        canSetDealer: widget.canSetDealer,
+      ),
     );
     if (saved == false || !mounted) return;
     if (saved == true) toast(context, 'Đã lưu khách hàng.');
@@ -48,7 +70,7 @@ class _WebCustomersPageState extends State<WebCustomersPage>
     children: [
       PageHeader(
         title: 'Khách hàng',
-        subtitle: 'Danh sách khách mua hàng và số tiền còn nợ.',
+        subtitle: 'Bấm vào khách để xem các lần mua và số tiền còn nợ.',
         actions: [
           FilledButton.icon(
             onPressed: busy ? null : () => edit(),
@@ -77,13 +99,26 @@ class _WebCustomersPageState extends State<WebCustomersPage>
         ),
       ),
       const SizedBox(height: Gap.md),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilterChip(
+          label: const Text('Khách đại lý'),
+          selected: dealersOnly,
+          onSelected: (v) {
+            dealersOnly = v;
+            load();
+          },
+        ),
+      ),
       pager,
       BusyBar(busy),
       if (error.isNotEmpty) listError,
       if (rows.isEmpty && !busy && error.isEmpty)
         EmptyState(
           icon: Icons.people_outline,
-          title: search.text.trim().isEmpty && page == 1
+          title: dealersOnly && search.text.trim().isEmpty
+              ? 'Chưa có khách đại lý'
+              : search.text.trim().isEmpty && page == 1
               ? 'Chưa có khách hàng'
               : 'Không có khách phù hợp',
           message: 'Khách được thêm tự động khi bán hàng hoặc thêm tại đây.',
@@ -102,9 +137,15 @@ class _WebCustomersPageState extends State<WebCustomersPage>
                 OperationRow(
                   title: Text('${rows[i]['name']}'),
                   subtitle: Text('${rows[i]['phone']}'),
+                  onTap: () => history(rows[i]),
                   trailing: Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      if (kindLabel(rows[i]['kind']) case final String kind)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: StatusPill(kind, tone: Tone.info),
+                        ),
                       if (intOf(rows[i]['debt']) > 0) ...[
                         StatusPill(
                           'Nợ ${vnd(intOf(rows[i]['debt']))}',
@@ -140,9 +181,88 @@ class _WebCustomersPageState extends State<WebCustomersPage>
   );
 }
 
+/// Chỉ nêu loại khách khác phụ huynh thông thường.
+String? kindLabel(Object? kind) => switch (kind) {
+  'dealer' => 'Đại lý',
+  'school' => 'Trường học',
+  _ => null,
+};
+
+/// Các hóa đơn, phiếu đổi trả và đơn may của một khách.
+class _CustomerHistory extends StatefulWidget {
+  const _CustomerHistory({required this.page, required this.row});
+  final WebCustomersPage page;
+  final Map<String, Object?> row;
+  @override
+  State<_CustomerHistory> createState() => _CustomerHistoryState();
+}
+
+class _CustomerHistoryState extends State<_CustomerHistory>
+    with WebResultList<_CustomerHistory> {
+  @override
+  late final client = OpsClient(widget.page.api);
+  @override
+  String get endpoint => '/web/invoices';
+  @override
+  Map<String, String> get filters => {
+    'customer_id': '${widget.row['id']}',
+    'all': '1',
+  };
+
+  Future<void> open(String id) async {
+    await showInvoiceDialog(
+      context,
+      client,
+      id,
+      canCollect: widget.page.canCollect,
+      canReturn: widget.page.canReturn,
+      canVoid: widget.page.canVoid,
+    );
+    if (mounted) await refreshPage();
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: '${widget.row['name']}',
+    width: 640,
+    busy: busy,
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Đóng'),
+      ),
+    ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if ('${widget.row['phone'] ?? ''}'.isNotEmpty)
+          KeyValue('Điện thoại', '${widget.row['phone']}'),
+        if (kindLabel(widget.row['kind']) case final String kind)
+          KeyValue('Loại khách', kind),
+        if (error.isNotEmpty) listError,
+        if (rows.isEmpty && !busy && error.isEmpty)
+          const EmptyState(
+            icon: Icons.receipt_long_outlined,
+            title: 'Khách chưa mua hàng',
+          ),
+        for (final row in rows) ...[
+          const Divider(height: 1),
+          InvoiceRow(row, onTap: () => open('${row['id']}')),
+        ],
+        pager,
+      ],
+    ),
+  );
+}
+
 class _CustomerEditor extends StatefulWidget {
-  const _CustomerEditor({required this.client, this.row});
+  const _CustomerEditor({
+    required this.client,
+    required this.canSetDealer,
+    this.row,
+  });
   final OpsClient client;
+  final bool canSetDealer;
   final Map<String, Object?>? row;
   @override
   State<_CustomerEditor> createState() => _CustomerEditorState();
@@ -155,6 +275,7 @@ class _CustomerEditorState extends State<_CustomerEditor> {
   );
   final pending = PendingSubmission(WebOperation.customer);
   final requestId = const Uuid().v7();
+  late bool dealer = widget.row?['kind'] == 'dealer';
   bool saving = false;
   String error = '';
 
@@ -182,6 +303,9 @@ class _CustomerEditorState extends State<_CustomerEditor> {
         'base_lww': widget.row?['lww_key'],
         'name': name.text.trim(),
         'phone': phone.text.trim(),
+        // Không đổi thì không gửi, để người không có quyền vẫn sửa được tên.
+        if (dealer != (widget.row?['kind'] == 'dealer'))
+          'kind': dealer ? 'dealer' : 'parent',
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -228,6 +352,14 @@ class _CustomerEditorState extends State<_CustomerEditor> {
           keyboardType: TextInputType.phone,
           decoration: const InputDecoration(labelText: 'Số điện thoại'),
         ),
+        if (widget.canSetDealer && widget.row?['kind'] != 'school')
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Khách đại lý'),
+            subtitle: const Text('Được dùng bảng giá đại lý khi bán hàng.'),
+            value: dealer,
+            onChanged: saving ? null : (v) => setState(() => dealer = v),
+          ),
       ],
     ),
   );

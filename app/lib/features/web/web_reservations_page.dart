@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
 import 'web_result_list.dart';
+import 'web_slips.dart';
 
 /// Giữ hàng cho khách: tạo phiếu giữ, giao hàng (chuyển thành hóa đơn), giải phóng.
 class WebReservationsPage extends StatefulWidget {
@@ -32,23 +34,25 @@ class _WebReservationsPageState extends State<WebReservationsPage>
   Map<String, String> get filters => {if (activeOnly) 'active': '1'};
 
   Future<void> create() async {
-    final saved = await showDialog<String>(
+    final saved = await showDialog<Map<String, Object?>>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _ReserveDialog(client: client),
     );
-    if (saved != null && mounted) {
-      toast(
-        context,
-        saved.isEmpty
-            ? 'Đã giữ hàng cho khách.'
-            : 'Đã tạo phiếu giữ hàng ${DocumentRef(saved).number}.',
-      );
-      await load();
-    } else if (mounted) {
-      await refreshPage();
-    }
+    if (!mounted) return;
+    if (saved == null) return refreshPage();
+    // Mở phiếu vừa lưu để in cho khách giữ.
+    await open(
+      '${saved['document_id']}',
+      notice: 'Đã giữ hàng. In phiếu cho khách nếu cần.',
+    );
+    if (mounted) await load();
   }
+
+  Future<void> open(String id, {String notice = ''}) => showDialog<void>(
+    context: context,
+    builder: (_) => _ReservationDialog(client: client, id: id, notice: notice),
+  );
 
   Future<void> release(Map<String, Object?> row) async {
     final done = await showDialog<bool>(
@@ -65,13 +69,6 @@ class _WebReservationsPageState extends State<WebReservationsPage>
     await refreshPage();
   }
 
-  (String, Tone) state(String s) => switch (s) {
-    'active' => ('Đang giữ', Tone.info),
-    'delivered' => ('Đã giao', Tone.success),
-    'released' => ('Đã giải phóng', Tone.neutral),
-    _ => ('Hết hạn', Tone.warning),
-  };
-
   @override
   Widget build(BuildContext context) {
     final shown = rows;
@@ -79,7 +76,7 @@ class _WebReservationsPageState extends State<WebReservationsPage>
       children: [
         PageHeader(
           title: 'Giữ hàng cho khách',
-          subtitle: 'Hàng được giữ không bán cho người khác cho đến hạn. Khi khách đến lấy, bấm Giao hàng để lập hóa đơn.',
+          subtitle: 'Hàng được giữ không bán cho người khác cho đến hạn. Khi khách đến lấy, bấm Giao hàng để lập hóa đơn. Bấm vào phiếu để xem hàng và in.',
           actions: [
             if (widget.canSell)
               FilledButton.icon(
@@ -124,6 +121,7 @@ class _WebReservationsPageState extends State<WebReservationsPage>
                 for (var i = 0; i < shown.length; i++) ...[
                   if (i > 0) const Divider(height: 1),
                   OperationRow(
+                    onTap: () => open('${shown[i]['id']}'),
                     title: Text(
                       '${DocumentRef(shown[i]['code']).title} · ${shown[i]['customer_name']}',
                     ),
@@ -136,8 +134,8 @@ class _WebReservationsPageState extends State<WebReservationsPage>
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         StatusPill(
-                          state('${shown[i]['state']}').$1,
-                          tone: state('${shown[i]['state']}').$2,
+                          _state(shown[i]['state']).$1,
+                          tone: _state(shown[i]['state']).$2,
                         ),
                         if (shown[i]['state'] == 'active' &&
                             shown[i]['own'] == 1) ...[
@@ -160,6 +158,126 @@ class _WebReservationsPageState extends State<WebReservationsPage>
             ),
           ),
       ],
+    );
+  }
+}
+
+(String, Tone) _state(Object? state) => switch (state) {
+  'active' => ('Đang giữ', Tone.info),
+  'delivered' => ('Đã giao', Tone.success),
+  'released' => ('Đã giải phóng', Tone.neutral),
+  _ => ('Hết hạn', Tone.warning),
+};
+
+/// Hàng, hạn và ghi chú của một phiếu giữ, in được cho khách.
+class _ReservationDialog extends StatefulWidget {
+  const _ReservationDialog({
+    required this.client,
+    required this.id,
+    this.notice = '',
+  });
+  final OpsClient client;
+  final String id, notice;
+  @override
+  State<_ReservationDialog> createState() => _ReservationDialogState();
+}
+
+class _ReservationDialogState extends State<_ReservationDialog> {
+  Map<String, Object?>? data;
+  bool busy = true;
+  String error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> run(Future<void> Function() action) async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) error = friendlyError(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> load() => run(() async {
+    final result = await widget.client.get('/web/reservations', {
+      'id': widget.id,
+    });
+    final doc = result['document'];
+    if (doc is! Map || doc['id'] != widget.id) throw const FormatException();
+    data = result;
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final d = data;
+    final doc = d == null
+        ? const <String, Object?>{}
+        : Map<String, Object?>.from(d['document'] as Map);
+    final notes = '${doc['notes'] ?? ''}';
+    return OpsDialog(
+      title: d == null ? 'Phiếu giữ hàng' : DocumentRef(doc['code']).title,
+      busy: busy,
+      error: error,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Đóng'),
+        ),
+        if (d == null && !busy)
+          FilledButton(onPressed: load, child: const Text('Thử lại')),
+        if (d != null)
+          FilledButton.icon(
+            onPressed: busy
+                ? null
+                : () => run(
+                    () => showSlip(context, widget.client, reservationSlip(d)),
+                  ),
+            icon: const Icon(Icons.print_outlined, size: 18),
+            label: const Text('In phiếu giữ'),
+          ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.notice.isNotEmpty)
+            InlineMessage(widget.notice, tone: Tone.success),
+          if (d == null)
+            const SizedBox(height: 60)
+          else ...[
+            DocumentIdentity(DocumentRef(doc['code'])),
+            const SizedBox(height: 8),
+            StatusPill(_state(doc['state']).$1, tone: _state(doc['state']).$2),
+            const SizedBox(height: 8),
+            KeyValue('Khách hàng', '${doc['customer_name'] ?? ''}'),
+            if ('${doc['customer_phone'] ?? ''}'.isNotEmpty)
+              KeyValue('Điện thoại', '${doc['customer_phone']}'),
+            KeyValue('Giữ đến', dayText(doc['expires_at'])),
+            if (notes.isNotEmpty) KeyValue('Ghi chú', notes),
+            const Divider(),
+            for (final l in rowsOf(d, 'lines'))
+              OperationRow(
+                title: Text('${l['name']} · ${l['size']}/${l['color']}'),
+                subtitle: Text(
+                  '${vnd(intOf(l['unit_price']))} × ${l['quantity']}',
+                ),
+                trailing: Text(
+                  vnd(intOf(l['unit_price']) * intOf(l['quantity'])),
+                ),
+              ),
+            const Divider(),
+            KeyValue('Báo giá', vnd(intOf(doc['total'])), bold: true),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -246,7 +364,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
             {'variant_id': '${l.row['id']}', 'quantity': l.quantity},
         ],
       });
-      if (mounted) Navigator.pop(context, result['code']?.toString() ?? '');
+      if (mounted) Navigator.pop(context, result);
     } catch (e) {
       if (mounted) {
         setState(() {

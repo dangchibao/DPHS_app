@@ -712,8 +712,17 @@ class _QuantityDialogState extends State<_QuantityDialog> {
 
 /// Một khách hàng đã chọn hoặc nhập mới.
 class CustomerChoice {
-  CustomerChoice({this.id, this.name = '', this.phone = '', this.debt = 0});
+  CustomerChoice({
+    this.id,
+    this.name = '',
+    this.phone = '',
+    this.debt = 0,
+    this.kind,
+  });
   String? id;
+
+  /// `parent`, `dealer` hoặc `school`. Giỏ lưu từ bản cũ chưa có nên là `null`.
+  String? kind;
   String name, phone;
   int debt;
   bool get isEmpty => id == null && name.trim().isEmpty;
@@ -808,7 +817,8 @@ class _CustomerPickerState extends State<CustomerPicker> {
       ..id = row['id'] as String
       ..name = '${row['name']}'
       ..phone = '${row['phone']}'
-      ..debt = intOf(row['debt']);
+      ..debt = intOf(row['debt'])
+      ..kind = row['kind'] as String?;
     name.text = widget.choice.name;
     phone.text = widget.choice.phone;
     found = [];
@@ -821,7 +831,8 @@ class _CustomerPickerState extends State<CustomerPicker> {
       ..id = null
       ..name = ''
       ..phone = ''
-      ..debt = 0;
+      ..debt = 0
+      ..kind = null;
     name.clear();
     phone.clear();
     widget.onChanged();
@@ -852,6 +863,7 @@ class _CustomerPickerState extends State<CustomerPicker> {
                   ),
                   Text(
                     [
+                      if (c.kind == 'dealer') 'Đại lý',
                       if (c.phone.isNotEmpty) c.phone,
                       if (c.debt > 0) 'Đang nợ ${vnd(c.debt)}',
                     ].join(' · '),
@@ -916,6 +928,7 @@ class _CustomerPickerState extends State<CustomerPicker> {
             title: Text('${row['name']}'),
             subtitle: Text(
               [
+                if (row['kind'] == 'dealer') 'Đại lý',
                 '${row['phone']}',
                 if (intOf(row['debt']) > 0) 'nợ ${vnd(intOf(row['debt']))}',
               ].where((e) => e.isNotEmpty).join(' · '),
@@ -1096,6 +1109,7 @@ enum WebOperation {
   pricing('/web/pricing'),
   tailoringRules('/web/tailoring-rules'),
   product('/web/catalog'),
+  prices('/web/catalog'),
   customer('/web/customers'),
   sale('/web/sell/checkout'),
   stock('/web/stock'),
@@ -1138,9 +1152,16 @@ enum WebOperation {
       final acknowledged = result['acknowledged'];
       return acknowledged is List && acknowledged.contains(body['id']);
     }
+    if (this == prices) {
+      return result['ok'] == true &&
+          result['id'] == body['id'] &&
+          result['count'] == (body['prices'] as List).length;
+    }
     if (catalog) {
       final entity = switch (body['action']) {
         'save_student' => body['student_id'],
+        'import_students' =>
+          ((body['students'] as List).first as Map)['student_id'],
         'save_class' => body['class_id'],
         'save_school' => body['school_id'],
         _ => body['rule_id'] ?? body['combo_id'],
@@ -1247,6 +1268,7 @@ class PendingSubmission {
     }
     if (operation.catalog ||
         operation == WebOperation.product ||
+        operation == WebOperation.prices ||
         operation == WebOperation.payroll) {
       return conflict
           ? 'Mã lưu không khớp hoặc dữ liệu đã thay đổi. Đóng và tải lại để đối chiếu.'

@@ -362,7 +362,7 @@ class _TailorDetailState extends State<_TailorDetail> {
       if (document is! Map || document['id'] != id) {
         throw const FormatException();
       }
-      if (mounted) await showWebInvoicePdf(context, slip);
+      if (mounted) await showWebInvoicePdf(context, widget.client, slip);
     } catch (e) {
       if (mounted) setState(() => error = friendlyError(e));
     } finally {

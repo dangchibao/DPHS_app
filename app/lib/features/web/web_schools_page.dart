@@ -7,6 +7,7 @@ import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
 import 'web_result_list.dart';
+import 'web_student_import.dart';
 
 const _levels = ['Mầm non', 'Tiểu học', 'THCS', 'THPT'];
 
@@ -69,6 +70,21 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
     );
     if (saved == false || !mounted) return;
     if (saved == true) toast(context, done);
+    await refreshPage();
+  }
+
+  Future<void> importClass(List<Map<String, Object?>> classes) async {
+    final done = await showDialog<Object>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => StudentImportDialog(
+        client: client,
+        classes: classes,
+        classId: classFilter,
+      ),
+    );
+    if (!mounted || done == false) return;
+    if (done is int) toast(context, 'Đã thêm $done học sinh.');
     await refreshPage();
   }
 
@@ -178,6 +194,13 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
                       ),
                 icon: const Icon(Icons.person_add_alt),
                 label: const Text('Thêm học sinh'),
+              ),
+              OutlinedButton.icon(
+                onPressed: unavailable || yearClasses.isEmpty
+                    ? null
+                    : () => importClass(yearClasses),
+                icon: const Icon(Icons.playlist_add),
+                label: const Text('Nhập danh sách lớp'),
               ),
             ],
           ],

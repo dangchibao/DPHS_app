@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -9,17 +7,16 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_slips.dart';
 
-List<Map<String, Object?>> _items(Object? json) {
-  try {
-    return [
-      for (final r in jsonDecode('$json') as List)
-        Map<String, Object?>.from(r as Map),
-    ];
-  } catch (_) {
-    return [];
-  }
-}
+/// Số thực nhận theo từng size, `null` khi bên nhận chưa xác nhận.
+Map<String, int>? _received(Map<String, Object?> row) =>
+    row['received_counts'] == null
+    ? null
+    : {
+        for (final c in slipItems(row['received_counts']))
+          '${c['variant_id']}': intOf(c['quantity']),
+      };
 
 String _itemText(Map<String, Object?> i) =>
     '${i['name']} · ${i['size']}/${i['color']}';
@@ -36,7 +33,7 @@ class WebTransfersPage extends StatefulWidget {
 class _WebTransfersPageState extends State<WebTransfersPage> {
   late final client = OpsClient(widget.api);
   List<Map<String, Object?>> targets = [], outgoing = [], incoming = [];
-  bool busy = false, moreSent = false, moreInbox = false;
+  bool busy = false, loaded = false, moreSent = false, moreInbox = false;
   int sentPage = 1, inboxPage = 1;
   String error = '';
 
@@ -50,6 +47,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
     if (busy) return;
     setState(() {
       busy = true;
+      loaded = false;
       error = '';
       sentPage = sent;
       inboxPage = inbox;
@@ -71,6 +69,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
           targets = rowsOf(data, 'targets');
           outgoing = rowsOf(data, 'outgoing');
           incoming = rowsOf(data, 'incoming');
+          loaded = true;
         });
       }
     } catch (e) {
@@ -88,7 +87,10 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
     );
     if (!mounted || done == false) return;
     if (done == true) {
-      toast(context, 'Đã gửi hàng. Bên nhận cần xác nhận số thực nhận.');
+      toast(
+        context,
+        'Đã gửi hàng. Bấm vào phiếu bên dưới để in phiếu giao kèm hàng.',
+      );
     }
     await load(inbox: inboxPage);
   }
@@ -104,6 +106,35 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
     await load(sent: sentPage, inbox: inboxPage);
     if (mounted && error.isEmpty && inboxPage > 1 && incoming.isEmpty) {
       await load(sent: sentPage, inbox: inboxPage - 1);
+    }
+  }
+
+  /// Phiếu giao kèm hàng. Bên nhận chưa xác nhận thì cột số nhận để trống.
+  Future<void> printSlip(Map<String, Object?> d) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    final meta = documentMetadata(d), ref = DocumentRef(d['code']);
+    try {
+      await showSlip(
+        context,
+        client,
+        transferSlip(
+          code: ref.code,
+          at: d['issued_at'],
+          from: ref.recognized ? ref.location : 'Quầy Web',
+          to: '${meta['target_store_code']} · Quầy ${meta['target_device_code']}',
+          notes: '${meta['notes'] ?? ''}',
+          items: slipItems(d['items_json']),
+          received: _received(d),
+        ),
+      );
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -136,7 +167,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
               child: const Text('Thử lại'),
             ),
           ),
-        if (!busy && error.isEmpty) ...[
+        if (loaded && error.isEmpty) ...[
           if (targets.isEmpty)
             const InlineMessage(
               'Chưa có cửa hàng hoặc máy nhận nào được duyệt ở chi nhánh khác.',
@@ -165,7 +196,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
                             '${DocumentRef(o['source_code']).title} · từ ${o['source_store_code']} / ${o['source_device_code']}',
                           ),
                           subtitle: Text(
-                            '${_items(o['items_json']).map((i) => '${_itemText(i)}\u00a0×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
+                            '${slipItems(o['items_json']).map((i) => '${_itemText(i)}\u00a0×${i['quantity']}').join('; ')}\nGửi lúc ${dayText(o['dispatched_at'])}${'${o['notes']}'.isEmpty ? '' : ' · ${o['notes']}'}',
                           ),
                           trailing: FilledButton(
                             onPressed: busy ? null : () => receive(o),
@@ -183,7 +214,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
             onPage: (p) => load(inbox: inboxPage, sent: p),
           ),
           SectionCard(
-            title: 'Phiếu đã gửi',
+            title: 'Phiếu đã gửi, bấm vào phiếu để in',
             child: outgoing.isEmpty
                 ? const EmptyState(
                     icon: Icons.local_shipping_outlined,
@@ -198,6 +229,7 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
                       'Hàng',
                     ],
                     rows: [for (final d in outgoing) _outRow(d)],
+                    onRowTap: (i) => printSlip(outgoing[i]),
                     badge: (c, v) => c == 1
                         ? StatusPill(
                             v,
@@ -216,14 +248,9 @@ class _WebTransfersPageState extends State<WebTransfersPage> {
   }
 
   List<String> _outRow(Map<String, Object?> d) {
-    final meta = jsonDecode('${d['metadata_json']}') as Map;
-    final sent = _items(d['items_json']);
-    final got = d['received_counts'] == null
-        ? null
-        : {
-            for (final c in _items(d['received_counts']))
-              '${c['variant_id']}': intOf(c['quantity']),
-          };
+    final meta = documentMetadata(d);
+    final sent = slipItems(d['items_json']);
+    final got = _received(d);
     final short =
         got != null &&
         sent.any(
@@ -473,7 +500,7 @@ class _ReceiveDialog extends StatefulWidget {
 }
 
 class _ReceiveDialogState extends State<_ReceiveDialog> {
-  late final items = _items(widget.offer['items_json']);
+  late final items = slipItems(widget.offer['items_json']);
   late final controllers = {
     for (final i in items)
       '${i['variant_id']}': TextEditingController(text: '${i['quantity']}'),

@@ -51,45 +51,15 @@ class _WebInvoicesPageState extends State<WebInvoicesPage>
   }
 
   Future<void> detail(String id) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _InvoiceDialog(
-        client: client,
-        id: id,
-        canCollect: widget.canCollect,
-        canReturn: widget.canReturn,
-        canVoid: widget.canVoid,
-      ),
+    await showInvoiceDialog(
+      context,
+      client,
+      id,
+      canCollect: widget.canCollect,
+      canReturn: widget.canReturn,
+      canVoid: widget.canVoid,
     );
     if (mounted) await refreshPage();
-  }
-
-  Widget badge(Map<String, Object?> r) {
-    if (r['cancelled'] == 1) {
-      return const StatusPill('Đã hủy', tone: Tone.neutral);
-    }
-    final debt = r['outstanding'] == null
-        ? intOf(r['total']) - intOf(r['paid'])
-        : intOf(r['outstanding']);
-    if (r['type'] == 'DT') {
-      if (intOf(r['refund']) > 0) {
-        return const StatusPill('Đã hoàn tiền', tone: Tone.info);
-      }
-      if (debt > 0 && r['outstanding'] != null) {
-        return StatusPill('Nợ ${vnd(debt)}', tone: Tone.warning);
-      }
-      return StatusPill(
-        r['original_type'] == 'MR'
-            ? 'Không hoàn tiền'
-            : intOf(r['total']) > 0
-            ? 'Đã thu thêm'
-            : 'Không thu thêm',
-        tone: Tone.neutral,
-      );
-    }
-    return debt > 0
-        ? StatusPill('Nợ ${vnd(debt)}', tone: Tone.warning)
-        : const StatusPill('Đã thanh toán', tone: Tone.success);
   }
 
   @override
@@ -162,30 +132,9 @@ class _WebInvoicesPageState extends State<WebInvoicesPage>
             children: [
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0) const Divider(height: 1),
-                OperationRow(
-                  title: Text(
-                    '${DocumentRef(rows[i]['code']).title} · ${rows[i]['customer_name'] ?? 'Khách lẻ'}',
-                  ),
-                  subtitle: Text(
-                    [
-                      dayText(rows[i]['issued_at']),
-                      if (DocumentRef(rows[i]['code']).recognized)
-                        DocumentRef(rows[i]['code']).location,
-                      if (rows[i]['type'] == 'DT') returnKindLabel(rows[i]),
-                    ].join(' · '),
-                  ),
-                  trailing: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: 6,
-                    children: [
-                      badge(rows[i]),
-                      const SizedBox(width: 12),
-                      Text(
-                        vnd(intOf(rows[i]['total'])),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ],
-                  ),
+                InvoiceRow(
+                  rows[i],
+                  customer: true,
                   onTap: () => detail('${rows[i]['id']}'),
                 ),
               ],
@@ -195,6 +144,98 @@ class _WebInvoicesPageState extends State<WebInvoicesPage>
     ],
   );
 }
+
+/// Một chứng từ trong danh sách hóa đơn hoặc lịch sử mua của khách.
+class InvoiceRow extends StatelessWidget {
+  const InvoiceRow(
+    this.row, {
+    super.key,
+    required this.onTap,
+    this.customer = false,
+  });
+  final Map<String, Object?> row;
+  final VoidCallback onTap;
+  final bool customer;
+
+  Widget get badge {
+    if (row['cancelled'] == 1) {
+      return const StatusPill('Đã hủy', tone: Tone.neutral);
+    }
+    final debt = row['outstanding'] == null
+        ? intOf(row['total']) - intOf(row['paid'])
+        : intOf(row['outstanding']);
+    if (row['type'] == 'DT') {
+      if (intOf(row['refund']) > 0) {
+        return const StatusPill('Đã hoàn tiền', tone: Tone.info);
+      }
+      if (debt > 0 && row['outstanding'] != null) {
+        return StatusPill('Nợ ${vnd(debt)}', tone: Tone.warning);
+      }
+      return StatusPill(
+        row['original_type'] == 'MR'
+            ? 'Không hoàn tiền'
+            : intOf(row['total']) > 0
+            ? 'Đã thu thêm'
+            : 'Không thu thêm',
+        tone: Tone.neutral,
+      );
+    }
+    return debt > 0
+        ? StatusPill('Nợ ${vnd(debt)}', tone: Tone.warning)
+        : const StatusPill('Đã thanh toán', tone: Tone.success);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ref = DocumentRef(row['code']);
+    return OperationRow(
+      title: Text(
+        customer
+            ? '${ref.title} · ${row['customer_name'] ?? 'Khách lẻ'}'
+            : ref.title,
+      ),
+      subtitle: Text(
+        [
+          dayText(row['issued_at']),
+          if (ref.recognized) ref.location,
+          if (row['type'] == 'DT') returnKindLabel(row),
+        ].join(' · '),
+      ),
+      trailing: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        runSpacing: 6,
+        children: [
+          badge,
+          const SizedBox(width: 12),
+          Text(
+            vnd(intOf(row['total'])),
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+      onTap: onTap,
+    );
+  }
+}
+
+/// Chi tiết hóa đơn, phiếu đổi trả hoặc đơn may.
+Future<void> showInvoiceDialog(
+  BuildContext context,
+  OpsClient client,
+  String id, {
+  required bool canCollect,
+  required bool canReturn,
+  required bool canVoid,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _InvoiceDialog(
+    client: client,
+    id: id,
+    canCollect: canCollect,
+    canReturn: canReturn,
+    canVoid: canVoid,
+  ),
+);
 
 class _InvoiceDialog extends StatefulWidget {
   const _InvoiceDialog({
@@ -266,7 +307,7 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
         events = rowsOf(d, 'events');
     final outstanding = intOf(d['outstanding']);
     final cancelled = events.any((e) => e['type'] == 'CANCELLED');
-    final isSale = doc['type'] == 'HD';
+    final isSale = doc['type'] == 'HD', isTailor = doc['type'] == 'MR';
     final isReturn = doc['type'] == 'DT';
     final ref = DocumentRef(doc['code']);
     final meta = documentMetadata(doc);
@@ -278,7 +319,7 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
       error: error,
       actions: [
         OutlinedButton.icon(
-          onPressed: () => showWebInvoicePdf(context, d),
+          onPressed: () => showWebInvoicePdf(context, widget.client, d),
           icon: const Icon(Icons.print_outlined, size: 18),
           label: const Text('In / PDF'),
         ),
@@ -296,7 +337,8 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
             },
             child: const Text('Thu nợ'),
           ),
-        if (widget.canReturn && !cancelled && lines.isNotEmpty)
+        // Đơn may chỉ hủy cả đơn ở trang May riêng, không trả từng món.
+        if (widget.canReturn && !isTailor && !cancelled && lines.isNotEmpty)
           OutlinedButton(
             onPressed: () async {
               final done = await showDialog<bool>(
@@ -340,7 +382,10 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
         children: [
           DocumentIdentity(ref),
           if (cancelled)
-            const InlineMessage('Hóa đơn này đã bị hủy.', tone: Tone.warning),
+            InlineMessage(
+              isTailor ? 'Đơn may này đã bị hủy.' : 'Hóa đơn này đã bị hủy.',
+              tone: Tone.warning,
+            ),
           KeyValue('Thời gian', dayText(doc['issued_at'])),
           KeyValue('Khách hàng', '${doc['customer_name'] ?? 'Khách lẻ'}'),
           if ('${doc['customer_phone'] ?? ''}'.isNotEmpty)
@@ -415,11 +460,22 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
               vnd(intOf(p['amount'])),
             ),
           if (outstanding > 0) KeyValue('Còn nợ', vnd(outstanding), bold: true),
-          for (final e in events)
-            KeyValue(
-              e['type'] == 'CANCELLED' ? 'Đã hủy' : '${e['type']}',
-              '${e['reason'] ?? ''}',
+          if (widget.canCollect && payments.isNotEmpty)
+            TextButton.icon(
+              onPressed: () =>
+                  showPaymentHistory(context, widget.client, widget.id),
+              icon: const Icon(Icons.history, size: 18),
+              label: const Text('Lịch sử thu và phiếu thu'),
             ),
+          for (final e in events)
+            KeyValue(switch (e['type']) {
+              'CANCELLED' => 'Đã hủy',
+              'TAILOR_SEWING' => 'Đang may · ${dayText(e['created_at'])}',
+              'TAILOR_READY' => 'May xong · ${dayText(e['created_at'])}',
+              'TAILOR_DELIVERED' =>
+                'Đã giao khách · ${dayText(e['created_at'])}',
+              final type => '$type',
+            }, '${e['reason'] ?? ''}'),
         ],
       ),
     );

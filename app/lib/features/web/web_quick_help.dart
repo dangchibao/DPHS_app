@@ -33,17 +33,19 @@ List<String> _instructions(_Tab page, WebSession session) {
       if (can(Permission.reports)) 'Chọn Cả cửa hàng khi nhiều người dùng chung một két, hoặc Tôi thu để xem riêng phần của mình.',
       'Nhập Tiền đầu ca và Tiền đếm được để biết két khớp, thừa hay thiếu. Hai số này không ghi vào sổ.',
       'Nếu lệch, dò từng khoản trong bảng theo giờ, hình thức và số tiền.',
+      'Chọn In phiếu đối chiếu khi cần hai người ký lúc giao ca.',
     ],
     _Tab.customers => [
       'Tìm theo số điện thoại trước khi thêm khách để tránh tạo trùng.',
-      'Đối chiếu tên và số điện thoại của khách.',
+      'Đối chiếu tên và số điện thoại. Bấm vào khách để xem các hóa đơn và đơn may đã mua.',
+      if (can(Permission.catalog)) 'Khách mua sỉ thì chọn Sửa, bật Khách đại lý để dùng bảng giá đại lý khi bán.',
       if (can(Permission.collect))
         'Khách trả nợ thì chọn Thu nợ, kiểm tra đúng chứng từ và số tiền.',
     ],
     _Tab.holds => [
       if (can(Permission.sell))
         'Chọn khách, hàng và thời hạn giữ. Kiểm tra size trước khi xác nhận.',
-      'Xem hạn và trạng thái của phiếu. Hàng giữ còn hạn được trừ khỏi số có thể bán.',
+      'Bấm vào phiếu để xem hàng đang giữ và in cho khách. Hàng giữ còn hạn được trừ khỏi số có thể bán.',
       if (can(Permission.sell))
         'Khi khách đến, chọn Giao hàng trên phiếu của quầy Web để thanh toán.',
       'Nếu khách không lấy, chọn Giải phóng trên phiếu của quầy Web và ghi lý do.',
@@ -81,6 +83,7 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Kiểm tra tên học sinh và thông tin phụ huynh trước khi xem lịch sử mua.',
       if (can(Permission.catalog))
         'Khi thêm học sinh, kiểm tra lại trường và lớp trước khi lưu.',
+      if (can(Permission.catalog)) 'Có sẵn danh sách trong Excel thì chọn Nhập danh sách lớp, dán các cột vào rồi kiểm tra trước khi thêm.',
     ],
     _Tab.combos => [
       'Xem các món và số lượng trong một bộ, sau đó đối chiếu giá cả bộ.',
@@ -89,15 +92,15 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Chọn size và màu cho từng món khi bán bộ này tại quầy.',
     ],
     _Tab.transfers => [
-      'Chọn Chuyển hàng đi, kiểm tra đúng nơi nhận, từng size và số lượng.',
+      'Chọn Chuyển hàng đi, kiểm tra đúng nơi nhận, từng size và số lượng. Bấm vào phiếu đã gửi để in phiếu giao kèm hàng.',
       'Khi hàng đến, mở Nhận hàng trên phiếu tương ứng. Đếm và nhập số thực nhận từng dòng, kể cả 0.',
       'Nếu nhận thiếu, ghi lý do. Kiểm tra kết quả trên phiếu sau khi xác nhận.',
     ],
     _Tab.debt => [
       'Tìm theo tên có dấu, không dấu hoặc số điện thoại. Bật lọc quá hạn khi cần.',
       'Chọn đúng khách và phiếu. Kiểm tra số dư trước khi nhập khoản thu.',
-      if (can(Permission.collect))
-        'Chọn cách nhận tiền, bấm Thu tiền một lần và đối chiếu số còn nợ.',
+      if (can(Permission.collect)) 'Khách nợ nhiều hóa đơn thì chọn Thu gộp, phần mềm trừ hóa đơn cũ trước. Bấm biểu tượng đồng hồ để xem các lần đã thu.',
+      if (can(Permission.collect)) 'Chọn cách nhận tiền, bấm Thu tiền một lần, đối chiếu số còn nợ rồi in phiếu thu cho khách.',
     ],
     _Tab.reports => [
       'Chọn phạm vi cửa hàng, thời gian và loại báo cáo.',
@@ -108,6 +111,7 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Tìm tên hoặc quét mã để kiểm tra sản phẩm đã có chưa.',
       'Dùng Thêm size/màu để bổ sung cho hàng đã có. Nhiều size cùng giá thì nhập S, M, L để tạo một lần, mỗi size có mã riêng.',
       'Hàng chưa có mã vạch thì bấm Tạo mã vạch. Kiểm tra SKU, giá bán và giá vốn.',
+      'Chọn Đổi giá để sửa giá mọi size của một sản phẩm cùng lúc: đặt một giá, tăng giảm theo tiền hoặc phần trăm.',
       'Ghi lý do và lưu sản phẩm. Hàng mới về cần nhập số lượng tại Kho hàng.',
     ],
     _Tab.employees => [
@@ -123,7 +127,7 @@ List<String> _instructions(_Tab page, WebSession session) {
     _Tab.payroll => [
       'Chọn nhân viên và kỳ lương theo năm và tháng.',
       'Xem cấu hình lương, đối chiếu số công, hoa hồng và thưởng với dự tính.',
-      'Chỉ chốt khi các khoản đã đúng. Kiểm tra phiếu vừa chốt trong lịch sử.',
+      'Chỉ chốt khi các khoản đã đúng. Phiếu vừa chốt nằm trong lịch sử, chọn In phiếu lương để giao cho nhân viên.',
       'Nếu mất phản hồi, giữ hộp thoại và thử lại cùng yêu cầu. Nếu đã đóng, xem lại kỳ lương trước khi thao tác tiếp.',
     ],
     _Tab.devices => [
@@ -152,6 +156,11 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Nhập phí may cơ bản cho một sản phẩm.',
       'Chọn số đo, ngưỡng, độ lớn mỗi bậc và số tiền thu thêm cho mỗi bậc.',
       'Thêm từng yêu cầu riêng và mức phí. Kiểm tra tổng phụ thu trên đơn may.',
+    ],
+    _Tab.store => [
+      'Nhập địa chỉ, số điện thoại và lời nhắn cuối phiếu. Bấm Xem phiếu mẫu để kiểm tra trước khi lưu.',
+      'Phiếu in sau khi lưu dùng thông tin mới, kể cả khi in lại hóa đơn cũ.',
+      'Đặt mức giảm giá tối đa của thu ngân. Quản lý và chủ cửa hàng không bị giới hạn.',
     ],
     _Tab.labels => [
       'Chọn một hoặc nhiều size. Kiểm tra màu, giá và mã vạch ở từng dòng.',

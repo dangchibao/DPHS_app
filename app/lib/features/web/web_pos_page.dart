@@ -137,7 +137,8 @@ class _WebPosPageState extends State<WebPosPage> {
       customer
         ..id = doc['customer_id'] as String?
         ..name = '${doc['customer_name']}'
-        ..phone = '${doc['customer_phone']}';
+        ..phone = '${doc['customer_phone']}'
+        ..kind = doc['customer_kind'] as String?;
       for (final l in rowsOf(data, 'lines')) {
         cart.add(
           _CartLine({
@@ -268,10 +269,71 @@ class _WebPosPageState extends State<WebPosPage> {
   String? get activeSchoolId =>
       saleMode == 'student' ? '${student?['school_id']}' : schoolId;
 
-  /// Bảng giá/khuyến mãi dành riêng cho một trường chỉ hiện khi đã chọn đúng trường.
-  bool ruleVisible(Map<String, Object?> r) =>
-      r['school_only'] != true ||
-      (schoolSale && r['school_id'] == activeSchoolId);
+  /// Loại khách của đơn, `null` khi chưa rõ thì để máy chủ kiểm tra.
+  String? get customerKind => switch (saleMode) {
+    'student' => 'parent',
+    'school' => 'school',
+    _ => customer.id == null ? 'parent' : customer.kind,
+  };
+
+  /// Bảng giá/khuyến mãi dành riêng cho một trường hoặc một loại khách chỉ hiện
+  /// khi đã chọn đúng.
+  bool ruleVisible(Map<String, Object?> r) {
+    final only = r['customer_kind'], kind = customerKind;
+    if (only != null && kind != null && only != kind) return false;
+    return r['school_only'] != true ||
+        (schoolSale && r['school_id'] == activeSchoolId);
+  }
+
+  /// Đổi khách thì bỏ ưu đãi mà khách mới không được dùng.
+  void customerChanged() => setState(() {
+    final hidden = {
+      for (final r in rules)
+        if (!ruleVisible(r)) r['id'],
+    };
+    if (hidden.contains(priceListId)) priceListId = null;
+    if (hidden.contains(promotionId)) {
+      promotionId = null;
+      voucher.clear();
+    }
+    cartChanged();
+  });
+
+  /// Khách đại lý mà chưa chọn bảng giá thì dễ bán nhầm giá lẻ.
+  List<Widget> dealerHint() {
+    if (schoolSale || customer.kind != 'dealer' || priceListId != null) {
+      return const [];
+    }
+    final lists = [
+      for (final r in rulesOf('price_list'))
+        if (r['customer_kind'] == 'dealer') r,
+    ];
+    if (lists.isEmpty) return const [];
+    final only = lists.length == 1 ? lists.single : null;
+    return [
+      InlineMessage(
+        'Khách đại lý đang tính theo giá bán lẻ.',
+        tone: Tone.warning,
+        action: only == null && showRules
+            ? null
+            : TextButton(
+                onPressed: locked || scanning
+                    ? null
+                    : () => setState(() {
+                        if (only == null) {
+                          showRules = true;
+                        } else {
+                          priceListId = '${only['id']}';
+                          cartChanged();
+                        }
+                      }),
+                child: Text(
+                  only == null ? 'Chọn bảng giá' : 'Dùng ${only['name']}',
+                ),
+              ),
+      ),
+    ];
+  }
 
   void setSaleMode(String mode) => setState(() {
     saleMode = mode;
@@ -386,6 +448,11 @@ class _WebPosPageState extends State<WebPosPage> {
   int get debt => total > receivedValue ? total - receivedValue : 0;
   int get change => receivedValue > total ? receivedValue - total : 0;
 
+  /// Ngân hàng không trả lại tiền thừa ngay tại quầy như tiền mặt.
+  String get bankError => method == 'bank' && cart.isNotEmpty && change > 0
+      ? 'Tiền chuyển khoản vượt tổng hóa đơn ${vnd(change)}. Nhập đúng số phải thu.'
+      : '';
+
   void syncReceived() {
     if (!receivedTouched) received.text = total == 0 ? '' : groupedVnd(total);
   }
@@ -481,6 +548,10 @@ class _WebPosPageState extends State<WebPosPage> {
       setState(() => error = 'Đang tính ưu đãi, thử lại sau giây lát.');
       return;
     }
+    if (bankError.isNotEmpty) {
+      setState(() => error = bankError);
+      return;
+    }
     if (discountValue + promoDiscount > subtotal) {
       setState(() => error = 'Giảm giá lớn hơn tiền hàng.');
       return;
@@ -533,7 +604,9 @@ class _WebPosPageState extends State<WebPosPage> {
                   final detail = await client.get('/web/invoices', {
                     'id': '${result['document_id']}',
                   });
-                  if (context.mounted) await showWebInvoicePdf(context, detail);
+                  if (context.mounted) {
+                    await showWebInvoicePdf(context, client, detail);
+                  }
                 } catch (e) {
                   if (context.mounted) toast(context, friendlyError(e));
                 }
@@ -656,7 +729,8 @@ class _WebPosPageState extends State<WebPosPage> {
       ..id = null
       ..name = ''
       ..phone = ''
-      ..debt = 0;
+      ..debt = 0
+      ..kind = null;
     requestId = const Uuid().v7();
     pickerKey = UniqueKey();
   }
@@ -682,6 +756,7 @@ class _WebPosPageState extends State<WebPosPage> {
       name: customer.name,
       phone: customer.phone,
       debt: customer.debt,
+      kind: customer.kind,
     ),
     mode: saleMode,
     student: student,
@@ -722,7 +797,8 @@ class _WebPosPageState extends State<WebPosPage> {
       ..id = target.customer.id
       ..name = target.customer.name
       ..phone = target.customer.phone
-      ..debt = target.customer.debt;
+      ..debt = target.customer.debt
+      ..kind = target.customer.kind;
     saleMode = target.mode;
     student = target.student;
     schoolId = target.school;
@@ -1292,8 +1368,9 @@ class _WebPosPageState extends State<WebPosPage> {
             client: client,
             choice: customer,
             locked: widget.reservationId != null,
-            onChanged: () => setState(cartChanged),
+            onChanged: customerChanged,
           ),
+        ...dealerHint(),
         Wrap(
           spacing: 10,
           runSpacing: 4,
@@ -1402,6 +1479,10 @@ class _WebPosPageState extends State<WebPosPage> {
             ),
           ],
         ),
+        if (bankError.isNotEmpty && !pricing) ...[
+          const SizedBox(height: 8),
+          InlineMessage(bankError, tone: Tone.warning),
+        ],
         if (method == 'cash' && cart.isNotEmpty && !pricing && total > 0) ...[
           const SizedBox(height: 8),
           Wrap(
@@ -1484,7 +1565,7 @@ class _WebPosPageState extends State<WebPosPage> {
                   ),
                 ],
               ),
-              if (method == 'cash' || change > 0)
+              if (method == 'cash')
                 KeyValue('Trả lại khách', vnd(change), bold: true),
               if (debt > 0) KeyValue('Còn nợ', vnd(debt), bold: true),
               const SizedBox(height: 8),

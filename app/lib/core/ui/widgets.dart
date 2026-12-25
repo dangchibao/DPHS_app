@@ -17,6 +17,27 @@ class PageBody extends StatelessWidget {
   const PageBody({super.key, required this.children, this.maxWidth = 1180});
   final List<Widget> children;
   final double maxWidth;
+
+  /// ListView nhận ra phần tử theo vị trí. Đánh khóa theo loại và thứ tự để khi
+  /// một dòng báo phía trên hiện ra hay mất đi, ô đang gõ bên dưới không bị dựng
+  /// lại và mất con trỏ.
+  List<Widget> get _keyed {
+    final seen = <Type, int>{};
+    return [
+      for (final child in children)
+        if (child.key != null)
+          child
+        else
+          KeyedSubtree(
+            key: ValueKey((
+              child.runtimeType,
+              seen.update(child.runtimeType, (n) => n + 1, ifAbsent: () => 0),
+            )),
+            child: child,
+          ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
@@ -27,7 +48,7 @@ class PageBody extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: maxWidth),
         child: ListView(
           padding: EdgeInsets.fromLTRB(pad, pad, pad, 40),
-          children: children,
+          children: _keyed,
         ),
       ),
     );

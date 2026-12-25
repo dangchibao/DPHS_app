@@ -7,6 +7,7 @@ import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_slips.dart';
 
 /// Ngày hôm nay theo giờ Việt Nam, dạng yyyy-MM-dd.
 String vnToday() => DateTime.now()
@@ -39,7 +40,7 @@ class _WebShiftPageState extends State<WebShiftPage> {
   late bool all = widget.canViewAll;
   String day = vnToday(), error = '';
   Map<String, Object?>? data;
-  bool busy = false;
+  bool busy = false, printing = false;
   int ticket = 0, page = 1;
 
   @override
@@ -266,6 +267,88 @@ class _WebShiftPageState extends State<WebShiftPage> {
     final sales = Map<String, Object?>.from(result['sales'] as Map);
     final expected = parseVnd(opening.text) + cash;
     final difference = parseVnd(counted.text) - expected;
+    final staff = rowsOf(result, 'staff');
+    String staffName(Map<String, Object?> s) =>
+        '${s['display_name']}'.isEmpty ? 'Không rõ' : '${s['display_name']}';
+    final byKind = [
+      for (final kind in kinds)
+        if (count(kind) > 0)
+          [
+            kind,
+            '${count(kind)}',
+            vnd(net('cash', kind)),
+            vnd(net('bank', kind)),
+          ],
+      ['Cộng', '${count()}', vnd(cash), vnd(bank)],
+    ];
+    final byStaff = [
+      for (final s in staff)
+        [staffName(s), vnd(intOf(s['cash'])), vnd(intOf(s['bank']))],
+    ];
+
+    /// Bản giấy để hai người ký khi giao ca. Không ghi gì vào sổ.
+    Future<void> printSlip() async {
+      setState(() => printing = true);
+      try {
+        await showSlip(
+          context,
+          client,
+          Slip(
+            title: 'PHIẾU ĐỐI CHIẾU TIỀN',
+            info: [
+              'Ngày: ${formatDate(day)}',
+              all
+                  ? 'Phạm vi: cả cửa hàng'
+                  : 'Người thu: ${staff.isEmpty ? '' : staffName(staff.first)}',
+              'In lúc: ${dayText(DateTime.now().toUtc().toIso8601String())}',
+            ],
+            tables: [
+              SlipTable(const [
+                'Loại',
+                'Số khoản',
+                'Tiền mặt',
+                'Chuyển khoản',
+              ], byKind),
+              if (all && byStaff.isNotEmpty)
+                SlipTable(const [
+                  'Nhân viên',
+                  'Tiền mặt',
+                  'Chuyển khoản',
+                ], byStaff),
+            ],
+            totals: [
+              (
+                'Hàng bán trong ngày',
+                '${vnd(intOf(sales['total']))} (${intOf(sales['count'])} hóa đơn)',
+              ),
+              ('Tiền đầu ca', vnd(parseVnd(opening.text))),
+              ('Tiền mặt thu trong ngày', vnd(cash)),
+              ('Phải có trong két', vnd(expected)),
+              (
+                'Tiền đếm được',
+                counted.text.isEmpty ? '' : vnd(parseVnd(counted.text)),
+              ),
+            ],
+            total: counted.text.isEmpty
+                ? null
+                : (
+                    difference == 0
+                        ? 'KHỚP'
+                        : difference > 0
+                        ? 'THỪA'
+                        : 'THIẾU',
+                    vnd(difference.abs()),
+                  ),
+            signatures: const ['Người giao', 'Người nhận'],
+          ),
+        );
+      } catch (e) {
+        if (mounted) toast(context, friendlyError(e));
+      } finally {
+        if (mounted) setState(() => printing = false);
+      }
+    }
+
     return [
       KpiGrid(
         children: [
@@ -338,6 +421,12 @@ class _WebShiftPageState extends State<WebShiftPage> {
                   : 'Chỉ tính tiền mặt do bạn thu. Hai ô trên chỉ để tính, không ghi vào sổ.',
               style: const TextStyle(color: AppColors.muted, fontSize: 13),
             ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: printing ? null : printSlip,
+              icon: const Icon(Icons.print_outlined, size: 18),
+              label: const Text('In phiếu đối chiếu'),
+            ),
           ],
         ),
       ),
@@ -351,33 +440,14 @@ class _WebShiftPageState extends State<WebShiftPage> {
         AppTable(
           columns: const ['Loại', 'Số khoản', 'Tiền mặt', 'Chuyển khoản'],
           rightAligned: const {1, 2, 3},
-          rows: [
-            for (final kind in kinds)
-              if (count(kind) > 0)
-                [
-                  kind,
-                  '${count(kind)}',
-                  vnd(net('cash', kind)),
-                  vnd(net('bank', kind)),
-                ],
-            ['Cộng', '${count()}', vnd(cash), vnd(bank)],
-          ],
+          rows: byKind,
         ),
         const SizedBox(height: Gap.md),
         if (all) ...[
           AppTable(
             columns: const ['Nhân viên', 'Tiền mặt', 'Chuyển khoản'],
             rightAligned: const {1, 2},
-            rows: [
-              for (final s in rowsOf(result, 'staff'))
-                [
-                  '${s['display_name']}'.isEmpty
-                      ? 'Không rõ'
-                      : '${s['display_name']}',
-                  vnd(intOf(s['cash'])),
-                  vnd(intOf(s['bank'])),
-                ],
-            ],
+            rows: byStaff,
           ),
           const SizedBox(height: Gap.md),
         ],

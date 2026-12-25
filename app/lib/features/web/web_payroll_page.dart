@@ -9,8 +9,10 @@ import '../../core/money.dart';
 import '../../core/friendly_error.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
+import '../employees/payroll_slip.dart';
 import 'web_ops_widgets.dart';
 import 'web_payroll_rule_dialog.dart';
+import 'web_slips.dart';
 
 class WebPayrollPage extends StatefulWidget {
   const WebPayrollPage({super.key, required this.api});
@@ -241,6 +243,26 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
     }, 'Đã hủy chốt kỳ lương.');
   }
 
+  /// In đúng bản đã chốt đang xem, kể cả bản đã hủy (phiếu ghi rõ đã hủy).
+  Future<void> printSlip(Map<String, dynamic> run) async {
+    setState(() => busy = true);
+    try {
+      final store = await SlipStore.load(client);
+      final bytes = await buildPayrollSlip(store: store.name, run: run);
+      if (!mounted) return;
+      await showSlipPdf(
+        context,
+        title: 'Phiếu lương · ${run['employee_name']}',
+        file: 'phieu-luong-${'${run['period_start']}'.substring(0, 7)}',
+        bytes: bytes,
+      );
+    } catch (e) {
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   /// Nút chốt, hoặc lý do chưa chốt được.
   Widget issueAction() {
     final waiting = [
@@ -431,14 +453,24 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
                   'Chốt lúc ${formatDateTime(r['created_at'])}',
                   style: const TextStyle(color: AppColors.muted, fontSize: 13),
                 ),
-                if (r['void_reason'] == null)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: busy ? null : () => cancel(r),
-                      child: const Text('Hủy chốt'),
-                    ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    spacing: 8,
+                    children: [
+                      if (r['void_reason'] == null)
+                        TextButton(
+                          onPressed: busy ? null : () => cancel(r),
+                          child: const Text('Hủy chốt'),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: busy ? null : () => printSlip(r),
+                        icon: const Icon(Icons.print_outlined, size: 18),
+                        label: const Text('In phiếu lương'),
+                      ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
@@ -462,11 +494,6 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
             child: const Text('Lịch sử tiếp'),
           ),
         ),
-      const SizedBox(height: Gap.md),
-      const Text(
-        'In phiếu lương hiện chỉ có trên ứng dụng cài đặt (Windows/Android).',
-        style: TextStyle(color: AppColors.muted, fontSize: 13),
-      ),
     ],
   );
 }

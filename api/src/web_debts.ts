@@ -22,7 +22,10 @@ interface Collected {
   document_id: string;
   code: string;
   customer_id: string;
+  customer_name: string;
+  customer_phone: string;
   user_id: string;
+  user_name: string;
   device_id: string;
   amount: number;
   method: string;
@@ -142,10 +145,12 @@ async function collect(
   async function receipt(repeated: boolean) {
     const saved = await db
       .prepare(
-        `SELECT p.id payment_id,p.document_id,d.code,d.customer_id,p.user_id,p.device_id,p.amount,p.method,p.created_at,
+        `SELECT p.id payment_id,p.document_id,d.code,d.customer_id,c.name customer_name,c.phone customer_phone,
+        p.user_id,u.display_name user_name,p.device_id,p.amount,p.method,p.created_at,
         (SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=p.store_id AND r.document_id=p.document_id) remaining
         FROM change_feed f JOIN payments p ON p.store_id=f.store_id AND p.id=f.entity_id AND p.direction='receive'
         JOIN documents d ON d.store_id=p.store_id AND d.id=p.document_id
+        LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id LEFT JOIN users u ON u.id=p.user_id
         WHERE f.store_id=?1 AND f.mutation_id=?2 AND f.entity_type='payments'
         AND NOT EXISTS (SELECT 1 FROM change_feed x WHERE x.store_id=?1 AND x.mutation_id=?2 AND x.entity_type='documents')
         ORDER BY d.issued_at,d.id`,
@@ -184,6 +189,9 @@ async function collect(
       id: requestId,
       document_id: documentId,
       customer_id: lines[0].customer_id,
+      customer_name: lines[0].customer_name,
+      customer_phone: lines[0].customer_phone,
+      user_name: lines[0].user_name,
       amount,
       method,
       created_at: lines[0].created_at,

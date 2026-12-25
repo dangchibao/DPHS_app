@@ -10,6 +10,7 @@ import '../../core/friendly_error.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_ops_widgets.dart';
+import 'web_price_dialog.dart';
 
 /// Máy chủ nhận tối đa ngần này size trong một lần lưu.
 const maxNewSizes = 15;
@@ -116,6 +117,21 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
     }
   }
 
+  Future<void> prices(Map<String, Object?> row) async {
+    final done = await showDialog<Object>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PriceDialog(
+        client: client,
+        productId: '${row['product_id']}',
+        name: '${row['name']}',
+      ),
+    );
+    if (!mounted || done == false) return;
+    if (done is int) toast(context, 'Đã đổi giá $done size.');
+    await load(pages);
+  }
+
   @override
   Widget build(BuildContext context) => PageBody(
     key: ValueKey((loadedSearch, loadedInactive, pages.last)),
@@ -198,6 +214,7 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
                   row: rows[i],
                   onEdit: () => edit(rows[i]),
                   onAdd: () => edit(rows[i], true),
+                  onPrices: () => prices(rows[i]),
                 ),
               ],
             ],
@@ -237,9 +254,10 @@ class _VariantTile extends StatelessWidget {
     required this.row,
     required this.onEdit,
     required this.onAdd,
+    required this.onPrices,
   });
   final Map<String, Object?> row;
-  final VoidCallback onEdit, onAdd;
+  final VoidCallback onEdit, onAdd, onPrices;
   @override
   Widget build(BuildContext context) {
     final qty = intOf(row['quantity']);
@@ -272,19 +290,24 @@ class _VariantTile extends StatelessWidget {
           ],
         ),
       ),
-      trailing: MediaQuery.sizeOf(context).width < 780
-          ? PopupMenuButton<String>(
+      trailing: MediaQuery.sizeOf(context).width < 1000
+          ? PopupMenuButton<VoidCallback>(
               tooltip: 'Thao tác sản phẩm',
-              onSelected: (value) => value == 'edit' ? onEdit() : onAdd(),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'edit', child: Text('Sửa')),
-                PopupMenuItem(value: 'add', child: Text('Thêm size/màu')),
+              onSelected: (action) => action(),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: onEdit, child: const Text('Sửa')),
+                PopupMenuItem(
+                  value: onPrices,
+                  child: const Text('Đổi giá mọi size'),
+                ),
+                PopupMenuItem(value: onAdd, child: const Text('Thêm size/màu')),
               ],
             )
           : Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TextButton(onPressed: onEdit, child: const Text('Sửa')),
+                TextButton(onPressed: onPrices, child: const Text('Đổi giá')),
                 TextButton.icon(
                   onPressed: onAdd,
                   icon: const Icon(Icons.add),

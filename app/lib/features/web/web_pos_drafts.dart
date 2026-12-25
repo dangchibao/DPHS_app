@@ -68,6 +68,7 @@ Map<String, Object?> _encodeDraft(_Draft draft) {
       'name': draft.customer.name,
       'phone': draft.customer.phone,
       'debt': draft.customer.debt,
+      'kind': draft.customer.kind,
     },
     'mode': draft.mode,
     if (draft.student != null)
@@ -118,6 +119,7 @@ _Draft _decodeDraft(Map<String, Object?> data) {
       name: customer['name'] as String,
       phone: customer['phone'] as String,
       debt: customer['debt'] as int,
+      kind: customer['kind'] as String?,
     ),
     lines: lines,
     combos: combos,

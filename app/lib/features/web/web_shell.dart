@@ -36,6 +36,7 @@ import 'web_bank_page.dart';
 import 'web_combos_page.dart';
 import 'web_schools_page.dart';
 import 'web_sizes_page.dart';
+import 'web_store_page.dart';
 import 'web_tailoring_page.dart';
 import 'web_tailoring_rules_page.dart';
 import 'web_transfers_page.dart';
@@ -67,6 +68,7 @@ enum _Tab {
   prices('Bảng giá & khuyến mãi'),
   sizes('Bảng size'),
   fees('Phụ thu may'),
+  store('Thông tin cửa hàng'),
   labels('In tem mã vạch'),
   bank('Tài khoản & QR'),
   backup('Sao lưu & dữ liệu'),
@@ -234,10 +236,13 @@ class _WebWorkspaceState extends State<WebWorkspace>
           'Khách hàng',
           Icons.people_outline,
           _Tab.customers,
-          'Danh sách khách và công nợ',
+          'Danh sách khách, đại lý và lịch sử mua',
           () => WebCustomersPage(
             api: s.api,
             canCollect: s.can(Permission.collect),
+            canReturn: s.can(Permission.returns),
+            canVoid: s.can(Permission.voidInvoice),
+            canSetDealer: s.can(Permission.catalog),
           ),
         ),
       ],
@@ -463,6 +468,14 @@ class _WebWorkspaceState extends State<WebWorkspace>
           _Tab.labels,
           'Tem giá, mã vạch cho một hoặc nhiều size',
           () => WebLabelsPage(api: s.api),
+        ),
+      if (s.can(Permission.configure))
+        _Page(
+          'Cài đặt',
+          Icons.storefront_outlined,
+          _Tab.store,
+          'Địa chỉ, lời nhắn trên phiếu, mức giảm giá',
+          () => WebStorePage(api: s.api),
         ),
       if (s.can(Permission.configure))
         _Page(
