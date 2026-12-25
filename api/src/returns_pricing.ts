@@ -98,6 +98,34 @@ export function returnCredit(
     delta = BigInt(returned);
   return Number((net * (before + delta)) / q - (net * before) / q);
 }
+/**
+ * Hủy đơn may: phần trừ cho khách (nợ được xóa và tiền trả lại) có thể nhỏ hơn
+ * giá trị đơn vì cửa hàng giữ một phần cọc. Chia theo giá trị từng dòng, cộng
+ * lại đúng tổng và không dòng nào vượt giá trị của nó. Xếp theo mã dòng để nơi
+ * lập phiếu và nơi kiểm tra luôn chia giống nhau.
+ */
+export function shareCredit(
+  lines: { id: string; net: number }[],
+  credit: number,
+): Map<string, number> {
+  const sorted = [...lines].sort((a, b) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+    ),
+    total = sorted.reduce((sum, line) => sum + BigInt(money(line.net)), 0n),
+    whole = BigInt(money(credit));
+  if (whole > total)
+    throw new ApiError(400, "Số tiền trừ cho khách vượt giá trị đơn may.");
+  const shares = new Map<string, number>();
+  let counted = 0n,
+    given = 0n;
+  for (const line of sorted) {
+    counted += BigInt(line.net);
+    const upTo = total ? (whole * counted) / total : 0n;
+    shares.set(line.id, Number(upTo - given));
+    given = upTo;
+  }
+  return shares;
+}
 export function exchangeLine(credit: number, count: number) {
   money(credit);
   quantity(count);

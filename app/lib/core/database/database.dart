@@ -24,7 +24,7 @@ class AppDatabase extends GeneratedDatabase {
     if (releaseLock) await releaseFileLock();
   }
 
-  static const currentSchemaVersion = 30;
+  static const currentSchemaVersion = 31;
   @override
   int get schemaVersion => currentSchemaVersion;
   @override
@@ -64,6 +64,7 @@ class AppDatabase extends GeneratedDatabase {
         '0028_staff_handoffs.sql',
         '0029_stock_thresholds.sql',
         '0030_audit_archives.sql',
+        '0031_tailoring_cancel.sql',
       ]) {
         await applySql(await rootBundle.loadString('assets/migrations/$file'));
       }
@@ -100,6 +101,7 @@ class AppDatabase extends GeneratedDatabase {
         '0028_staff_handoffs.sql',
         '0029_stock_thresholds.sql',
         '0030_audit_archives.sql',
+        '0031_tailoring_cancel.sql',
       ];
       if (from < 1 || to > files.length || from >= to) {
         throw StateError('Chưa hỗ trợ migration $from → $to');

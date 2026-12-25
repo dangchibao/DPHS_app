@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { testDatabase } from "./database";
 import worker from "../src/index";
 import type { Env } from "../src/index";
+import { minimumSyncSchema } from "../src/config";
 import { passwordHash } from "../src/security";
 
 it("KDF ở client; API giữ hash lớp ngoài, từ chối replay hash DB và đổi mật khẩu đúng quyền", async () => {
@@ -30,7 +31,7 @@ it("KDF ở client; API giữ hash lớp ngoài, từ chối replay hash DB và 
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Client-Schema": "30",
+          "X-Client-Schema": String(minimumSyncSchema),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(body),

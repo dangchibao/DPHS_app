@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { testDatabase } from "./database";
 import { provisionOwner, type OwnerProvision } from "../src/provision_owner";
+import { minimumSyncSchema } from "../src/config";
 import { passwordHash } from "../src/security";
 
 describe("Khởi tạo owner cloud chỉ trên DB trống", () => {
@@ -105,7 +106,9 @@ describe("Khởi tạo owner cloud chỉ trên DB trống", () => {
     await expect(
       provisionOwner(database.db, { ...input, storeId: "bad'id" }),
     ).rejects.toThrow("PROVISION_ID");
-    database.sqlite.exec("DELETE FROM schema_metadata WHERE version=30");
+    database.sqlite.exec(
+      `DELETE FROM schema_metadata WHERE version=${minimumSyncSchema}`,
+    );
     await expect(provisionOwner(database.db, input)).rejects.toThrow(
       "PROVISION_SCHEMA",
     );

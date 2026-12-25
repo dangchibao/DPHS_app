@@ -331,7 +331,7 @@ extension TailoringService on LocalService {
   Future<List<Map<String, Object?>>> tailoringOrders() {
     require(Permission.tailoring);
     return db.rows(
-      "SELECT d.*,c.name AS customer_name,c.phone,CASE WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_DELIVERED') THEN 3 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_READY') THEN 2 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_SEWING') THEN 1 ELSE 0 END AS status,COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) AS debt FROM documents d JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id WHERE d.store_id=? AND d.type='MR' AND d.kind='tailoring' ORDER BY d.issued_at DESC LIMIT 300",
+      "SELECT d.*,c.name AS customer_name,c.phone,CASE WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_DELIVERED') THEN 3 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_READY') THEN 2 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_SEWING') THEN 1 ELSE 0 END AS status,EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') AS cancelled,COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) AS debt FROM documents d JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id WHERE d.store_id=? AND d.type='MR' AND d.kind='tailoring' ORDER BY d.issued_at DESC LIMIT 300",
       [storeId],
     );
   }
@@ -384,6 +384,9 @@ extension TailoringService on LocalService {
         'SELECT type FROM document_events WHERE store_id=? AND document_id=?',
         [storeId, documentId],
       );
+      if (events.any((event) => event['type'] == 'CANCELLED')) {
+        throw StateError('Đơn may đã hủy nên không chuyển bước được.');
+      }
       var status = 0;
       for (final event in events) {
         final rank = tailoringSteps.indexOf(event['type'] as String) + 1;

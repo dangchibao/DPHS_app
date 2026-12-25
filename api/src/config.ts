@@ -23,7 +23,11 @@ export const syncLimits = {
   maxProcessedMutations: 3,
 } as const;
 // Mức dữ liệu đồng bộ tối thiểu; không dùng header này thay kiểm tra quyền.
-export const minimumSyncSchema = 30;
+// Máy đồng bộ giữ bản sao dữ liệu nên cần đủ migration. Từ 31, phiếu nhận lại
+// hàng có thể thuộc đơn may; bản cũ hơn từ chối ghi dòng đó và kẹt đồng bộ.
+export const minimumSyncSchema = 31;
+// Web chỉ gọi API. Tab còn mở từ bản trước vẫn dùng được trong lúc cập nhật.
+export const minimumWebSchema = 30;
 export const reportLimits = {
   pageRows: 25,
   pageBytes: 500000,

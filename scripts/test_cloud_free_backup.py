@@ -136,7 +136,7 @@ class FreeLocalBackupTests(unittest.TestCase):
         with patch.object(backup, 'command', side_effect=self.export), patch.object(backup, 'encrypt', side_effect=self.encrypt):
             result = self.run_backup()
         self.assertEqual(result['status'], 'success')
-        self.assertEqual(result['schema_version'], 30)
+        self.assertEqual(result['schema_version'], 31)
         self.assertFalse(result['r2_used'])
         self.assertEqual(len(self.calls), 1)
         encrypted = Path(result['encrypted_file'])

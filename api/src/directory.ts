@@ -1,5 +1,6 @@
 import { clientAuditHead } from "./audit";
 import type { Actor } from "./auth";
+import { minimumSyncSchema } from "./config";
 import { rolePermissions } from "./security";
 import { staffFreezeCondition } from "./staff_handoffs";
 export async function directory(
@@ -40,7 +41,7 @@ export async function directory(
         .all()
     ).results,
     media_enabled: mediaEnabled,
-    schema_version: 30,
+    schema_version: minimumSyncSchema,
     stores: stores.results,
     devices: devices.results,
     users: users.results,

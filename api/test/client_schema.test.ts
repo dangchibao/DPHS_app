@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import worker, { type Env } from "../src/index";
-import { minimumSyncSchema } from "../src/config";
+import { minimumSyncSchema, minimumWebSchema } from "../src/config";
 
 it("Chặn client cũ trước khi đọc DB, không cho header phiên bản thay quyền", async () => {
   for (const path of ["/directory", "/sync/push", "/sync/pull"]) {
@@ -25,6 +25,32 @@ it("Chặn client cũ trước khi đọc DB, không cho header phiên bản tha
     );
     expect(response.status).toBe(401);
     expect(((await response.json()) as { code: string }).code).not.toBe(
+      "CLIENT_UPGRADE_REQUIRED",
+    );
+  }
+});
+
+it("Tab Web của bản trước vẫn gọi được API, máy đồng bộ thì phải cập nhật", async () => {
+  const code = async (path: string, schema: number) =>
+    (
+      (await (
+        await worker.fetch(
+          new Request(`http://localhost${path}`, {
+            headers: { "X-Client-Schema": String(schema) },
+          }),
+          {} as Env,
+        )
+      ).json()) as { code: string }
+    ).code;
+  expect(minimumWebSchema).toBeLessThan(minimumSyncSchema);
+  expect(await code("/sync/pull", minimumWebSchema)).toBe(
+    "CLIENT_UPGRADE_REQUIRED",
+  );
+  for (const path of ["/web/tailoring", "/directory", "/reports/daily"]) {
+    expect(await code(path, minimumWebSchema)).not.toBe(
+      "CLIENT_UPGRADE_REQUIRED",
+    );
+    expect(await code(path, minimumWebSchema - 1)).toBe(
       "CLIENT_UPGRADE_REQUIRED",
     );
   }

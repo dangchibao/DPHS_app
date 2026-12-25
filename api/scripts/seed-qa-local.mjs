@@ -148,7 +148,7 @@ async function call(method, path, body, token) {
     method,
     headers: {
       "Content-Type": "application/json",
-      "X-Client-Schema": "30",
+      "X-Client-Schema": "31",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

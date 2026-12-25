@@ -344,6 +344,10 @@ extension ReportService on LocalService {
         [...args, range.to],
       );
       final stages = <String, int>{};
+      final cancelledOrders = {
+        for (final e in events)
+          if (e['type'] == 'CANCELLED') e['document_id'],
+      };
       for (final e in events) {
         final rank =
                 {
@@ -365,7 +369,10 @@ extension ReportService on LocalService {
           h['code'],
           m['customer_name'] ?? '',
           data['due_date'] ?? '',
-          ['Mới nhận', 'Đang may', 'Xong', 'Đã giao'][stages[h['id']] ?? 0],
+          cancelledOrders.contains(h['id'])
+              ? 'Đã hủy'
+              : ['Mới nhận', 'Đang may', 'Xong', 'Đã giao'][stages[h['id']] ??
+                    0],
           BigInt.from(h['total'] as int),
         ]);
       }

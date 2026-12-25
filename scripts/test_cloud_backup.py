@@ -37,7 +37,7 @@ INSERT INTO stock_movements VALUES('m1','s1','d1','v1',5,'receipt',NULL,'Tá»“n Ä
 
     def test_actual_schema_restore_integrity_ledger_counts(self):
         report = backup.restore_sql(self.sql, self.folder / 'restored.sqlite')
-        self.assertEqual(report['schema_version'], 30)
+        self.assertEqual(report['schema_version'], 31)
         self.assertEqual(report['counts']['stock_movements'], 1)
         self.assertEqual(report['stock_ledger'], 'ok')
         with self.assertRaises(ValueError):

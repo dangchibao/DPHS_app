@@ -32,6 +32,21 @@ import {
  * rồi cho đi qua `push` nên validateReturns kiểm lại toàn bộ số học và tồn kho.
  */
 
+/** Thông tin trường, học sinh của chứng từ gốc đi theo phiếu nhận lại hàng. */
+export function schoolDetails(original: Record<string, unknown>) {
+  const kept: Record<string, unknown> = {};
+  for (const key of [
+    "school_id",
+    "school_name",
+    "student_id",
+    "student_name",
+    "class_name",
+    "academic_year",
+  ])
+    if (key in original) kept[key] = original[key];
+  return kept;
+}
+
 const NOT_CANCELLED =
   "NOT EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED')";
 
@@ -154,7 +169,7 @@ export async function webReturns(
   if (url.searchParams.get("history")) {
     const rows = await db
       .prepare(
-        `SELECT d.id,d.code,d.kind,d.issued_at,d.total,o.code original_code,c.name customer_name,
+        `SELECT d.id,d.code,d.kind,d.issued_at,d.total,o.code original_code,o.type original_type,c.name customer_name,
         json_extract(d.metadata_json,'$.reason') reason,json_extract(d.metadata_json,'$.void_original') void_original,
         json_extract(d.metadata_json,'$.refund') refund,json_extract(d.metadata_json,'$.received') received
         FROM documents d LEFT JOIN documents o ON o.store_id=d.store_id AND o.id=d.original_id LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
@@ -456,17 +471,8 @@ async function createReturn(
     });
   }
   const code = await nextCode(db, actor, "DT", now);
-  const metadata: Record<string, unknown> = {};
-  for (const key of [
-    "school_id",
-    "school_name",
-    "student_id",
-    "student_name",
-    "class_name",
-    "academic_year",
-  ])
-    if (key in oldMeta) metadata[key] = oldMeta[key];
-  Object.assign(metadata, {
+  const metadata = {
+    ...schoolDetails(oldMeta),
     return_hash: await fingerprint(),
     original_code: original.code,
     reason: input.reason,
@@ -484,7 +490,7 @@ async function createReturn(
     phone: contact,
     new_customer: newCustomer,
     source: "web",
-  });
+  };
   records.push({
     table: "documents",
     row: {

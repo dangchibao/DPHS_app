@@ -405,3 +405,158 @@ it("Lưu danh mục hai lần song song bằng thiết bị Web chỉ ghi một 
     f.sqlite.close();
   }
 });
+
+it("Hai quầy cùng xử lý một đơn may lúc hủy: chỉ một kết quả, sổ nợ và tiền vẫn khớp", async () => {
+  const f = setup();
+  try {
+    let n = 100;
+    /** Đơn 120.000 đ đã cọc 50.000 đ, trả lại 20.000 đ khi hủy. */
+    const order = async () => {
+      const id = uid(++n);
+      await webTailoring(f.db, f.a, base, {
+        id,
+        rule_id: "r1",
+        items: [{ variant_id: "v1", quantity: 1 }],
+        measurements,
+        due_date: "2099-01-01",
+        options: [],
+        customer_name: "Cô Mai",
+        phone: "0988111222",
+        received: 50000,
+      });
+      return id;
+    };
+    const cancel = (document_id: string, id = uid(++n)) =>
+      webTailoring(f.db, f.a, base, {
+        action: "cancel",
+        id,
+        document_id,
+        refund: 20000,
+        method: "cash",
+        reason: "Khách đổi ý",
+        expected_paid: 50000,
+      });
+    const advance = (document_id: string, next_status: number) =>
+      webTailoring(f.db, f.a, base, {
+        action: "advance",
+        id: uid(++n),
+        document_id,
+        next_status,
+        reason: "Chuyển bước",
+      });
+    const collect = (document_id: string) =>
+      webDebts(f.db, f.a, base, {
+        id: uid(++n),
+        document_id,
+        amount: 70000,
+        method: "cash",
+      });
+    const race = async (runs: (() => Promise<Response>)[]) => {
+      const done = together(f.db, 2);
+      const settled = await Promise.allSettled(runs.map((run) => run()));
+      done();
+      for (const r of settled)
+        if (r.status === "rejected")
+          expect(r.reason).toMatchObject({ status: 409 });
+      return settled.map((r) => r.status === "fulfilled");
+    };
+    const state = (id: string) => ({
+      cancelled: count(
+        f,
+        `SELECT COUNT(*) n FROM document_events WHERE document_id='${id}' AND type='CANCELLED'`,
+      ),
+      slips: count(
+        f,
+        `SELECT COUNT(*) n FROM documents WHERE original_id='${id}'`,
+      ),
+      debt: count(
+        f,
+        `SELECT COALESCE(SUM(amount),0) n FROM receivable_ledger WHERE document_id='${id}'`,
+      ),
+      refund: count(
+        f,
+        `SELECT COALESCE(SUM(p.amount),0) n FROM payments p JOIN documents d ON d.id=p.document_id WHERE d.original_id='${id}'`,
+      ),
+    });
+    const voided = { cancelled: 1, slips: 1, debt: 0, refund: 20000 };
+
+    // Hai người cùng hủy bằng hai phiếu khác nhau.
+    let id = await order();
+    let won = await race([() => cancel(id), () => cancel(id)]);
+    expect(won.filter(Boolean)).toHaveLength(1);
+    expect(state(id)).toEqual(voided);
+
+    // Một người bấm hai lần: cùng một phiếu, cả hai lần đều báo xong.
+    id = await order();
+    const same = uid(++n);
+    won = await race([() => cancel(id, same), () => cancel(id, same)]);
+    expect(won).toEqual([true, true]);
+    expect(state(id)).toEqual(voided);
+
+    for (const cancelFirst of [true, false]) {
+      const both = (id: string, other: () => Promise<Response>) => {
+        const runs = [() => cancel(id), other];
+        return race(cancelFirst ? runs : runs.reverse()).then((ok) =>
+          cancelFirst ? ok : ok.reverse(),
+        );
+      };
+      // Quầy kia thu nốt tiền: hoặc thu, hoặc hủy, không bao giờ cả hai.
+      id = await order();
+      let [cancelled, other] = await both(id, () => collect(id));
+      expect(cancelled).toBe(!other);
+      expect(state(id)).toEqual(
+        cancelled ? voided : { cancelled: 0, slips: 0, debt: 0, refund: 0 },
+      );
+
+      // Quầy kia giao đồ cho khách.
+      id = await order();
+      await advance(id, 1);
+      await advance(id, 2);
+      [cancelled, other] = await both(id, () => advance(id, 3));
+      expect(cancelled).toBe(!other);
+      expect(state(id)).toEqual(
+        cancelled ? voided : { cancelled: 0, slips: 0, debt: 70000, refund: 0 },
+      );
+
+      // Quầy kia chuyển sang đang may: hủy luôn được, bước may ghi trước thì giữ.
+      id = await order();
+      [cancelled] = await both(id, () => advance(id, 1));
+      expect(cancelled).toBe(true);
+      expect(state(id)).toEqual(voided);
+      await expect(advance(id, 2)).rejects.toMatchObject({ status: 409 });
+    }
+
+    // Đơn đổi ngay lúc máy chủ đang đối chiếu phiếu hủy: đọc lại và báo đúng lý
+    // do, không báo lệch số liệu.
+    const during = async (change: () => Promise<unknown>) => {
+      const batch = f.db.batch.bind(f.db);
+      f.db.batch = (async (queries: D1PreparedStatement[]) => {
+        const sql = (queries[0] as unknown as { sql: string }).sql ?? "";
+        if (sql.includes("v.product_id") && sql.includes("AS returned")) {
+          f.db.batch = batch;
+          await change();
+        }
+        return batch(queries);
+      }) as typeof f.db.batch;
+      const failure = await cancel(id).then(
+        () => null,
+        (error) => error,
+      );
+      f.db.batch = batch;
+      expect(failure).toMatchObject({ status: 409, code: "STALE_EDIT" });
+      return String(failure.message);
+    };
+    id = await order();
+    expect(await during(() => collect(id))).toContain("Số tiền khách đã trả");
+    id = await order();
+    expect(await during(() => cancel(id))).toContain("đã hủy trước đó");
+    expect(state(id)).toEqual(voided);
+    id = await order();
+    await advance(id, 1);
+    await advance(id, 2);
+    expect(await during(() => advance(id, 3))).toContain("đã giao khách");
+    auditChain(f);
+  } finally {
+    f.sqlite.close();
+  }
+});

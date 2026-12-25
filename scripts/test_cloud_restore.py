@@ -41,7 +41,7 @@ INSERT INTO sqlite_sequence VALUES('change_feed',9999);
     def source(self):
         counts = {name: self.con.execute('SELECT COUNT(*) FROM ' + backup.quote(name)).fetchone()[0]
                   for (kind, name) in restore.schema(self.con) if kind == 'table'}
-        return restore.Source(self.con, {'schema_version': 30, 'counts': counts})
+        return restore.Source(self.con, {'schema_version': 31, 'counts': counts})
 
     def test_large_rows_blob_int64_fk_and_caches_restore_without_large_sql(self):
         source = self.source()

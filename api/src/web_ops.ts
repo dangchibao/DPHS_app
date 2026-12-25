@@ -1332,6 +1332,7 @@ export async function webInvoices(db: D1Database, webActor: Actor, url: URL) {
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) outstanding,
       CASE WHEN d.type='DT' THEN json_extract(d.metadata_json,'$.refund') END refund,
       CASE WHEN d.type='DT' THEN json_extract(d.metadata_json,'$.void_original') END void_original,
+      (SELECT o.type FROM documents o WHERE o.store_id=d.store_id AND o.id=d.original_id) original_type,
       EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled
       FROM documents d LEFT JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type IN ('HD','DT') AND (?7='' OR d.customer_id=?7)

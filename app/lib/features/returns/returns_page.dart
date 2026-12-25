@@ -177,7 +177,11 @@ class _ReturnsPageState extends State<ReturnsPage> {
                   return Card(
                     child: ListTile(
                       title: Text(
-                        '${row['code']}${metadata['void_original'] == true ? ' · Hủy hóa đơn' : ''}',
+                        '${row['code']}${metadata['void_original'] != true
+                            ? ''
+                            : metadata['deposit_kept'] != null
+                            ? ' · Hủy đơn may'
+                            : ' · Hủy hóa đơn'}',
                       ),
                       subtitle: Text(
                         'Gốc: ${metadata['original_code']} · ${formatDateTime(row['issued_at'])}\nNhận lại ${_vnd.format(metadata['returned_value'])} · Hoàn ${_vnd.format(metadata['refund'])}',

@@ -252,9 +252,10 @@ export async function reportDetails(db: D1Database, actor: Actor, url: URL) {
   } else if (kind === "tailoring") {
     result = await db
       .prepare(
-        `SELECT d.store_id,d.id,d.code,CAST(d.total AS TEXT) AS amount,COALESCE(json_extract(d.metadata_json,'$.customer_name'),'') AS customer_name,json_extract(d.metadata_json,'$.tailoring.due_date') AS due_date,CASE WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_DELIVERED' AND e.created_at<?) THEN 3 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_READY' AND e.created_at<?) THEN 2 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_SEWING' AND e.created_at<?) THEN 1 ELSE 0 END AS status FROM documents d WHERE ${financial} AND d.type='MR' AND d.issued_at>=? AND d.issued_at<? AND (d.store_id,d.id)>(?,?) ORDER BY d.store_id,d.id LIMIT ?`,
+        `SELECT d.store_id,d.id,d.code,CAST(d.total AS TEXT) AS amount,COALESCE(json_extract(d.metadata_json,'$.customer_name'),'') AS customer_name,json_extract(d.metadata_json,'$.tailoring.due_date') AS due_date,CASE WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_DELIVERED' AND e.created_at<?) THEN 3 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_READY' AND e.created_at<?) THEN 2 WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_SEWING' AND e.created_at<?) THEN 1 ELSE 0 END AS status,EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED' AND e.created_at<?) AS cancelled FROM documents d WHERE ${financial} AND d.type='MR' AND d.issued_at>=? AND d.issued_at<? AND (d.store_id,d.id)>(?,?) ORDER BY d.store_id,d.id LIMIT ?`,
       )
       .bind(
+        filter.toUtc,
         filter.toUtc,
         filter.toUtc,
         filter.toUtc,

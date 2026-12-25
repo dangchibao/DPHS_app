@@ -318,7 +318,7 @@ Future<void> main(List<String> args) async {
       expect(await service.db.rows('SELECT id FROM stock_movements'), isEmpty);
       expect(
         (await service.db.rows('PRAGMA user_version')).single['user_version'],
-        30,
+        31,
       );
     },
   );

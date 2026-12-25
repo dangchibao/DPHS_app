@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { testDatabase } from "./database";
 import { authenticate } from "../src/auth";
+import { minimumSyncSchema } from "../src/config";
 import { checkPermission, sha256 } from "../src/security";
 import worker from "../src/index";
 import type { Env } from "../src/index";
@@ -51,7 +52,7 @@ it("Phiên sync không quản trị được, logout không làm mất quyền g
           new Request("http://localhost/sync/pull?cursor=0", {
             headers: {
               Authorization: `Bearer ${sync}`,
-              "X-Client-Schema": "30",
+              "X-Client-Schema": String(minimumSyncSchema),
             },
           }),
           env,

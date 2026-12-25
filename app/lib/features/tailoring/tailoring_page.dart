@@ -868,7 +868,8 @@ class _TailoringPageState extends State<TailoringPage> {
           orders = data['orders']!
               .where(
                 (r) =>
-                    (status == null || r['status'] == status) &&
+                    (status == null ||
+                        (r['cancelled'] != 1 && r['status'] == status)) &&
                     ('${r['code']} ${r['customer_name']} ${r['phone']}')
                         .toLowerCase()
                         .contains(search.toLowerCase()),
@@ -928,7 +929,7 @@ class _TailoringPageState extends State<TailoringPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${row['code']} · ${tailoringStatuses[row['status'] as int]}',
+                      '${row['code']} · ${row['cancelled'] == 1 ? 'Đã hủy' : tailoringStatuses[row['status'] as int]}',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     Text('${row['customer_name']} · ${row['phone']}'),
@@ -944,6 +945,7 @@ class _TailoringPageState extends State<TailoringPage> {
                             .toIso8601String()
                             .substring(0, 10);
                         final late =
+                            row['cancelled'] != 1 &&
                             (row['status'] as int) < 3 &&
                             '$dueDate'.compareTo(today) < 0;
                         return Text(
@@ -982,7 +984,7 @@ class _TailoringPageState extends State<TailoringPage> {
                           service: widget.service,
                           documentId: row['id'] as String,
                         ),
-                        if ((row['status'] as int) < 3)
+                        if (row['cancelled'] != 1 && (row['status'] as int) < 3)
                           FilledButton.tonal(
                             onPressed: () => advance(row),
                             child: Text(

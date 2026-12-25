@@ -24,7 +24,7 @@ async function main() {
       signal: AbortSignal.timeout(30000),
       headers: {
         "Content-Type": "application/json",
-        "X-Client-Schema": "30",
+        "X-Client-Schema": "31",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(body),

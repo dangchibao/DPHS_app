@@ -2,6 +2,8 @@ import type { Actor } from "./auth";
 import { ApiError, checkPermission, money, sha256, text } from "./security";
 import type { SyncRecord } from "./sync";
 import { parseTailorConfig, tailorFee, measurementFields } from "./tailoring";
+import { settleReturn, shareCredit } from "./returns_pricing";
+import { schoolDetails } from "./web_returns";
 import {
   counterActor,
   id as safeId,
@@ -509,11 +511,21 @@ export async function webTailoring(
       )
       .bind(actor.store_id, documentId)
       .all<{ type: string }>();
+    if (events.results.some((event) => event.type === "CANCELLED"))
+      throw new ApiError(
+        409,
+        "Đơn may đã hủy nên không chuyển bước được.",
+        "STALE_EDIT",
+      );
     let status = 0;
     for (const event of events.results)
       status = Math.max(status, STEPS.indexOf(event.type) + 1);
     if (status !== next - 1)
-      throw new ApiError(409, "Không được bỏ qua, lùi hoặc lặp trạng thái.");
+      throw new ApiError(
+        409,
+        "Trạng thái đơn may đã thay đổi. Đóng và mở lại đơn để xem bước hiện tại.",
+        "STALE_EDIT",
+      );
     if (
       !(await submit(db, actor, eventId, [
         {
@@ -542,6 +554,10 @@ export async function webTailoring(
       status: next,
     });
   }
+  if (body?.action === "cancel")
+    return retryNumber("TAILORING_CHANGED", () =>
+      cancelTailoring(db, webActor, actor, body),
+    );
   if (body)
     return retryNumber("TAILORING_CONFLICT", () =>
       createTailoring(db, webActor, actor, body),
@@ -558,7 +574,7 @@ export async function webTailoring(
       .bind(actor.store_id, documentId)
       .first<Record<string, any>>();
     if (!order) throw new ApiError(404, "Không tìm thấy đơn may.");
-    const [lines, payments, events] = await db.batch([
+    const [lines, payments, events, cancelled] = await db.batch([
       db
         .prepare(
           "SELECT name,color,unit,quantity,unit_price FROM invoice_lines WHERE document_id=? ORDER BY rowid",
@@ -574,6 +590,18 @@ export async function webTailoring(
           "SELECT type,reason,created_at FROM document_events WHERE document_id=? ORDER BY created_at",
         )
         .bind(documentId),
+      db
+        .prepare(
+          `SELECT t.id document_id,t.code,e.reason,e.created_at,u.display_name user_name,
+          json_extract(t.metadata_json,'$.refund') refund,
+          json_extract(t.metadata_json,'$.deposit_kept') kept,
+          json_extract(t.metadata_json,'$.debt_offset') debt_cleared,
+          (SELECT p.method FROM payments p WHERE p.store_id=t.store_id AND p.document_id=t.id) method
+          FROM document_events e JOIN documents t ON t.store_id=e.store_id AND t.id=e.related_id
+          LEFT JOIN users u ON u.id=e.user_id
+          WHERE e.store_id=? AND e.document_id=? AND e.type='CANCELLED'`,
+        )
+        .bind(actor.store_id, documentId),
     ]);
     const metadata = JSON.parse(order.metadata_json);
     delete order.metadata_json;
@@ -582,6 +610,7 @@ export async function webTailoring(
       lines: lines.results,
       payments: payments.results,
       events: events.results,
+      cancellation: cancelled.results[0] ?? null,
     });
   }
   if (url.searchParams.get("rules")) {
@@ -606,7 +635,7 @@ export async function webTailoring(
   }
   const search = documentSearch(url);
   const progress = url.searchParams.get("status") ?? "";
-  if (progress && !/^[0-3]$/.test(progress))
+  if (progress && !/^([0-3]|cancelled)$/.test(progress))
     throw new ApiError(400, "Trạng thái đơn may không hợp lệ.");
   const overdue = url.searchParams.get("late") === "1";
   const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
@@ -616,11 +645,13 @@ export async function webTailoring(
       CASE WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_DELIVERED') THEN 3
         WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_READY') THEN 2
         WHEN EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_SEWING') THEN 1 ELSE 0 END status,
+      EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled,
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) debt
       FROM documents d JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
       WHERE d.store_id=?1 AND d.type='MR' AND d.kind='tailoring'
       AND (?2='' OR ${documentContains("d.code", 2, 3)} OR (?2 IS NOT NULL AND (${nameContains("c.name", 4)} OR instr(lower(c.phone),lower(?2)))))
-      ) WHERE (?5=-1 OR status=?5) AND (?6='' OR (status<>3 AND due_date<>'' AND due_date<?6))
+      ) WHERE (?5='' OR CASE cancelled WHEN 1 THEN 'cancelled' ELSE CAST(status AS TEXT) END=?5)
+      AND (?6='' OR (cancelled=0 AND status<>3 AND due_date<>'' AND due_date<?6))
       ORDER BY issued_at DESC,id DESC LIMIT 301 OFFSET ?7`,
     )
     .bind(
@@ -628,12 +659,238 @@ export async function webTailoring(
       search.text,
       search.pattern,
       foldName(search.text ?? ""),
-      progress ? Number(progress) : -1,
+      progress,
       overdue ? today : "",
       pageOffset(url, 300),
     )
     .all();
   return Response.json(resultPage(rows.results, 300));
+}
+
+/**
+ * Hủy đơn may. Nhân viên nhập số tiền trả lại khách; phần đã thu còn lại cửa
+ * hàng giữ và vẫn là doanh thu. Phần chưa thu được xóa khỏi công nợ. Tồn kho
+ * không đổi vì lúc nhận đơn may cũng không trừ kho. Dùng cùng phiếu DT và sự
+ * kiện CANCELLED với hủy hóa đơn nên báo cáo, lương và sổ tiền tính như mọi
+ * phiếu nhận lại hàng.
+ */
+async function cancelTailoring(
+  db: D1Database,
+  webActor: Actor,
+  actor: Actor,
+  body: Record<string, unknown>,
+) {
+  checkPermission(webActor.role, "voidInvoice", webActor.issued_role);
+  const cancelId = safeId(body.id, "Mã phiếu hủy"),
+    documentId = safeId(body.document_id, "Đơn may"),
+    reason = text(body.reason, "Lý do hủy"),
+    refund = money(body.refund),
+    seenPaid = money(body.expected_paid),
+    method = body.method ?? "cash";
+  if (method !== "cash" && method !== "bank")
+    throw new ApiError(400, "Hình thức trả tiền không hợp lệ.");
+  const requestHash = await orderRequestHash(webActor, body);
+  const outcome = (code: string, m: Record<string, unknown>) => ({
+    id: cancelId,
+    document_id: documentId,
+    code,
+    cancelled: true,
+    refund: m.refund,
+    kept: m.deposit_kept,
+    debt_cleared: m.debt_offset,
+  });
+  const prior = await db
+    .prepare(
+      "SELECT code,metadata_json FROM documents WHERE store_id=? AND id=?",
+    )
+    .bind(actor.store_id, cancelId)
+    .first<{ code: string; metadata_json: string }>();
+  if (prior) {
+    const m = JSON.parse(prior.metadata_json);
+    if (m.return_hash !== requestHash)
+      throw new ApiError(
+        409,
+        "Mã phiếu hủy đã dùng. Mở lại đơn may để kiểm tra.",
+        "TAILORING_CONFLICT",
+      );
+    return Response.json({ ...outcome(prior.code, m), repeated: true });
+  }
+  const order = await db
+    .prepare(
+      `SELECT d.code,d.issued_at,d.total,d.customer_id,d.school_year,d.metadata_json,c.name customer_name,c.phone,
+      COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=d.store_id AND r.document_id=d.id),0) debt,
+      EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled,
+      EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='TAILOR_DELIVERED') delivered
+      FROM documents d JOIN customers c ON c.store_id=d.store_id AND c.id=d.customer_id
+      WHERE d.store_id=? AND d.id=? AND d.type='MR' AND d.kind='tailoring'`,
+    )
+    .bind(actor.store_id, documentId)
+    .first<{
+      code: string;
+      issued_at: string;
+      total: number;
+      customer_id: string;
+      school_year: string;
+      metadata_json: string;
+      customer_name: string;
+      phone: string;
+      debt: number;
+      cancelled: number;
+      delivered: number;
+    }>();
+  if (!order) throw new ApiError(404, "Không tìm thấy đơn may.");
+  if (order.cancelled)
+    throw new ApiError(409, "Đơn may này đã hủy trước đó.", "STALE_EDIT");
+  if (order.delivered)
+    throw new ApiError(
+      409,
+      "Đơn may đã giao khách nên không hủy được.",
+      "STALE_EDIT",
+    );
+  const paid = order.total - order.debt;
+  if (seenPaid !== paid)
+    throw new ApiError(
+      409,
+      "Số tiền khách đã trả vừa thay đổi. Đóng và mở lại đơn để xem số mới.",
+      "STALE_EDIT",
+    );
+  if (refund > paid)
+    throw new ApiError(400, "Tiền trả lại không được vượt số khách đã trả.");
+  const nowIso = new Date().toISOString();
+  if (Date.parse(nowIso) < Date.parse(order.issued_at))
+    throw new ApiError(409, "Đồng hồ máy chủ trước ngày nhận đơn may.");
+  const lines = await db
+    .prepare(
+      "SELECT id,quantity,unit_price*quantity-discount net FROM invoice_lines WHERE store_id=? AND document_id=? ORDER BY rowid",
+    )
+    .bind(actor.store_id, documentId)
+    .all<{ id: string; quantity: number; net: number }>();
+  // Trừ cho khách đúng phần nợ được xóa cộng tiền trả lại. Phần giữ lại không
+  // nằm trong tổng này nên còn nguyên trong doanh thu của đơn.
+  const credit = order.debt + refund,
+    shares = shareCredit(lines.results, credit),
+    settlement = settleReturn(order.debt, credit, 0, 0),
+    code = await nextCode(db, actor, "DT", new Date(nowIso));
+  const metadata = {
+    ...schoolDetails(JSON.parse(order.metadata_json)),
+    return_hash: requestHash,
+    original_code: order.code,
+    reason,
+    void_original: true,
+    replacements: [],
+    returned_value: credit,
+    replacement_value: 0,
+    ...settlement,
+    deposit_kept: paid - refund,
+    customer_name: order.customer_name,
+    phone: order.phone,
+    new_customer: false,
+    source: "web",
+  };
+  const records: SyncRecord[] = [
+    {
+      table: "documents",
+      row: {
+        id: cancelId,
+        store_id: actor.store_id,
+        device_id: actor.device_id,
+        type: "DT",
+        kind: "return",
+        code,
+        issued_at: nowIso,
+        user_id: actor.user_id,
+        customer_id: order.customer_id,
+        original_id: documentId,
+        subtotal: settlement.total,
+        discount: 0,
+        total: settlement.total,
+        school_year: order.school_year,
+        metadata_json: JSON.stringify(metadata),
+      },
+    },
+  ];
+  for (const line of lines.results)
+    records.push({
+      table: "return_lines",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        document_id: cancelId,
+        original_line_id: line.id,
+        quantity: line.quantity,
+        credit: shares.get(line.id)!,
+        base_returned: 0,
+      },
+    });
+  if (refund > 0)
+    records.push({
+      table: "payments",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        device_id: actor.device_id,
+        document_id: cancelId,
+        user_id: actor.user_id,
+        amount: refund,
+        method,
+        direction: "refund",
+        created_at: nowIso,
+        note: reason,
+      },
+    });
+  if (order.debt > 0)
+    records.push({
+      table: "receivable_adjustments",
+      row: {
+        id: uuidv7(),
+        store_id: actor.store_id,
+        customer_id: order.customer_id,
+        document_id: documentId,
+        credit_document_id: cancelId,
+        amount: -order.debt,
+        created_at: nowIso,
+      },
+    });
+  records.push({
+    table: "document_events",
+    row: {
+      id: uuidv7(),
+      store_id: actor.store_id,
+      document_id: documentId,
+      type: "CANCELLED",
+      related_id: cancelId,
+      reason,
+      user_id: actor.user_id,
+      created_at: nowIso,
+    },
+  });
+  let created: boolean;
+  try {
+    created = await submit(db, actor, cancelId, records);
+  } catch (error) {
+    // Quầy khác vừa hủy, giao hoặc thu nợ đúng đơn này giữa lúc đọc và lúc ghi.
+    // D1 chưa ghi gì: chạy lại từ đầu để đọc đơn mới và báo đúng lý do.
+    if (error instanceof ApiError && [400, 409].includes(error.status))
+      throw new ApiError(409, error.message, "TAILORING_CHANGED");
+    if (
+      /RETURN_QUANTITY_CONFLICT|RECEIVABLE_OVERPAYMENT|TAILOR_HANDED_OVER|UNIQUE constraint failed: document_events\./.test(
+        String(error),
+      )
+    )
+      throw new ApiError(
+        409,
+        "Đơn may vừa được cập nhật ở quầy khác. Đóng và mở lại đơn để kiểm tra.",
+        "TAILORING_CHANGED",
+      );
+    throw error;
+  }
+  if (!created)
+    throw new ApiError(
+      409,
+      "Kiểm tra lại đơn may trước khi hủy lần nữa.",
+      "TAILORING_CHANGED",
+    );
+  return Response.json(outcome(code, metadata), { status: 201 });
 }
 
 async function createTailoring(

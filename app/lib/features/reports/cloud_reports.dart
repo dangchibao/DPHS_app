@@ -238,7 +238,9 @@ class CloudReports {
           r['code'],
           r['customer_name'],
           r['due_date'] ?? '',
-          ['Mới nhận', 'Đang may', 'Xong', 'Đã giao'][r['status'] as int],
+          r['cancelled'] == 1
+              ? 'Đã hủy'
+              : ['Mới nhận', 'Đang may', 'Xong', 'Đã giao'][r['status'] as int],
           number(r['amount']),
         ],
     ];

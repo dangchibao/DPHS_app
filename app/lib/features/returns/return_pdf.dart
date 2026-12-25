@@ -54,7 +54,9 @@ Future<Uint8List> returnPdf(LocalService service, String id) async {
         pw.SizedBox(height: 8),
         pw.Center(
           child: pw.Text(
-            m['void_original'] == true
+            m['deposit_kept'] != null
+                ? 'PHIẾU HỦY ĐƠN MAY'
+                : m['void_original'] == true
                 ? 'PHIẾU HỦY HÓA ĐƠN'
                 : 'PHIẾU ĐỔI / TRẢ HÀNG',
           ),
@@ -125,6 +127,8 @@ Future<Uint8List> returnPdf(LocalService service, String id) async {
               pw.Text('Giá trị nhận lại: ${money.format(m['returned_value'])}'),
               pw.Text('Hàng thay thế: ${money.format(m['replacement_value'])}'),
               pw.Text('Cấn nợ chứng từ gốc: ${money.format(m['debt_offset'])}'),
+              if (m['deposit_kept'] != null)
+                pw.Text('Cửa hàng giữ lại: ${money.format(m['deposit_kept'])}'),
               if ((m['refund'] as int) > 0)
                 pw.Text(
                   'HOÀN LẠI: ${money.format(m['refund'])}',

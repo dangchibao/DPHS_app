@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { testDatabase } from "./database";
 import worker, { type Env } from "../src/index";
+import { minimumSyncSchema } from "../src/config";
 import { passwordHash } from "../src/security";
 import { management, enrollDevice } from "../src/management";
 
@@ -40,7 +41,7 @@ async function fixture() {
         method: body === undefined ? "GET" : "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Client-Schema": "30",
+          "X-Client-Schema": String(minimumSyncSchema),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -465,7 +466,7 @@ it("Phiên Web khôi phục sau F5 bằng cookie HttpOnly, có hạn tuyệt đ�
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Client-Schema": "30",
+          "X-Client-Schema": String(minimumSyncSchema),
           ...(cookie ? { Cookie: cookie } : {}),
           ...(origin ? { Origin: origin } : {}),
         },

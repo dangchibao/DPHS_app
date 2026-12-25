@@ -39,7 +39,7 @@ import { directory } from "./directory";
 import { auditStatement } from "./audit";
 import { readJsonBody } from "./request";
 import { management, enrollDevice } from "./management";
-import { minimumSyncSchema } from "./config";
+import { minimumSyncSchema, minimumWebSchema } from "./config";
 import { refreshReports } from "./report_refresh";
 import { reportExport } from "./report_export";
 import { media } from "./media";
@@ -196,7 +196,7 @@ export default {
           "Hóa đơn này vừa được đổi/trả hoặc thu nợ ở quầy khác. Mở lại hóa đơn để xem số hàng còn trả được.",
         ],
         [
-          /TAILOR_STEP_ORDER|TAILOR_DOCUMENT_REQUIRED|UNIQUE constraint failed: document_events\./,
+          /TAILOR_STEP_ORDER|TAILOR_DOCUMENT_REQUIRED|TAILOR_CANCELLED|TAILOR_HANDED_OVER|UNIQUE constraint failed: document_events\./,
           "DOCUMENT_CHANGED",
           "Trạng thái phiếu vừa được cập nhật ở quầy khác. Mở lại phiếu để kiểm tra.",
         ],
@@ -248,11 +248,14 @@ export default {
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/health" && request.method === "GET") {
-    await env.DB.prepare("SELECT 1").first();
+    // Đọc từ chính D1 để thấy ngay khi máy chủ chưa chạy migration mới.
+    const applied = await env.DB.prepare(
+      "SELECT MAX(version) AS version FROM schema_metadata",
+    ).first<{ version: number }>();
     return Response.json({
       ok: true,
       service: "Đồng phục Ngọc Thanh",
-      schemaVersion: 30,
+      schemaVersion: applied?.version ?? 0,
     });
   }
   const readBody = () => readJsonBody(request);
@@ -285,7 +288,10 @@ async function route(request: Request, env: Env): Promise<Response> {
     url.pathname.startsWith("/media/")
   ) {
     const schema = Number(request.headers.get("X-Client-Schema") ?? "0");
-    if (!Number.isSafeInteger(schema) || schema < minimumSyncSchema) {
+    const minimum = url.pathname.startsWith("/sync/")
+      ? minimumSyncSchema
+      : minimumWebSchema;
+    if (!Number.isSafeInteger(schema) || schema < minimum) {
       throw new ApiError(
         401,
         "Cần cập nhật ứng dụng trước khi đồng bộ dữ liệu mới. Dữ liệu đang chờ vẫn được giữ trên máy.",

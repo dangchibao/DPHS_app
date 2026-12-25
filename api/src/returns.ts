@@ -5,6 +5,7 @@ import {
   returnCredit,
   priceReplacements,
   settleReturn,
+  shareCredit,
   type ReplacementGroup,
   type ReturnedItem,
   type ReplacementVariant,
@@ -104,7 +105,7 @@ export async function validateReturns(
   }
   const original = await db
     .prepare(
-      "SELECT * FROM documents WHERE store_id=? AND id=? AND ((type='HD' AND kind='sale') OR (type='DT' AND kind IN ('return','exchange')))",
+      "SELECT * FROM documents WHERE store_id=? AND id=? AND ((type='HD' AND kind='sale') OR (type='MR' AND kind='tailoring') OR (type='DT' AND kind IN ('return','exchange')))",
     )
     .bind(actor.store_id, originalId)
     .first<Record<string, unknown>>();
@@ -123,8 +124,12 @@ export async function validateReturns(
     throw new ApiError(400, "Khách đổi/trả không khớp hóa đơn gốc.");
   if (metadata.original_code !== original.code)
     throw new ApiError(400, "Mã chứng từ gốc trong snapshot không khớp.");
-  if (isVoid && original.type !== "HD")
+  if (isVoid && original.type === "DT")
     throw new ApiError(400, "Chỉ hủy hóa đơn HD theo luồng này.");
+  // Đơn may chỉ hủy cả đơn. Cửa hàng có thể giữ lại một phần tiền cọc.
+  const tailoring = original.type === "MR";
+  if (tailoring && !isVoid)
+    throw new ApiError(400, "Đơn may chỉ hủy cả đơn, không trả từng món.");
   // Retry document bất biến vẫn qua kiểm tra toàn bộ nội dung/đủ dòng ở sync.ts.
   if (
     await db
@@ -133,15 +138,16 @@ export async function validateReturns(
       .first()
   )
     return new Set([id]);
-  if (
-    await db
-      .prepare(
-        "SELECT id FROM document_events WHERE store_id=? AND document_id=? AND type='CANCELLED'",
-      )
-      .bind(actor.store_id, originalId)
-      .first()
-  )
+  const closed = await db
+    .prepare(
+      "SELECT type FROM document_events WHERE store_id=? AND document_id=? AND type IN ('CANCELLED','TAILOR_DELIVERED')",
+    )
+    .bind(actor.store_id, originalId)
+    .all<{ type: string }>();
+  if (closed.results.some((e) => e.type === "CANCELLED"))
     throw new ApiError(409, "Chứng từ đã hủy.");
+  if (closed.results.length)
+    throw new ApiError(409, "Đơn may đã giao khách nên không hủy được.");
   const issued = Date.parse(text(doc.issued_at, "Ngày phiếu"));
   if (
     !Number.isFinite(issued) ||
@@ -194,6 +200,20 @@ export async function validateReturns(
         ),
     ),
   );
+  const lineNet = (source: Record<string, unknown>) =>
+    safe(
+      BigInt(Number(source.unit_price)) * BigInt(Number(source.quantity)) -
+        BigInt(Number(source.discount)),
+    );
+  const orderLines = sourceRows.flatMap((result) =>
+    (result.results as Record<string, unknown>[]).map((source) => ({
+      id: String(source.id),
+      net: lineNet(source),
+    })),
+  );
+  const shares = tailoring
+    ? shareCredit(orderLines, money(metadata.returned_value))
+    : null;
   let sourceIndex = 0;
   for (const r of returnRows) {
     if (!Number.isSafeInteger(r.quantity))
@@ -204,16 +224,14 @@ export async function validateReturns(
     const source = sourceRows[sourceIndex++]?.results?.[0] as
       Record<string, unknown> | undefined;
     if (!source) throw new ApiError(400, "Dòng hàng không thuộc chứng từ gốc.");
-    const lineNet = safe(
-      BigInt(Number(source.unit_price)) * BigInt(Number(source.quantity)) -
-        BigInt(Number(source.discount)),
-    );
-    const credit = returnCredit(
-      lineNet,
-      Number(source.quantity),
-      Number(source.returned),
-      Number(r.quantity),
-    );
+    const credit = shares
+      ? shares.get(lineId)!
+      : returnCredit(
+          lineNet(source),
+          Number(source.quantity),
+          Number(source.returned),
+          Number(r.quantity),
+        );
     if (r.base_returned !== source.returned || r.credit !== credit)
       throw new ApiError(
         409,
@@ -226,10 +244,12 @@ export async function validateReturns(
       credit,
     });
     returnedTotal += BigInt(credit);
-    inStock.set(
-      String(source.variant_id),
-      (inStock.get(String(source.variant_id)) ?? 0) + Number(r.quantity),
-    );
+    // Nhận đơn may không trừ kho hàng có sẵn nên hủy đơn cũng không cộng lại.
+    if (!tailoring)
+      inStock.set(
+        String(source.variant_id),
+        (inStock.get(String(source.variant_id)) ?? 0) + Number(r.quantity),
+      );
   }
   const returnedValue = safe(returnedTotal);
   const rawGroups = metadata.replacements;
@@ -331,6 +351,16 @@ export async function validateReturns(
   }))
     if (metadata[key] !== value)
       throw new ApiError(400, `Cân bằng phiếu đổi/trả không khớp: ${key}`);
+  if (
+    tailoring &&
+    (settlement.debt_offset !== (balanceRow?.balance ?? 0) ||
+      metadata.deposit_kept !==
+        orderLines.reduce((sum, line) => sum + line.net, 0) - returnedValue)
+  )
+    throw new ApiError(
+      400,
+      "Tiền cọc giữ lại hoặc phần nợ của đơn may không khớp.",
+    );
   if (
     doc.subtotal !== settlement.total ||
     doc.discount !== 0 ||

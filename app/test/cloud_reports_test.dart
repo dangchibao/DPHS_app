@@ -122,6 +122,24 @@ CloudApi fixtureApi({
                       'due_date': '2026-11-16',
                     },
                   ]
+                : kind == 'tailoring'
+                ? [
+                    for (final (id, status, cancelled) in [
+                      ('mr1', 2, 0),
+                      ('mr2', 1, 1),
+                      ('mr3', 3, null),
+                    ])
+                      {
+                        'store_id': 's1',
+                        'id': id,
+                        'code': id,
+                        'customer_name': 'Khách',
+                        'amount': '350000',
+                        'due_date': '2026-11-16',
+                        'status': status,
+                        'cancelled': cancelled,
+                      },
+                  ]
                 : <Object?>[],
             'next_cursor': null,
             'generated_at': '2026-11-17T00:00:00.000Z',
@@ -208,7 +226,7 @@ void main() {
           if (request.url.path == '/reports/refresh') {
             expect(request.url.queryParameters['since'], '41');
           }
-          expect(request.headers['X-Client-Schema'], '30');
+          expect(request.headers['X-Client-Schema'], '31');
         },
       );
       addTearDown(api.close);
@@ -230,6 +248,10 @@ void main() {
       );
       expect(report.storeLabel, 'Toàn hệ thống · 2 cửa hàng');
       expect(report.tables, contains('Công nợ hiện tại'));
+      expect(
+        [for (final row in report.tables['Đơn may riêng']!.rows) row[4]],
+        ['Xong', 'Đã hủy', 'Đã giao'],
+      );
     },
   );
   test(
