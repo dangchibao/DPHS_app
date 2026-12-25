@@ -57,9 +57,11 @@ List<String> _instructions(_Tab page, WebSession session) {
       if (can(Permission.sell))
         'Chọn Nhận đơn may. Nhập khách, mẫu, số đo và các yêu cầu riêng.',
       if (can(Permission.sell)) 'Đối chiếu phụ thu từng sản phẩm, ngày hẹn và tiền cọc trước khi xác nhận.',
+      if (can(Permission.sell)) 'Đơn vừa lưu mở sẵn. Chọn In phiếu may để khách giữ và để thợ xem số đo.',
       'Tìm đơn theo khách hoặc số phiếu. Xem ngày hẹn và tiến độ.',
       if (can(Permission.tailoring))
         'Mở đơn để cập nhật công đoạn sau khi thực hiện.',
+      if (can(Permission.voidInvoice)) 'Khi khách bỏ đơn chưa giao, mở đơn và chọn Hủy đơn. Nhập số tiền trả lại khách, phần còn lại cửa hàng giữ. Phần chưa thu được xóa khỏi công nợ.',
     ],
     _Tab.inventory =>
       can(Permission.stock)

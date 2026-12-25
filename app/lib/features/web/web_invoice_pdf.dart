@@ -4,9 +4,31 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import '../../core/format.dart';
+import '../tailoring/tailoring_rule.dart';
 import 'web_ops_widgets.dart';
 
 String _money(int v) => vnd(v);
+
+/// Số đo của đơn may, mỗi hàng hai cặp nhãn và giá trị cho vừa khổ A5.
+List<List<String>> tailorMeasurementRows(Object? measurements) {
+  final values = measurements is Map ? measurements : const {};
+  final cells = [
+    for (final MapEntry(key: field, value: label) in measurementLabels.entries)
+      if (values[field] case final int value)
+        [
+          label,
+          '${measurementText(value, field)} ${field == 'weight' ? 'kg' : 'cm'}',
+        ],
+  ];
+  return [
+    for (var i = 0; i < cells.length; i += 2)
+      [
+        ...cells[i],
+        ...(i + 1 < cells.length ? cells[i + 1] : const ['', '']),
+      ],
+  ];
+}
 
 String _when(Object? iso) => dayText(iso);
 
@@ -18,6 +40,11 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
   final ref = DocumentRef(doc['code']);
   final isReturn = doc['type'] == 'DT';
   final returned = rowsOf(data, 'returned_lines');
+  final tailorCancel = tailorCancelAmounts(meta);
+  final tailoring = switch (meta['tailoring']) {
+    final Map t when doc['type'] == 'MR' => t,
+    _ => null,
+  };
   final cancelled = rowsOf(data, 'events').any((e) => e['type'] == 'CANCELLED');
   final regular = pw.Font.ttf(
     await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),
@@ -36,7 +63,9 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
       .fold<int>(0, (n, p) => n + intOf(p['amount']));
   final title = switch ('${doc['type']}') {
     'DT' =>
-      meta['void_original'] == true
+      tailorCancel != null
+          ? 'PHIẾU HỦY ĐƠN MAY'
+          : meta['void_original'] == true
           ? 'PHIẾU HỦY HÓA ĐƠN'
           : 'PHIẾU ĐỔI / TRẢ HÀNG',
     'MR' => 'PHIẾU ĐẶT MAY',
@@ -115,6 +144,29 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
             'Khách: $customer${'${doc['customer_phone'] ?? ''}'.isEmpty ? '' : ' · ${doc['customer_phone']}'}',
           ),
         pw.Text('Nhân viên: ${doc['user_name'] ?? ''}'),
+        if (tailoring != null) ...[
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'Hẹn trả: ${formatDate(tailoring['due_date'])}',
+            style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 13),
+          ),
+          if (tailoring['option_labels'] case final List options
+              when options.isNotEmpty)
+            pw.Text('Yêu cầu: ${options.join(', ')}'),
+          if ('${tailoring['notes'] ?? ''}'.isNotEmpty)
+            pw.Text('Ghi chú: ${tailoring['notes']}'),
+          pw.SizedBox(height: 6),
+          pw.TableHelper.fromTextArray(
+            headerCount: 0,
+            data: tailorMeasurementRows(tailoring['measurements']),
+            cellStyle: const pw.TextStyle(fontSize: 9),
+            cellPadding: const pw.EdgeInsets.all(4),
+            cellAlignments: {
+              1: pw.Alignment.centerRight,
+              3: pw.Alignment.centerRight,
+            },
+          ),
+        ],
         pw.SizedBox(height: 10),
         for (final combo in (meta['combo_snapshots'] as List? ?? const []))
           pw.Text(
@@ -123,19 +175,23 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
           ),
         if (isReturn) ...[
           pw.Text(
-            'Hàng khách trả',
+            tailorCancel == null ? 'Hàng khách trả' : 'Đồ may đã hủy',
             style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
           ),
           if (returned.isEmpty) pw.Text('Chưa có chi tiết hàng trả.'),
           if (returned.isNotEmpty)
             pw.TableHelper.fromTextArray(
-              headers: ['Sản phẩm / size / màu', 'SL', 'Giá trị trả'],
+              headers: [
+                'Sản phẩm / size / màu',
+                'SL',
+                if (tailorCancel == null) 'Giá trị trả',
+              ],
               data: [
                 for (final l in returned)
                   [
                     '${l['name']} · ${l['size']} · ${l['color']}',
                     '${l['quantity']}',
-                    _money(intOf(l['credit'])),
+                    if (tailorCancel == null) _money(intOf(l['credit'])),
                   ],
               ],
               headerStyle: pw.TextStyle(
@@ -193,7 +249,10 @@ Future<Uint8List> buildWebInvoicePdf(Map<String, Object?> data) async {
             cellPadding: const pw.EdgeInsets.all(5),
           ),
         pw.SizedBox(height: 10),
-        if (isReturn) ...[
+        if (tailorCancel != null)
+          for (final (label, value) in tailorCancel)
+            pw.Text('$label: ${_money(value)}')
+        else if (isReturn) ...[
           pw.Text('Giá trị hàng trả: ${_money(intOf(meta['returned_value']))}'),
           if (lines.isNotEmpty)
             pw.Text(
@@ -251,11 +310,14 @@ Future<void> showWebInvoicePdf(
         height: 680,
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
               child: Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
                 children: [
                   Text(
                     DocumentRef(code).title,
@@ -264,25 +326,32 @@ Future<void> showWebInvoicePdf(
                       fontSize: 16,
                     ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () => Printing.layoutPdf(
-                      name: code,
-                      onLayout: (_) async => bytes,
-                    ),
-                    icon: const Icon(Icons.print_outlined),
-                    label: const Text('In'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: () =>
-                        Printing.sharePdf(bytes: bytes, filename: '$code.pdf'),
-                    icon: const Icon(Icons.save_alt),
-                    label: const Text('Lưu PDF'),
-                  ),
-                  IconButton(
-                    tooltip: 'Đóng',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => Printing.layoutPdf(
+                          name: code,
+                          onLayout: (_) async => bytes,
+                        ),
+                        icon: const Icon(Icons.print_outlined),
+                        label: const Text('In'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: () => Printing.sharePdf(
+                          bytes: bytes,
+                          filename: '$code.pdf',
+                        ),
+                        icon: const Icon(Icons.save_alt),
+                        label: const Text('Lưu PDF'),
+                      ),
+                      IconButton(
+                        tooltip: 'Đóng',
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
                   ),
                 ],
               ),

@@ -144,11 +144,7 @@ class _WebReturnsPageState extends State<WebReturnsPage>
                       DocumentRef(h['code']).summary,
                       DocumentRef(h['original_code']).summary,
                       '${h['customer_name'] ?? ''}',
-                      h['void_original'] == 1
-                          ? 'Hủy hóa đơn'
-                          : h['kind'] == 'exchange'
-                          ? 'Đổi hàng'
-                          : 'Trả hàng',
+                      returnKindLabel(h),
                       vnd(intOf(h['total'])),
                       '${h['reason'] ?? ''}',
                       dayText(h['issued_at']),

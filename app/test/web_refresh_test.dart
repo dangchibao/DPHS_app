@@ -81,7 +81,7 @@ const _stats = {
   'datasets': [
     {'key': 'customers', 'title': 'Khách hàng và công nợ'},
   ],
-  'schema_version': 30,
+  'schema_version': 31,
 };
 
 class _Hub extends WebDataHub {
@@ -114,7 +114,12 @@ void main() {
     addTearDown(api.close);
     await _show(
       t,
-      WebTailoringPage(api: api, canSell: true, canCollect: true),
+      WebTailoringPage(
+        api: api,
+        canSell: true,
+        canCollect: true,
+        canCancel: true,
+      ),
       width: 390,
     );
     await _tap(t, 'Nhận đơn may');
@@ -222,7 +227,12 @@ void main() {
       addTearDown(api.close);
       await _show(
         t,
-        WebTailoringPage(api: api, canSell: false, canCollect: true),
+        WebTailoringPage(
+          api: api,
+          canSell: false,
+          canCollect: true,
+          canCancel: true,
+        ),
         width: 390,
       );
       await _tap(t, 'MR-QA · An');

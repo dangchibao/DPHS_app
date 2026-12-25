@@ -1025,8 +1025,9 @@ class OperationRow extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          // Trên điện thoại dòng phải rộng hết khung, nếu không sẽ dồn vào giữa.
           child: compact
-              ? details
+              ? SizedBox(width: double.infinity, child: details)
               : Row(
                   children: [
                     Expanded(child: details),
@@ -1103,6 +1104,7 @@ enum WebOperation {
   hold('/web/reservations'),
   release('/web/reservations'),
   advance('/web/tailoring'),
+  cancelTailor('/web/tailoring'),
   tailor('/web/tailoring');
 
   const WebOperation(this.path);
@@ -1124,6 +1126,12 @@ enum WebOperation {
       return result['id'] == body['id'] &&
           result['document_id'] == body['document_id'] &&
           result['status'] == body['next_status'];
+    }
+    if (this == cancelTailor) {
+      return result['id'] == body['id'] &&
+          result['document_id'] == body['document_id'] &&
+          result['cancelled'] == true &&
+          result['refund'] == body['refund'];
     }
     final code = result['code'];
     if (this == product) {
@@ -1205,7 +1213,12 @@ class PendingSubmission {
           e.status != 408 &&
           e.status != 429 &&
           e.code != 'INVALID_RESPONSE') {
-        stale = e.code == 'STALE_EDIT' || e.code == 'STALE_VERSION';
+        stale = const {
+          'STALE_EDIT',
+          'STALE_VERSION',
+          'DOCUMENT_CHANGED',
+          'TAILORING_CHANGED',
+        }.contains(e.code);
         conflict = const {
           'RESERVATION_CONFLICT',
           'TAILORING_CONFLICT',
@@ -1226,6 +1239,11 @@ class PendingSubmission {
       return conflict
           ? 'Thông tin không khớp. Đóng và kiểm tra lại trạng thái phiếu.'
           : 'Chưa xác nhận được thay đổi. Giữ cửa sổ này và thử lại cùng nội dung khi có mạng.';
+    }
+    if (operation == WebOperation.cancelTailor) {
+      return conflict
+          ? 'Mã phiếu hủy đã dùng. Đóng và mở lại đơn may để kiểm tra.'
+          : 'Chưa xác nhận được việc hủy. Khoan trả tiền cho khách. Giữ cửa sổ này và thử lại khi có mạng.';
     }
     if (operation.catalog ||
         operation == WebOperation.product ||
@@ -1333,7 +1351,9 @@ class _OrderEventDialogState extends State<OrderEventDialog> {
     retryLabel: releasing ? 'Thử giải phóng lại' : 'Thử cập nhật lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy
+            ? null
+            : () => Navigator.pop(context, submission.closed),
         child: const Text('Quay lại'),
       ),
       FilledButton(
@@ -1404,30 +1424,42 @@ class OpsDialog extends StatelessWidget {
             ),
           ),
         ),
-        actions: !unconfirmed
-            ? actions
-            : [
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final close = await confirmAction(
-                            context,
-                            title: 'Đóng khi chưa có xác nhận?',
-                            message: 'Đóng sẽ mất khả năng thử lại cùng mã. Hãy đối chiếu chứng từ trước khi lập phiếu khác hoặc thu thêm tiền.',
-                            confirm: 'Vẫn đóng',
-                            danger: true,
-                          );
-                          if (close && context.mounted) Navigator.pop(context);
-                        },
-                  child: const Text('Đóng'),
-                ),
-                if (retry != null)
-                  FilledButton(
-                    onPressed: busy ? null : retry,
-                    child: Text(busy ? 'Đang xác nhận…' : retryLabel),
-                  ),
-              ],
+        // Nhiều nút không đủ một hàng trên điện thoại thì xuống dòng, luôn cách
+        // nhau để không bấm nhầm.
+        actions: [
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: !unconfirmed
+                ? actions
+                : [
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final close = await confirmAction(
+                                context,
+                                title: 'Đóng khi chưa có xác nhận?',
+                                message: 'Đóng sẽ mất khả năng thử lại cùng mã. Hãy đối chiếu chứng từ trước khi lập phiếu khác hoặc thu thêm tiền.',
+                                confirm: 'Vẫn đóng',
+                                danger: true,
+                              );
+                              if (close && context.mounted) {
+                                Navigator.pop(context);
+                              }
+                            },
+                      child: const Text('Đóng'),
+                    ),
+                    if (retry != null)
+                      FilledButton(
+                        onPressed: busy ? null : retry,
+                        child: Text(busy ? 'Đang xác nhận…' : retryLabel),
+                      ),
+                  ],
+          ),
+        ],
       ),
     ),
   );

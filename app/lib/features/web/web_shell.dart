@@ -286,6 +286,7 @@ class _WebWorkspaceState extends State<WebWorkspace>
             api: s.api,
             canSell: s.can(Permission.sell),
             canCollect: s.can(Permission.collect),
+            canCancel: s.can(Permission.voidInvoice),
           ),
         )
       else if (s.can(Permission.reports))

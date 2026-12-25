@@ -6,7 +6,9 @@ import '../../core/friendly_error.dart';
 import '../../core/sync/cloud_api.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
+import '../tailoring/tailoring_rule.dart' show measurementText;
 import 'web_debts_page.dart';
+import 'web_invoice_pdf.dart';
 import 'web_ops_widgets.dart';
 import 'web_result_list.dart';
 
@@ -34,16 +36,20 @@ DateTime _todayVN() {
   return DateTime(d.year, d.month, d.day);
 }
 
-/// Đặt may riêng: nhận đơn kèm tiền cọc, theo dõi may, thu nợ còn lại, giao khách.
+bool _isCancelled(Map<String, Object?> row) => intOf(row['cancelled']) == 1;
+
+/// Đặt may riêng: nhận đơn kèm tiền cọc, theo dõi may, thu nợ còn lại, giao
+/// khách hoặc hủy đơn.
 class WebTailoringPage extends StatefulWidget {
   const WebTailoringPage({
     super.key,
     required this.api,
     required this.canSell,
     required this.canCollect,
+    required this.canCancel,
   });
   final CloudApi api;
-  final bool canSell, canCollect;
+  final bool canSell, canCollect, canCancel;
   @override
   State<WebTailoringPage> createState() => _WebTailoringPageState();
 }
@@ -54,11 +60,13 @@ class _WebTailoringPageState extends State<WebTailoringPage>
   late final client = OpsClient(widget.api);
   @override
   String get endpoint => '/web/tailoring';
-  int? status;
+
+  /// '0'–'3' là bước may, 'cancelled' là đơn đã hủy.
+  String? status;
   bool lateOnly = false;
   @override
   Map<String, String> get filters => {
-    if (status != null) 'status': '$status',
+    'status': ?status,
     if (lateOnly) 'late': '1',
   };
 
@@ -70,24 +78,34 @@ class _WebTailoringPageState extends State<WebTailoringPage>
     );
     if (done != null && mounted) {
       final change = intOf(done["change"]);
-      toast(
-        context,
-        'Đã nhận đơn may ${DocumentRef(done['code']).number}. Đã thu ${vnd(intOf(done['paid']))}. ${change > 0 ? "Trả lại ${vnd(change)}" : "Còn thu ${vnd(intOf(done['debt']))}"}.',
+      // Mở luôn đơn vừa lưu để in phiếu cho khách giữ.
+      await show(
+        '${done['document_id']}',
+        notice:
+            'Đã nhận đơn may ${DocumentRef(done['code']).number}. Đã thu ${vnd(intOf(done['paid']))}. ${change > 0 ? "Trả lại ${vnd(change)}" : "Còn thu ${vnd(intOf(done['debt']))}"}.',
       );
-      await load();
+      if (mounted) await load();
     } else if (mounted) {
       await refreshPage();
     }
   }
 
   Future<void> detail(String id) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) =>
-          _TailorDetail(client: client, id: id, canCollect: widget.canCollect),
-    );
+    await show(id);
     if (mounted) await refreshPage();
   }
+
+  Future<void> show(String id, {String notice = ''}) => showDialog<void>(
+    context: context,
+    builder: (_) => _TailorDetail(
+      client: client,
+      id: id,
+      notice: notice,
+      canSell: widget.canSell,
+      canCollect: widget.canCollect,
+      canCancel: widget.canCancel,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -97,13 +115,15 @@ class _WebTailoringPageState extends State<WebTailoringPage>
         .toIso8601String()
         .substring(0, 10);
     bool late(Map<String, Object?> r) =>
+        !_isCancelled(r) &&
         intOf(r['status']) != 3 &&
         '${r['due_date'] ?? ''}'.isNotEmpty &&
         '${r['due_date']}'.compareTo(today) < 0;
     final shown = [
       for (final r in rows)
         if ((!lateOnly || late(r)) &&
-            (status == null || intOf(r['status']) == status))
+            (status == null ||
+                status == (_isCancelled(r) ? 'cancelled' : '${r['status']}')))
           r,
     ];
     return PageBody(
@@ -149,12 +169,15 @@ class _WebTailoringPageState extends State<WebTailoringPage>
                   load();
                 },
               ),
-              for (var i = 0; i < _steps.length; i++)
+              for (final (value, label) in [
+                for (var i = 0; i < _steps.length; i++) ('$i', _steps[i]),
+                ('cancelled', 'Đã hủy'),
+              ])
                 FilterChip(
-                  label: Text(_steps[i]),
-                  selected: status == i,
+                  label: Text(label),
+                  selected: status == value,
                   onSelected: (v) {
-                    status = v ? i : null;
+                    status = v ? value : null;
                     lateOnly = false;
                     load();
                   },
@@ -198,14 +221,17 @@ class _WebTailoringPageState extends State<WebTailoringPage>
                             'Còn ${vnd(intOf(shown[i]['debt']))}',
                             tone: Tone.warning,
                           ),
-                        StatusPill(
-                          _steps[intOf(shown[i]['status']).clamp(0, 3)],
-                          tone: intOf(shown[i]['status']) == 3
-                              ? Tone.success
-                              : intOf(shown[i]['status']) == 2
-                              ? Tone.info
-                              : Tone.neutral,
-                        ),
+                        if (_isCancelled(shown[i]))
+                          const StatusPill('Đã hủy', tone: Tone.neutral)
+                        else
+                          StatusPill(
+                            _steps[intOf(shown[i]['status']).clamp(0, 3)],
+                            tone: intOf(shown[i]['status']) == 3
+                                ? Tone.success
+                                : intOf(shown[i]['status']) == 2
+                                ? Tone.info
+                                : Tone.neutral,
+                          ),
                       ],
                     ),
                     onTap: () => detail('${shown[i]['id']}'),
@@ -223,11 +249,14 @@ class _TailorDetail extends StatefulWidget {
   const _TailorDetail({
     required this.client,
     required this.id,
+    required this.canSell,
     required this.canCollect,
+    required this.canCancel,
+    this.notice = '',
   });
   final OpsClient client;
-  final String id;
-  final bool canCollect;
+  final String id, notice;
+  final bool canSell, canCollect, canCancel;
   @override
   State<_TailorDetail> createState() => _TailorDetailState();
 }
@@ -235,6 +264,8 @@ class _TailorDetail extends StatefulWidget {
 class _TailorDetailState extends State<_TailorDetail> {
   Map<String, Object?>? data;
   String error = '';
+  late String notice = widget.notice;
+  bool printing = false;
 
   @override
   void initState() {
@@ -245,6 +276,8 @@ class _TailorDetailState extends State<_TailorDetail> {
   Future<void> load() async {
     if (!mounted) return;
     setState(() {
+      // Đơn vừa đổi thì số tiền trong lời báo lúc lưu không còn đúng.
+      if (data != null) notice = '';
       data = null;
       error = '';
     });
@@ -257,7 +290,8 @@ class _TailorDetailState extends State<_TailorDetail> {
       final tailoring = order['tailoring'];
       if (tailoring is! Map ||
           tailoring['measurements'] is! Map ||
-          tailoring['option_labels'] is! List) {
+          tailoring['option_labels'] is! List ||
+          d['cancellation'] is! Map?) {
         throw const FormatException();
       }
       if (mounted) setState(() => data = d);
@@ -293,9 +327,56 @@ class _TailorDetailState extends State<_TailorDetail> {
     if (mounted && ok != false) await load();
   }
 
+  Future<void> cancel(Map<String, Object?> order) async {
+    final done = await showDialog<Object>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _CancelTailorDialog(
+        client: widget.client,
+        order: order,
+        step: _steps[status],
+      ),
+    );
+    if (!mounted || done == false) return;
+    if (done is Map<String, Object?>) {
+      final refund = intOf(done['refund']), kept = intOf(done['kept']);
+      toast(
+        context,
+        'Đã hủy đơn may ${DocumentRef(order['code']).number}. '
+        '${refund > 0 ? 'Trả lại khách ${vnd(refund)}.' : 'Không trả lại tiền.'}'
+        '${kept > 0 ? ' Cửa hàng giữ ${vnd(kept)}.' : ''}',
+      );
+    }
+    await load();
+  }
+
+  Future<void> printSlip(String id) async {
+    if (printing) return;
+    setState(() {
+      printing = true;
+      error = '';
+    });
+    try {
+      final slip = await widget.client.get('/web/invoices', {'id': id});
+      final document = slip['document'];
+      if (document is! Map || document['id'] != id) {
+        throw const FormatException();
+      }
+      if (mounted) await showWebInvoicePdf(context, slip);
+    } catch (e) {
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => printing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = data;
+    // Tải chi tiết lỗi vẫn phải thấy đơn đã lưu, nếu không dễ nhập lại lần nữa.
+    final saved = notice.isEmpty
+        ? null
+        : InlineMessage(notice, tone: Tone.success);
     if (d == null) {
       return OpsDialog(
         title: 'Đơn may',
@@ -309,18 +390,30 @@ class _TailorDetailState extends State<_TailorDetail> {
             child: const Text('Đóng'),
           ),
         ],
-        child: const SizedBox(height: 60),
+        child: saved ?? const SizedBox(height: 60),
       );
     }
     final order = Map<String, Object?>.from(d['order'] as Map);
     final tailoring = Map<String, Object?>.from(order['tailoring'] as Map);
     final m = Map<String, Object?>.from(tailoring['measurements'] as Map);
     final current = status, debt = intOf(order['debt']);
+    final cancelled = switch (d['cancellation']) {
+      final Map c => Map<String, Object?>.from(c),
+      _ => null,
+    };
     return OpsDialog(
       title: DocumentRef(order['code']).title,
       width: 640,
       error: error,
       actions: [
+        if (widget.canSell)
+          OutlinedButton.icon(
+            onPressed: printing
+                ? null
+                : () => printSlip('${cancelled?['document_id'] ?? widget.id}'),
+            icon: const Icon(Icons.print_outlined, size: 18),
+            label: Text(cancelled == null ? 'In phiếu may' : 'In phiếu hủy'),
+          ),
         if (widget.canCollect && debt > 0)
           OutlinedButton(
             onPressed: () async {
@@ -335,7 +428,13 @@ class _TailorDetailState extends State<_TailorDetail> {
             },
             child: const Text('Thu tiền'),
           ),
-        if (current < 3)
+        if (widget.canCancel && cancelled == null && current < 3)
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger),
+            onPressed: () => cancel(order),
+            child: const Text('Hủy đơn'),
+          ),
+        if (cancelled == null && current < 3)
           FilledButton(
             onPressed: () => advance(current + 1),
             child: Text('Chuyển sang: ${_steps[current + 1]}'),
@@ -348,18 +447,47 @@ class _TailorDetailState extends State<_TailorDetail> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          ?saved,
           DocumentIdentity(DocumentRef(order['code'])),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (var i = 0; i < _steps.length; i++)
-                StatusPill(
-                  _steps[i],
-                  tone: i == current ? Tone.info : Tone.neutral,
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
+          if (cancelled != null) ...[
+            InlineMessage(
+              'Đơn may này đã hủy khi đang ở bước ${_steps[current]}.',
+              tone: Tone.warning,
+            ),
+            KeyValue(
+              'Hủy lúc',
+              '${dayText(cancelled['created_at'])} · ${cancelled['user_name'] ?? ''}',
+            ),
+            KeyValue('Lý do hủy', '${cancelled['reason']}'),
+            KeyValue(
+              'Trả lại khách',
+              '${vnd(intOf(cancelled['refund']))}'
+                  '${switch (cancelled['method']) {
+                    'bank' => ' · chuyển khoản',
+                    'cash' => ' · tiền mặt',
+                    _ => '',
+                  }}',
+              bold: true,
+            ),
+            if (intOf(cancelled['kept']) > 0)
+              KeyValue('Cửa hàng giữ lại', vnd(intOf(cancelled['kept']))),
+            if (intOf(cancelled['debt_cleared']) > 0)
+              KeyValue('Nợ đã xóa', vnd(intOf(cancelled['debt_cleared']))),
+            KeyValue('Phiếu hủy', DocumentRef(cancelled['code']).summary),
+            const Divider(height: 24),
+          ] else ...[
+            Wrap(
+              spacing: 8,
+              children: [
+                for (var i = 0; i < _steps.length; i++)
+                  StatusPill(
+                    _steps[i],
+                    tone: i == current ? Tone.info : Tone.neutral,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           KeyValue(
             'Khách hàng',
             '${order['customer_name']} · ${order['phone']}',
@@ -375,19 +503,19 @@ class _TailorDetailState extends State<_TailorDetail> {
             ),
           if ('${tailoring['notes'] ?? ''}'.isNotEmpty)
             KeyValue('Ghi chú', '${tailoring['notes']}'),
-          const Divider(),
+          const Divider(height: 24),
           Wrap(
             spacing: 16,
             runSpacing: 4,
             children: [
               for (final e in _measurements.entries)
                 Text(
-                  '${e.value.split(' (').first}: ${intOf(m[e.key]) / (e.key == 'weight' ? 1000 : 10)}'
+                  '${e.value.split(' (').first}: ${measurementText(intOf(m[e.key]), e.key)}'
                   '${e.key == 'weight' ? ' kg' : ' cm'}',
                 ),
             ],
           ),
-          const Divider(),
+          const Divider(height: 24),
           for (final l in rowsOf(d, 'lines'))
             KeyValue(
               '${l['name']} ${l['color']} × ${l['quantity']}',
@@ -400,9 +528,190 @@ class _TailorDetailState extends State<_TailorDetail> {
               vnd(intOf(p['amount'])),
             ),
           if (debt > 0) KeyValue('Còn phải thu', vnd(debt), bold: true),
-          const Divider(),
+          const Divider(height: 24),
           for (final e in rowsOf(d, 'events'))
-            KeyValue(dayText(e['created_at']), '${e['reason']}'),
+            if (e['type'] != 'CANCELLED')
+              KeyValue(dayText(e['created_at']), '${e['reason']}'),
+        ],
+      ),
+    );
+  }
+}
+
+/// Hủy đơn may: nhân viên nhập số tiền trả lại, phần còn lại cửa hàng giữ.
+/// Trả về kết quả của máy chủ, `false` khi không đổi gì, `null` khi cần tải lại.
+class _CancelTailorDialog extends StatefulWidget {
+  const _CancelTailorDialog({
+    required this.client,
+    required this.order,
+    required this.step,
+  });
+  final OpsClient client;
+  final Map<String, Object?> order;
+  final String step;
+  @override
+  State<_CancelTailorDialog> createState() => _CancelTailorDialogState();
+}
+
+class _CancelTailorDialogState extends State<_CancelTailorDialog> {
+  final amount = TextEditingController(), reason = TextEditingController();
+  final requestId = const Uuid().v7();
+  final submission = PendingSubmission(WebOperation.cancelTailor);
+  late final int debt = intOf(widget.order['debt']);
+  late final int paid = intOf(widget.order['total']) - debt;
+  String method = 'cash', error = '';
+  bool busy = false;
+
+  /// Khách chưa trả gì thì không có gì để hỏi. Ngược lại phải nhập rõ, kể cả 0.
+  int? get refund => paid == 0
+      ? 0
+      : amount.text.trim().isEmpty
+      ? null
+      : parseVnd(amount.text);
+
+  @override
+  void dispose() {
+    amount.dispose();
+    reason.dispose();
+    super.dispose();
+  }
+
+  void fill(int value) => setState(() {
+    amount.text = groupedVnd(value);
+    error = '';
+  });
+
+  Future<void> save() async {
+    if (busy) return;
+    final back = refund, why = reason.text.trim();
+    final problem = back == null
+        ? 'Nhập số tiền trả lại khách. Nhập 0 nếu không trả.'
+        : back > paid
+        ? 'Khách mới trả ${vnd(paid)}, không trả lại nhiều hơn số đó.'
+        : why.isEmpty
+        ? 'Nhập lý do hủy đơn.'
+        : '';
+    setState(() => error = problem);
+    if (problem.isNotEmpty) return;
+    setState(() => busy = true);
+    try {
+      final result = await submission.post(widget.client, {
+        'action': 'cancel',
+        'id': requestId,
+        'document_id': widget.order['id'],
+        'refund': back,
+        'method': method,
+        'reason': why,
+        'expected_paid': paid,
+      });
+      if (mounted) Navigator.pop(context, result);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = submission.message(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final back = refund;
+    final over = back != null && back > paid;
+    return OpsDialog(
+      title: 'Hủy đơn may ${DocumentRef(widget.order['code']).number}',
+      width: 480,
+      busy: busy,
+      error: error,
+      unconfirmed: submission.pending,
+      retry: submission.conflict ? null : save,
+      retryLabel: 'Thử hủy lại',
+      actions: [
+        TextButton(
+          onPressed: busy
+              ? null
+              : () => Navigator.pop(context, submission.closed),
+          child: const Text('Quay lại'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+          onPressed: busy || over || submission.stale ? null : save,
+          child: Text(
+            back == null || over
+                ? 'Hủy đơn'
+                : back > 0
+                ? 'Hủy và trả ${vnd(back)}'
+                : paid > 0
+                ? 'Hủy, không trả tiền'
+                : 'Hủy đơn',
+          ),
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          KeyValue('Khách hàng', '${widget.order['customer_name']}'),
+          KeyValue('Đang ở bước', widget.step),
+          KeyValue('Khách đã trả', vnd(paid), bold: true),
+          if (debt > 0) KeyValue('Nợ sẽ xóa', vnd(debt)),
+          if (paid > 0) ...[
+            const SizedBox(height: 12),
+            MoneyField(
+              controller: amount,
+              label: 'Số tiền trả lại khách',
+              onChanged: (_) => setState(() => error = ''),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ActionChip(
+                  label: Text('Trả hết ${vnd(paid)}'),
+                  onPressed: () => fill(paid),
+                ),
+                ActionChip(
+                  label: const Text('Không trả'),
+                  onPressed: () => fill(0),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (over)
+              InlineMessage(
+                'Khách mới trả ${vnd(paid)}, không trả lại nhiều hơn số đó.',
+                tone: Tone.danger,
+              )
+            else if (back != null)
+              KeyValue('Cửa hàng giữ lại', vnd(paid - back), bold: true),
+            if (back != null && back > 0 && !over) ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: method,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Trả lại bằng'),
+                items: const [
+                  DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
+                  DropdownMenuItem(value: 'bank', child: Text('Chuyển khoản')),
+                ],
+                onChanged: (v) => setState(() => method = v ?? 'cash'),
+              ),
+            ],
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: reason,
+            maxLength: 200,
+            decoration: const InputDecoration(
+              labelText: 'Lý do hủy',
+              hintText: 'Khách đổi ý, nhập nhầm...',
+            ),
+          ),
+          const Text(
+            'Hủy xong không mở lại được đơn này. Tồn kho giữ nguyên vì đơn may không trừ kho.',
+            style: TextStyle(color: AppColors.muted, fontSize: 13),
+          ),
         ],
       ),
     );
@@ -640,7 +949,7 @@ class _TailorDialogState extends State<_TailorDialog> {
                       ],
                     ),
                   ),
-                const Divider(),
+                const Divider(height: 24),
                 DropdownButtonFormField<String>(
                   initialValue: '${rule!['id']}',
                   decoration: const InputDecoration(labelText: 'Bảng phụ thu'),
@@ -731,6 +1040,7 @@ class _TailorDialogState extends State<_TailorDialog> {
                         },
                       ),
                     ),
+                    const SizedBox(width: 16),
                     Expanded(
                       child: TextField(
                         controller: notes,
@@ -742,7 +1052,7 @@ class _TailorDialogState extends State<_TailorDialog> {
                     ),
                   ],
                 ),
-                const Divider(),
+                const Divider(height: 24),
                 KeyValue('Tổng đơn may', vnd(total), bold: true),
                 const SizedBox(height: 8),
                 LayoutBuilder(

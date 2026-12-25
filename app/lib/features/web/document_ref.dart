@@ -75,7 +75,34 @@ Map<String, dynamic> documentMetadata(Map<String, Object?> doc) {
   return {};
 }
 
+/// Loại phiếu DT trong danh sách hóa đơn và lịch sử đổi trả.
+String returnKindLabel(Map<String, Object?> row) => switch (row) {
+  {'void_original': 1, 'original_type': 'MR'} => 'Hủy đơn may',
+  {'void_original': 1} => 'Hủy hóa đơn',
+  {'kind': 'exchange'} => 'Đổi hàng',
+  _ => 'Trả hàng',
+};
+
+/// Các dòng tiền của phiếu hủy đơn may, `null` nếu là loại phiếu khác. Phiếu này
+/// không nhận hàng về nên không in "giá trị hàng trả".
+List<(String, int)>? tailorCancelAmounts(Map<String, dynamic> meta) {
+  final kept = meta['deposit_kept'];
+  if (kept is! int) return null;
+  int of(String key) => switch (meta[key]) {
+    final int n => n,
+    _ => 0,
+  };
+  final paid = kept + of('refund'), debt = of('debt_offset');
+  return [
+    ('Giá trị đơn may', paid + debt),
+    ('Khách đã trả', paid),
+    if (debt > 0) ('Nợ đã xóa', debt),
+    ('Cửa hàng giữ lại', kept),
+  ];
+}
+
 String settlementLabel(Map<String, dynamic> meta) {
+  if (meta['deposit_kept'] is int) return 'Hoàn khách';
   if (meta['refund'] case num n when n > 0) return 'Hoàn khách';
   if (meta['cash_due'] case num n when n > 0) return 'Cần thu thêm';
   return 'Chênh lệch';

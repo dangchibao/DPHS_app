@@ -1082,7 +1082,12 @@ void main() {
       await t.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: WebTailoringPage(api: api, canSell: true, canCollect: true),
+            body: WebTailoringPage(
+              api: api,
+              canSell: true,
+              canCollect: true,
+              canCancel: true,
+            ),
           ),
         ),
       );
@@ -1130,7 +1135,12 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: WebTailoringPage(api: api, canSell: true, canCollect: true),
+          body: WebTailoringPage(
+            api: api,
+            canSell: true,
+            canCollect: true,
+            canCancel: true,
+          ),
         ),
       ),
     );
@@ -1156,6 +1166,37 @@ void main() {
           .onPressed,
       isNull,
     );
+  });
+
+  testWidgets('Dòng danh sách trên điện thoại canh trái và bấm được cả dòng', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 800);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    var taps = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              for (final name in ['Lan', 'Nguyễn Thị Hồng Nhung'])
+                OperationRow(
+                  title: Text(name),
+                  subtitle: const Text('0977000111'),
+                  trailing: const Text('0 đ'),
+                  onTap: () => taps++,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(t.getTopLeft(find.text('Lan')).dx, 16);
+    expect(t.getTopLeft(find.text('Nguyễn Thị Hồng Nhung')).dx, 16);
+    await t.tapAt(Offset(380, t.getCenter(find.text('Lan')).dy));
+    expect(taps, 1);
   });
 
   test('Số ngắn giữ loại, ngày, quầy và không làm mất mã cũ', () {

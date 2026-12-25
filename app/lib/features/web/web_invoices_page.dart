@@ -79,7 +79,11 @@ class _WebInvoicesPageState extends State<WebInvoicesPage>
         return StatusPill('Nợ ${vnd(debt)}', tone: Tone.warning);
       }
       return StatusPill(
-        intOf(r['total']) > 0 ? 'Đã thu thêm' : 'Không thu thêm',
+        r['original_type'] == 'MR'
+            ? 'Không hoàn tiền'
+            : intOf(r['total']) > 0
+            ? 'Đã thu thêm'
+            : 'Không thu thêm',
         tone: Tone.neutral,
       );
     }
@@ -167,12 +171,7 @@ class _WebInvoicesPageState extends State<WebInvoicesPage>
                       dayText(rows[i]['issued_at']),
                       if (DocumentRef(rows[i]['code']).recognized)
                         DocumentRef(rows[i]['code']).location,
-                      if (rows[i]['type'] == 'DT')
-                        rows[i]['void_original'] == 1
-                            ? 'Hủy hóa đơn'
-                            : rows[i]['kind'] == 'exchange'
-                            ? 'Đổi hàng'
-                            : 'Trả hàng',
+                      if (rows[i]['type'] == 'DT') returnKindLabel(rows[i]),
                     ].join(' · '),
                   ),
                   trailing: Wrap(
@@ -272,6 +271,7 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
     final ref = DocumentRef(doc['code']);
     final meta = documentMetadata(doc);
     final returned = rowsOf(d, 'returned_lines');
+    final tailorCancel = tailorCancelAmounts(meta);
     return OpsDialog(
       title: ref.title,
       width: 640,
@@ -354,15 +354,18 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
                 DocumentRef(meta['original_code']).summary,
               ),
             if (meta['reason'] != null) KeyValue('Lý do', '${meta['reason']}'),
-            const Text(
-              'Hàng khách trả',
-              style: TextStyle(fontWeight: FontWeight.bold),
+            Text(
+              tailorCancel == null ? 'Hàng khách trả' : 'Đồ may đã hủy',
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             for (final l in returned)
-              KeyValue(
-                '${l['name']} · ${l['size']}/${l['color']} × ${l['quantity']}',
-                vnd(intOf(l['credit'])),
-              ),
+              if (tailorCancel == null)
+                KeyValue(
+                  '${l['name']} · ${l['size']}/${l['color']} × ${l['quantity']}',
+                  vnd(intOf(l['credit'])),
+                )
+              else
+                KeyValue('${l['name']} · ${l['color']}', '× ${l['quantity']}'),
             if (returned.isEmpty) const Text('Chưa có chi tiết hàng trả.'),
             if (lines.isNotEmpty)
               const Text(
@@ -385,7 +388,10 @@ class _InvoiceDialogState extends State<_InvoiceDialog> {
               ),
             ),
           const Divider(),
-          if (isReturn) ...[
+          if (tailorCancel != null)
+            for (final (label, value) in tailorCancel)
+              KeyValue(label, vnd(value))
+          else if (isReturn) ...[
             KeyValue('Giá trị hàng trả', vnd(intOf(meta['returned_value']))),
             if (lines.isNotEmpty)
               KeyValue(

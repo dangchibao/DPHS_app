@@ -174,7 +174,7 @@ class DashboardPage extends StatelessWidget {
           (r) =>
               '${r[3]}'.isNotEmpty &&
               '${r[3]}'.compareTo(today) < 0 &&
-              r[4] != 'Đã giao',
+              !_closedTailoring.contains(r[4]),
         )
         .length;
     if (overdueTailoring > 0) {
@@ -720,6 +720,9 @@ Widget debtPage(WebDataHub hub, {bool alert = false}) => ReportListPage(
       : null,
 );
 
+/// Đơn may không còn phải làm: đã giao khách hoặc đã hủy.
+const _closedTailoring = {'Đã giao', 'Đã hủy'};
+
 Widget tailoringPage(WebDataHub hub, {bool alert = false}) => ReportListPage(
   initialFilter: alert ? 2 : 0,
   hub: hub,
@@ -733,15 +736,15 @@ Widget tailoringPage(WebDataHub hub, {bool alert = false}) => ReportListPage(
   emptyText: 'Chưa có đơn may riêng',
   filters: [
     (label: 'Tất cả', test: (r) => true),
-    (label: 'Chưa giao', test: (r) => r[4] != 'Đã giao'),
+    (label: 'Chưa giao', test: (r) => !_closedTailoring.contains(r[4])),
     (
       label: 'Quá hẹn',
       test: (r) =>
           '${r[3]}'.isNotEmpty &&
           '${r[3]}'.compareTo(hub.today) < 0 &&
-          r[4] != 'Đã giao',
+          !_closedTailoring.contains(r[4]),
     ),
-    for (final s in const ['Mới nhận', 'Đang may', 'Xong', 'Đã giao'])
+    for (final s in const ['Mới nhận', 'Đang may', 'Xong', 'Đã giao', 'Đã hủy'])
       (label: s, test: (r) => r[4] == s),
   ],
   summary: (rows) => [
