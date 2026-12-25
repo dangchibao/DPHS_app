@@ -617,6 +617,71 @@ it("Tìm công nợ trước giới hạn 200 khách, không dấu, đúng cửa
   }
 });
 
+it("Quét lấy đúng mã vạch trước SKU và không thay bằng hàng khác nếu đã ngừng bán", async () => {
+  const f = setup();
+  try {
+    f.sqlite.exec(`UPDATE product_variants SET barcode='QA-212' WHERE id='v1';
+   INSERT INTO product_variants(id,product_id,sku,barcode,size,color,unit,cost,price,updated_at)
+   VALUES('v2','p1','QA-212','QA-213','L','Trắng','cái',1,2,'2026-12-25'),
+    ('v3','p1','QA-2123',null,'XL','Trắng','cái',1,2,'2026-12-25');`);
+    for (const list of [webStock, webSellProducts]) {
+      const scan = async (term: string) =>
+        (
+          await json(
+            await list(
+              f.db,
+              f.a,
+              new URL(base + "?scan=1&search=" + encodeURIComponent(term)),
+            ),
+          )
+        ).rows;
+      expect(await scan("QA-212")).toMatchObject([{ id: "v1" }]);
+      expect(await scan("QA-2123")).toMatchObject([{ id: "v3" }]);
+      expect(await scan("QA-21")).toHaveLength(2);
+      expect(await scan("ao")).toHaveLength(3);
+      f.sqlite.exec("UPDATE product_variants SET active=0 WHERE id='v1'");
+      expect(await scan("QA-212")).toEqual([]);
+      f.sqlite.exec("UPDATE product_variants SET active=1 WHERE id='v1'");
+    }
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+it("Chọn khách phân trang theo nhóm năm người, ưu tiên trùng chính xác số điện thoại", async () => {
+  const f = setup();
+  try {
+    for (let i = 1; i <= 7; i++) {
+      f.sqlite
+        .prepare(
+          "INSERT INTO customers(id,store_id,name,phone,updated_at) VALUES(?,'s1',?,?,?)",
+        )
+        .run(
+          "c" + i,
+          i === 7 ? "Đặng Thị Xuân" : "Đặng An",
+          i === 7 ? "0900" : "0900" + i,
+          stamp,
+        );
+    }
+    const pick = async (params: string) =>
+      json(
+        await webCustomers(f.db, f.a, new URL(base + "?picker=1&" + params)),
+      );
+    const first = await pick("search=dang");
+    expect(first.rows).toHaveLength(5);
+    expect(first.has_more).toBe(true);
+    const next = await pick("search=dang&page=2");
+    expect(next.rows).toHaveLength(2);
+    expect(next.has_more).toBe(false);
+    expect(new Set([...first.rows, ...next.rows].map((r) => r.id)).size).toBe(
+      7,
+    );
+    expect((await pick("search=0900")).rows[0].id).toBe("c7");
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 it("Tìm tên dài, dấu tổ hợp và ký tự đặc biệt như văn bản trong kho và tại quầy", async () => {
   const f = setup();
   try {

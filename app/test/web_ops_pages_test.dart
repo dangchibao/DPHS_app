@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ngoc_thanh_pos/core/sync/cloud_api.dart';
 import 'package:ngoc_thanh_pos/features/web/web_customers_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_schools_page.dart';
+import 'package:ngoc_thanh_pos/features/web/web_labels_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_debts_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_invoices_page.dart';
 import 'package:ngoc_thanh_pos/features/web/web_ops_widgets.dart';
@@ -46,6 +47,169 @@ Future<void> _wide(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'Chọn khách ở trang sau, tra đúng số điện thoại và bỏ phản hồi cũ',
+    (t) async {
+      await _wide(t);
+      t.view.physicalSize = const Size(320, 750);
+      final old = Completer<Map<String, Object?>>();
+      var attempts = 0;
+      final api = _FakeApi((path, body) {
+        final q = Uri.parse(path).queryParameters;
+        expect(q['picker'], '1');
+        if (q['search'] == '0900' && ++attempts == 1) {
+          throw TimeoutException('QA');
+        }
+        if (q['page'] == '2') return old.future;
+        return {
+          'has_more': q['search'] == 'Đặng',
+          'rows': [
+            {
+              'id': 'k1',
+              'name': q['search'] == '0900' ? 'Khách đúng' : 'Đặng An',
+              'phone': q['search'] == '0900' ? '0900' : '0123',
+              'debt': 1000,
+            },
+          ],
+        };
+      });
+      addTearDown(api.close);
+      final choice = CustomerChoice();
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CustomerPicker(
+                client: OpsClient(api),
+                choice: choice,
+                onChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.enterText(find.byType(TextField).first, 'Đặng');
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Trang tiếp'));
+      await t.pump();
+      expect(Uri.parse(api.calls.last.$1).queryParameters['page'], '2');
+      await t.enterText(find.byType(TextField).last, '0900');
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      expect(find.text('Tra lại khách'), findsOneWidget);
+      await t.tap(find.text('Tra lại khách'));
+      await t.pumpAndSettle();
+      old.complete({
+        'rows': [
+          {'id': 'stale', 'name': 'Khách cũ'},
+        ],
+      });
+      await t.pumpAndSettle();
+      expect(find.text('Khách cũ'), findsNothing);
+      expect(find.text('Khách đúng'), findsOneWidget);
+      await t.tap(find.text('Chọn'));
+      await t.pumpAndSettle();
+      expect(choice.id, 'k1');
+      expect(choice.phone, '0900');
+      await t.tap(find.text('Đổi khách'));
+      await t.pumpAndSettle();
+      expect(choice.isEmpty, isTrue);
+      expect(find.byTooltip('Trang tiếp'), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets('Tem 320 px chọn hàng hết tồn, chặn mã trống và đổi mặt hàng', (
+    t,
+  ) async {
+    await _wide(t);
+    t.view.physicalSize = const Size(320, 850);
+    final api = _FakeApi(
+      (path, body) => {
+        'rows': [
+          {
+            'id': 'v1',
+            'name': 'Áo đồng phục học sinh trường tiểu học',
+            'color': 'Trắng',
+            'size': 'M',
+            'sku': 'SM',
+            'device_quantity': 0,
+            'price': 100000,
+          },
+        ],
+      },
+    );
+    addTearDown(api.close);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebLabelsPage(api: api)),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('size-v1')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Nhập mã vạch'), findsOneWidget);
+    await t.scrollUntilVisible(
+      find.text('Xem trước'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    expect(
+      t
+          .widget<FilledButton>(
+            find.ancestor(
+              of: find.text('Xem trước'),
+              matching: find.bySubtype<FilledButton>(),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+    await t.ensureVisible(find.text('Đổi mặt hàng'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Đổi mặt hàng'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('size-v1')), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+  testWidgets('Sửa khổ tem sau lỗi bỏ thông báo cũ và cho nhập lại', (t) async {
+    await _wide(t);
+    final api = _FakeApi(
+      (path, body) => {
+        'rows': [
+          {
+            'id': 'tem',
+            'name': 'Đồng phục',
+            'barcode': '01234',
+            'color': 'Trắng',
+            'size': 'M',
+            'sku': 'SM',
+            'price': 100000,
+          },
+        ],
+      },
+    );
+    addTearDown(api.close);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: WebLabelsPage(api: api)),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('size-tem')));
+    await t.pumpAndSettle();
+    final copies = find.widgetWithText(TextField, 'Số bản');
+    await t.enterText(copies, '0');
+    await t.tap(find.text('Xem trước'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('1–500 bản'), findsOneWidget);
+    await t.enterText(copies, '2');
+    await t.pumpAndSettle();
+    expect(find.textContaining('1–500 bản'), findsNothing);
+    expect(find.text('In'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
   testWidgets('Lọc học sinh theo lớp và bỏ lớp khi đổi trường', (t) async {
     await _wide(t);
     final api = _FakeApi(
@@ -287,6 +451,7 @@ void main() {
     await t.testTextInput.receiveAction(TextInputAction.done);
     await t.pumpAndSettle();
     expect(picked, ['0008']);
+    expect(Uri.parse(api.calls.last.$1).queryParameters['scan'], '1');
     expect(find.text('Không có sản phẩm phù hợp.'), findsNothing);
     expect(find.byKey(const ValueKey('size-0008')), findsOneWidget);
     expect(find.textContaining('nhiều kết quả'), findsNothing);

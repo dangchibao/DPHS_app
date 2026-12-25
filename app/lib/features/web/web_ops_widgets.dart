@@ -430,7 +430,10 @@ class _ProductPickerState extends State<ProductPicker> {
     scans = scans.then((_) async {
       if (!mounted) return;
       try {
-        final data = await widget.client.get(widget.path, {'search': code});
+        final data = await widget.client.get(widget.path, {
+          'search': code,
+          'scan': '1',
+        });
         if (!mounted) return;
         final found = sortByNameVi(rowsOf(data));
         final exact = found.where((row) => row['barcode'] == code).toList();
@@ -567,7 +570,9 @@ class _CustomerPickerState extends State<CustomerPicker> {
   late final phone = TextEditingController(text: widget.choice.phone);
   Timer? timer;
   List<Map<String, Object?>> found = [];
-  int customerTicket = 0;
+  int customerTicket = 0, page = 1;
+  bool more = false, loading = false, failed = false;
+  String keyword = '';
 
   @override
   void dispose() {
@@ -577,33 +582,51 @@ class _CustomerPickerState extends State<CustomerPicker> {
     super.dispose();
   }
 
-  void search() {
-    final mine = ++customerTicket;
-    found = [];
+  void search(String value, TextEditingController other) {
     timer?.cancel();
-    timer = Timer(const Duration(milliseconds: 350), () async {
-      final text = name.text.trim().isEmpty
-          ? phone.text.trim()
-          : name.text.trim();
-      if (text.length < 2 || widget.choice.id != null) {
-        if (mounted && mine == customerTicket) setState(() => found = []);
-        return;
-      }
-      try {
-        final data = await widget.client.get('/web/customers', {
-          'search': text,
-        });
-        if (mounted && mine == customerTicket) {
-          setState(() => found = rowsOf(data).take(5).toList());
-        }
-      } catch (_) {
-        if (mounted && mine == customerTicket) setState(() => found = []);
-      }
+    ++customerTicket;
+    setState(() {
+      keyword = value.trim().isEmpty ? other.text.trim() : value.trim();
+      found = [];
+      page = 1;
+      more = loading = failed = false;
     });
+    if (keyword.length < 2 || widget.choice.id != null) return;
+    timer = Timer(const Duration(milliseconds: 350), () => lookup(1));
+  }
+
+  Future<void> lookup(int target) async {
+    final mine = ++customerTicket;
+    setState(() {
+      page = target;
+      found = [];
+      more = failed = false;
+      loading = true;
+    });
+    try {
+      final data = await widget.client.get('/web/customers', {
+        'search': keyword,
+        'picker': '1',
+        if (target > 1) 'page': '$target',
+      });
+      if (mounted && mine == customerTicket) {
+        setState(() {
+          found = rowsOf(data);
+          more = data['has_more'] == true;
+        });
+      }
+    } catch (_) {
+      if (mounted && mine == customerTicket) setState(() => failed = true);
+    } finally {
+      if (mounted && mine == customerTicket) setState(() => loading = false);
+    }
   }
 
   void pick(Map<String, Object?> row) {
+    timer?.cancel();
     customerTicket++;
+    page = 1;
+    more = loading = failed = false;
     widget.choice
       ..id = row['id'] as String
       ..name = '${row['name']}'
@@ -674,7 +697,7 @@ class _CustomerPickerState extends State<CustomerPicker> {
           onChanged: (v) {
             c.name = v;
             widget.onChanged();
-            search();
+            search(v, phone);
           },
           decoration: InputDecoration(
             labelText: widget.required
@@ -690,13 +713,25 @@ class _CustomerPickerState extends State<CustomerPicker> {
           onChanged: (v) {
             c.phone = v;
             widget.onChanged();
-            search();
+            search(v, name);
           },
           decoration: const InputDecoration(
             labelText: 'Số điện thoại',
             prefixIcon: Icon(Icons.phone_outlined),
           ),
         ),
+        BusyBar(loading),
+        if (failed) ...[
+          const InlineMessage(
+            'Chưa tra được khách cũ. Kiểm tra lại để tránh tạo trùng.',
+            tone: Tone.warning,
+          ),
+          TextButton(
+            onPressed: () => lookup(page),
+            child: const Text('Tra lại khách'),
+          ),
+        ],
+        ResultPager(page: page, more: more, busy: loading, onPage: lookup),
         for (final row in found)
           ListTile(
             dense: true,

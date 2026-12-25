@@ -149,6 +149,14 @@ export function foldName(term: string) {
     .replaceAll("đ", "d");
 }
 
+// Đoạn dài nhất không đổi khi bỏ dấu giúp loại hàng không liên quan
+// trước bước tách từng chữ. Tên dùng dấu tổ hợp vẫn đi qua bước chuẩn hóa.
+export function nameHint(term: string) {
+  return foldName(term)
+    .split(/[aeiouyd]/)
+    .reduce((a, b) => (a.length >= b.length ? a : b), "");
+}
+
 const foldedLetter = Object.entries(viLetters)
   .map(
     ([base, group]) =>
@@ -161,10 +169,15 @@ const foldedLetter = Object.entries(viLetters)
 export function nameContains(
   column: "c.name" | "p.name" | "v.color" | "st.name",
   param: number,
+  hint?: number,
 ) {
+  const missing = hint
+    ? `WHEN instr(lower(${column}),?${hint})=0 AND ${column} NOT GLOB '*[\u0300-\u036f]*' THEN 0`
+    : "";
   return `(CASE
     WHEN instr(lower(${column}), ?${param}) THEN 1
     WHEN ${column} IS NULL OR length(${column})<length(?${param}) OR ${column} NOT GLOB '*[À-ỹ]*' THEN 0
+    ${missing}
     ELSE (WITH RECURSIVE chars(n,letter) AS (
       SELECT 1,substr(${column},1,1)
       UNION ALL SELECT n+1,substr(${column},n+1,1) FROM chars WHERE n<length(${column})
@@ -248,6 +261,22 @@ export async function reservedQuantity(
   return row?.n ?? 0;
 }
 
+// Chỉ Enter/quét mới chọn mã khớp hoàn toàn. Khi đang gõ, giữ mọi
+// kết quả tìm kiếm. Tra mã vạch trước SKU, kể cả mã đã ngừng bán.
+async function scannedVariant(db: D1Database, url: URL, search: string) {
+  if (!search || url.searchParams.get("scan") !== "1") return null;
+  const match = await db
+    .prepare(
+      `SELECT COALESCE(
+    (SELECT id FROM product_variants WHERE barcode=?1),
+    (SELECT id FROM product_variants WHERE sku=?1)
+  ) AS id`,
+    )
+    .bind(search)
+    .first<{ id: string | null }>();
+  return match?.id ?? null;
+}
+
 export async function webSellProducts(
   db: D1Database,
   webActor: Actor,
@@ -257,6 +286,7 @@ export async function webSellProducts(
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
   const search = limitedSearch(url);
+  const scanned = await scannedVariant(db, url, search);
   const rows = await db
     .prepare(
       `SELECT v.id,v.sku,v.barcode,v.size,v.color,v.unit,v.price,v.lww_key,p.id product_id,p.name,p.category,
@@ -267,8 +297,12 @@ export async function webSellProducts(
       LEFT JOIN stock_balances b ON b.store_id=?3 AND b.variant_id=v.id
       LEFT JOIN device_stock_allocations a ON a.store_id=?3 AND a.device_id=?4 AND a.variant_id=v.id
       WHERE v.active=1 AND p.active=1 AND (?6='' OR p.id=?6)
-      AND (?2='' OR v.barcode=?2 OR ${nameContains("p.name", 1)} OR instr(lower(v.sku),lower(?2))
-        OR instr(lower(v.size),lower(?2)) OR ${nameContains("v.color", 1)})
+      AND ${
+        scanned
+          ? "v.id=?8 AND (v.barcode=?2 OR v.sku=?2)"
+          : `(?2='' OR v.barcode=?2 OR ${nameContains("p.name", 1, 8)} OR instr(lower(v.sku),lower(?2))
+        OR instr(lower(v.size),lower(?2)) OR ${nameContains("v.color", 1, 8)})`
+      }
       ORDER BY (v.barcode=?2 AND ?2!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 61 OFFSET ?7`,
     )
     .bind(
@@ -279,6 +313,7 @@ export async function webSellProducts(
       new Date().toISOString(),
       url.searchParams.get("product_id") ?? "",
       pageOffset(url, 60),
+      scanned ?? nameHint(search),
     )
     .all<Record<string, unknown>>();
   return Response.json(resultPage(rows.results, 60));
@@ -1245,16 +1280,24 @@ export async function webCustomers(
     );
   }
   const search = limitedSearch(url);
+  const size = url.searchParams.get("picker") === "1" ? 5 : 100;
   const rows = await db
     .prepare(
       `SELECT c.id,c.name,c.phone,c.kind,
       COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
-      FROM customers c WHERE c.store_id=?1 AND (?2='' OR ${nameContains("c.name", 3)} OR instr(lower(c.phone),lower(?2)))
-      ORDER BY c.name,c.id LIMIT 101 OFFSET ?4`,
+      FROM customers c WHERE c.store_id=?1 AND (?2='' OR instr(lower(c.phone),lower(?2)) OR ${nameContains("c.name", 3, 5)})
+      ORDER BY (c.phone=?2 AND ?2!='') DESC,c.name,c.id LIMIT ?6 OFFSET ?4`,
     )
-    .bind(actor.store_id, search, foldName(search), pageOffset(url, 100))
+    .bind(
+      actor.store_id,
+      search,
+      foldName(search),
+      pageOffset(url, size),
+      nameHint(search),
+      size + 1,
+    )
     .all();
-  return Response.json(resultPage(rows.results, 100));
+  return Response.json(resultPage(rows.results, size));
 }
 
 // ------------------------------------------------------------------ kho
@@ -1370,6 +1413,7 @@ export async function webStock(
   }
   checkPermission(actor.role, "stock", actor.issued_role);
   const search = limitedSearch(url);
+  const scanned = await scannedVariant(db, url, search);
   const rows = await db
     .prepare(
       `SELECT v.id,v.sku,v.barcode,v.price,v.size,v.color,v.unit,p.id product_id,p.name,COALESCE(b.quantity,0) store_quantity,COALESCE(a.quantity,0) device_quantity,
@@ -1382,8 +1426,12 @@ export async function webStock(
       LEFT JOIN device_stock_allocations a ON a.store_id=?1 AND a.device_id=?3 AND a.variant_id=v.id
       LEFT JOIN store_variant_settings s ON s.store_id=?1 AND s.variant_id=v.id
       WHERE v.active=1 AND p.active=1
-        AND (?5='' OR v.barcode=?5 OR ${nameContains("p.name", 2)} OR instr(lower(v.sku),lower(?5))
-          OR instr(lower(v.size),lower(?5)) OR ${nameContains("v.color", 2)})
+        AND ${
+          scanned
+            ? "v.id=?8 AND (v.barcode=?5 OR v.sku=?5)"
+            : `(?5='' OR v.barcode=?5 OR ${nameContains("p.name", 2, 8)} OR instr(lower(v.sku),lower(?5))
+          OR instr(lower(v.size),lower(?5)) OR ${nameContains("v.color", 2, 8)})`
+        }
         AND (?6=0 OR COALESCE(b.quantity,0)<=COALESCE(s.low_stock_threshold,5))
       ORDER BY (v.barcode=?5 AND ?5!='') DESC,p.name,${sizeOrder},v.color,v.id LIMIT 101 OFFSET ?7`,
     )
@@ -1395,6 +1443,7 @@ export async function webStock(
       search,
       url.searchParams.get("low") === "1" ? 1 : 0,
       pageOffset(url, 100),
+      scanned ?? nameHint(search),
     )
     .all();
   return Response.json(resultPage(rows.results, 100));
@@ -1531,7 +1580,7 @@ export async function webDebts(
     .prepare(
       `SELECT c.id,c.name,c.phone,SUM(r.amount) debt,MIN(NULLIF(r.due_date,'')) due_date
       FROM receivable_report_balances r JOIN customers c ON c.store_id=r.store_id AND c.id=r.customer_id
-      WHERE r.store_id=?1 AND r.amount>0 AND (?2='' OR ${nameContains("c.name", 3)} OR instr(lower(c.phone),lower(?2)))
+      WHERE r.store_id=?1 AND r.amount>0 AND (?2='' OR instr(lower(c.phone),lower(?2)) OR ${nameContains("c.name", 3, 6)})
       GROUP BY c.id HAVING (?4='' OR MIN(NULLIF(r.due_date,'')) < ?4)
       ORDER BY debt DESC,c.id LIMIT 201 OFFSET ?5`,
     )
@@ -1541,6 +1590,7 @@ export async function webDebts(
       foldName(search),
       late ? today : "",
       pageOffset(url, 200),
+      nameHint(search),
     )
     .all();
   return Response.json(resultPage(rows.results, 200));

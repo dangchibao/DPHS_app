@@ -71,6 +71,8 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
   @override
   Widget build(BuildContext context) {
     final item = selected;
+    // Bản xem trước và lệnh in phải dùng đúng PDF lúc người bán bấm nút.
+    final preview = bytes;
     final noBarcode = item != null && '${item['barcode'] ?? ''}'.trim().isEmpty;
     return PageBody(
       children: [
@@ -108,6 +110,7 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
                         : () => setState(() {
                             selected = null;
                             bytes = null;
+                            error = '';
                           }),
                     child: const Text('Đổi mặt hàng'),
                   ),
@@ -138,9 +141,12 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
                   child: TextField(
                     controller: e.$1,
                     enabled: !busy,
-                    onChanged: (_) => setState(() => bytes = null),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+                    onChanged: (_) => setState(() {
+                      bytes = null;
+                      error = '';
+                    }),
+                    keyboardType: TextInputType.numberWithOptions(
+                      decimal: e.$1 != copies,
                     ),
                     decoration: InputDecoration(labelText: e.$2),
                   ),
@@ -150,18 +156,18 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
                 icon: const Icon(Icons.preview_outlined),
                 label: Text(busy ? 'Đang tạo…' : 'Xem trước'),
               ),
-              if (bytes != null) ...[
+              if (preview != null) ...[
                 OutlinedButton.icon(
                   onPressed: () => Printing.layoutPdf(
                     name: 'tem-ma-vach',
-                    onLayout: (_) async => bytes!,
+                    onLayout: (_) async => preview,
                   ),
                   icon: const Icon(Icons.print_outlined),
                   label: const Text('In'),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => Printing.sharePdf(
-                    bytes: bytes!,
+                    bytes: preview,
                     filename: 'tem-ma-vach.pdf',
                   ),
                   icon: const Icon(Icons.save_alt),
@@ -173,7 +179,7 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
         ),
         if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
         const SizedBox(height: Gap.md),
-        if (bytes == null)
+        if (preview == null)
           const EmptyState(
             icon: Icons.qr_code_2_outlined,
             title: 'Chưa có bản xem trước',
@@ -183,7 +189,7 @@ class _WebLabelsPageState extends State<WebLabelsPage> {
           SizedBox(
             height: 420,
             child: PdfPreview(
-              build: (_) => bytes!,
+              build: (_) => preview,
               allowPrinting: false,
               allowSharing: false,
               canChangePageFormat: false,
