@@ -623,24 +623,14 @@ class _TailorDialogState extends State<_TailorDialog> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          onPressed: (quantities['${l['id']}'] ?? 1) > 1
-                              ? () => setState(
-                                  () => quantities['${l['id']}'] =
-                                      quantities['${l['id']}']! - 1,
-                                )
-                              : null,
-                          icon: const Icon(Icons.remove_circle_outline),
-                        ),
-                        Text('${quantities['${l['id']}'] ?? 1}'),
-                        IconButton(
-                          onPressed: () => setState(
-                            () => quantities['${l['id']}'] =
-                                (quantities['${l['id']}'] ?? 1) + 1,
-                          ),
-                          icon: const Icon(Icons.add_circle_outline),
+                        QuantityStepper(
+                          name: '${l['name']} · ${l['size']}/${l['color']}',
+                          value: quantities['${l['id']}'] ?? 1,
+                          onChanged: (v) =>
+                              setState(() => quantities['${l['id']}'] = v),
                         ),
                         IconButton(
+                          tooltip: 'Bỏ dòng',
                           onPressed: () => setState(() {
                             lines.remove(l);
                             quantities.remove('${l['id']}');

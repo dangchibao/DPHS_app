@@ -8,7 +8,8 @@ Hoàn thiện **Web PWA** cho cửa hàng đồng phục: bán hàng nhiều qu�
 ## 2. Đang làm dở
 **Đang làm (25/12, Claude Code, LEVEL 3): Web 0.7.7.** Sửa lỗi sau 0.7.6 và thêm tính năng còn thiếu. Người dùng cho làm thẳng và đẩy `main`, không triển khai Cloudflare.
 - API xong, 238/238 đạt: so phiên bản khi hai quầy cùng sửa, tự thử lại khi trùng số phiếu hoặc nhật ký, nhận lại khách cũ theo tên và số điện thoại, `GET /web/shift`, `GET /web/stock?history=`, lưu tới 15 size một lần.
-- Bước đang dừng: giao diện `app/lib/features/web`. Biểu mẫu chưa gửi `base_lww`/`customer_lww`/`base`; chưa có trang Tiền trong ca, thẻ kho, kiểm kê, thêm nhiều size, gõ số lượng.
+- Giao diện xong: biểu mẫu gửi phiên bản lúc mở, trang Sản phẩm thêm nhiều size và lùi trang, gõ thẳng số lượng, nhắc thiếu tên khách, thử lại khi tải lỗi, máy chủ bận không đóng phiên ngay.
+- Bước đang dừng: `app/lib/features/web`, còn trang Tiền trong ca, thẻ kho, kiểm kê. Sau đó nâng 0.7.7+14, dựng bản QA ở cổng 8080, viết trang phase.
 Đã kiểm và cài [Web 0.7.6+13](docs/phases/web-operations-20261225.md) (LEVEL 3) trên máy, nhánh main. Mở Mo-Web-DPHS.cmd. Chỉ dùng dữ liệu QA, không triển khai Cloudflare.
 - Giải phóng và chuyển bước may giữ nguyên mã khi mất mạng. Kho so mã, đổi trả đối chiếu 8 số tiền. Tải lại đúng trang, ẩn chi tiết sai mã và phiếu chuyển cũ khi lỗi. Kiểm thử ghi trên bản sao D1 riêng của hai cửa hàng.
 - [Web 0.7.5](docs/phases/web-management-20261225.md) sửa lương, trường lớp, bảng giá, size, combo và phụ thu. Xuất Excel báo rõ dữ liệu chưa đủ. Không tải tệp khi đã rời trang.

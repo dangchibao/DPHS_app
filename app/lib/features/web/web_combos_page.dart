@@ -79,10 +79,9 @@ class _WebCombosPageState extends State<WebCombosPage> {
       builder: (_) =>
           _ComboEditor(client: client, products: products, row: row),
     );
-    if (saved == true && mounted) {
-      toast(context, 'Đã lưu combo.');
-      load();
-    }
+    if (saved == false || !mounted) return;
+    if (saved == true) toast(context, 'Đã lưu combo.');
+    load();
   }
 
   @override
@@ -204,6 +203,7 @@ class _ComboEditorState extends State<_ComboEditor> {
         'id': requestId,
         'combo_id': comboId,
         'update': widget.row != null,
+        'base_lww': widget.row?['lww_key'],
         'name': name.text.trim(),
         'price': parseVnd(price.text),
         'active': active,
@@ -234,7 +234,7 @@ class _ComboEditorState extends State<_ComboEditor> {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(
@@ -277,7 +277,7 @@ class _ComboEditorState extends State<_ComboEditor> {
                         DropdownMenuItem(
                           value: '${pr['id']}',
                           child: Text(
-                            '${pr['name']}',
+                            '${pr['name']}${pr['active'] == 0 ? ' (ngừng bán)' : ''}',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),

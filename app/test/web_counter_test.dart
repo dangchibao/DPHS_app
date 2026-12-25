@@ -43,6 +43,7 @@ class CounterApi extends CloudApi {
   bool hasReservation = false;
   bool slow = false, retry = false, promo = false, changed = false;
   int quotes = 0;
+  bool rulesDown = false;
   @override
   Future<RowData> send(
     String path, {
@@ -51,6 +52,12 @@ class CounterApi extends CloudApi {
     String? tokenOverride,
   }) async {
     final uri = Uri.parse(path);
+    if (rulesDown &&
+        const {'/web/rules', '/web/schools', '/web/combos'}.contains(path)) {
+      throw path == '/web/schools'
+          ? const CloudError(403, 'FORBIDDEN', 'Không có quyền')
+          : TimeoutException('QA');
+    }
     if (uri.path == '/web/reservations' && hasReservation) {
       final doc = {
         'state': 'active',
@@ -520,6 +527,88 @@ void main() {
       expect(api.orders, isEmpty);
     });
   }
+
+  testWidgets('Gõ thẳng số lượng trong giỏ, không vượt số còn tại quầy', (
+    t,
+  ) async {
+    final api = CounterApi();
+    await mount(t, WebPosPage(api: api), width: 320, height: 700);
+    await t.tap(find.byKey(const ValueKey('size-A')));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Xem giỏ'));
+    await t.pumpAndSettle();
+    Future<void> type(String value) async {
+      await t.tap(find.byTooltip('Bấm để nhập số lượng'));
+      await t.pumpAndSettle();
+      final input = find.widgetWithText(TextField, 'Nhập số lượng');
+      expect(t.widget<TextField>(input).controller!.selection.start, 0);
+      await t.enterText(input, value);
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+    }
+
+    await type('25');
+    expect(find.text('Giỏ hàng (25)'), findsOneWidget);
+    expect(find.textContaining('Thanh toán 2.500.000'), findsOneWidget);
+    await type('31');
+    expect(find.text('Nhập số từ 0 đến 30.'), findsOneWidget);
+    await t.tap(find.text('Quay lại').last);
+    await t.pumpAndSettle();
+    expect(find.text('Giỏ hàng (25)'), findsOneWidget);
+    await type('0');
+    expect(find.text('Giỏ hàng (0)'), findsOneWidget);
+    await t.tap(find.byTooltip('Hoàn tác thay đổi hàng'));
+    await t.pumpAndSettle();
+    expect(find.text('Giỏ hàng (25)'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Có số điện thoại nhưng thiếu tên khách thì nhắc trước khi thu', (
+    t,
+  ) async {
+    final api = CounterApi();
+    await mount(t, WebPosPage(api: api));
+    await scan(t, 'A');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Thêm khách hàng'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Số điện thoại'), '0901');
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Thanh toán 100.000'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('chưa có tên khách'), findsOneWidget);
+    expect(api.orders, isEmpty);
+    await t.enterText(
+      find.widgetWithText(TextField, 'Tên khách hàng (tùy chọn)'),
+      'An',
+    );
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Thanh toán 100.000'));
+    await t.pumpAndSettle();
+    expect(api.orders.single['customer_name'], 'An');
+    expect(api.orders.single['phone'], '0901');
+  });
+
+  testWidgets('Chưa tải được ưu đãi thì báo rõ và cho tải lại', (t) async {
+    final api = CounterApi()..rulesDown = true;
+    await mount(t, WebPosPage(api: api));
+    // Trường học bị từ chối quyền nên không nhắc thử lại.
+    expect(
+      find.text('Chưa tải được ưu đãi, combo. Vẫn bán được theo giá niêm yết.'),
+      findsOneWidget,
+    );
+    api
+      ..rulesDown = false
+      ..promo = true;
+    await t.tap(find.text('Tải lại'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Chưa tải được'), findsNothing);
+    await t.tap(find.text('Ưu đãi'));
+    await t.pumpAndSettle();
+    expect(find.text('Khuyến mãi'), findsOneWidget);
+  });
 
   testWidgets('Bấm hai lần chỉ thu một lần, giỏ mới không mang tiền thừa', (
     t,

@@ -183,7 +183,7 @@ class _CollectDialogState extends State<_CollectDialog> {
   List<Map<String, Object?>> docs = [];
   String? selected;
   String method = 'cash', error = '';
-  bool busy = true;
+  bool busy = true, failed = false;
   final amount = TextEditingController();
   Map<String, Object?>? pending;
   bool conflict = false;
@@ -202,7 +202,11 @@ class _CollectDialogState extends State<_CollectDialog> {
   }
 
   Future<void> load() async {
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      failed = false;
+      error = '';
+    });
     try {
       final data = await widget.client.get('/web/debts', {
         'customer_id': widget.customerId,
@@ -218,6 +222,7 @@ class _CollectDialogState extends State<_CollectDialog> {
           : groupedVnd(intOf(docs.first['outstanding']));
     } catch (e) {
       error = friendlyError(e);
+      failed = true;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -303,6 +308,11 @@ class _CollectDialogState extends State<_CollectDialog> {
           onPressed: busy ? null : () => Navigator.pop(context),
           child: const Text('Đóng'),
         ),
+        if (failed)
+          FilledButton(
+            onPressed: busy ? null : load,
+            child: const Text('Thử lại'),
+          ),
         if (done.isEmpty && !conflict && current != null)
           FilledButton(
             onPressed: busy || value <= 0 || over ? null : collect,

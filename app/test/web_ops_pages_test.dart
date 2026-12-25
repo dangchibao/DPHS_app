@@ -1381,6 +1381,42 @@ void main() {
     },
   );
 
+  testWidgets('Thu nợ tải lỗi thì thử lại được ngay trong hộp thoại', (
+    t,
+  ) async {
+    await _wide(t);
+    var tries = 0;
+    final api = _FakeApi((path, body) {
+      if (++tries == 1) throw TimeoutException('QA');
+      return {
+        'rows': [
+          {'id': 'd1', 'code': 'HD-QA', 'total': 5000, 'outstanding': 5000},
+        ],
+      };
+    });
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showCollectDialog(context, OpsClient(api), 'c1', 'Khách QA'),
+              child: const Text('Mở'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('Mở'));
+    await t.pumpAndSettle();
+    expect(find.text('Thu tiền'), findsNothing);
+    await t.tap(find.text('Thử lại'));
+    await t.pumpAndSettle();
+    expect(find.text('Thử lại'), findsNothing);
+    expect(find.text('Thu tiền'), findsOneWidget);
+    expect(tries, 2);
+  });
+
   testWidgets('Tìm nợ toàn cửa hàng và bỏ qua phản hồi đến muộn', (t) async {
     await _wide(t);
     final slow = Completer<Map<String, Object?>>();

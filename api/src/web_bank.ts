@@ -53,7 +53,12 @@ export async function webBank(
           "IDEMPOTENCY_CONFLICT",
         );
       }
-      return Response.json({ ok: true, id: requestId, repeated: true });
+      return Response.json({
+        ok: true,
+        id: requestId,
+        lww_key: saved.lww_key,
+        repeated: true,
+      });
     }
     if (await processed(db, actor, requestId)) return replay();
     const existing = await db
@@ -64,6 +69,7 @@ export async function webBank(
     const now = new Date(
       Math.max(Date.now(), Number.isFinite(before) ? before + 1 : 0),
     ).toISOString();
+    const version = `${now}|${actor.device_id}|${fingerprint}`;
     const records: SyncRecord[] = [
       {
         table: "bank_accounts",
@@ -74,7 +80,7 @@ export async function webBank(
           user_id: actor.user_id,
           config_json: JSON.stringify(config),
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${fingerprint}`,
+          lww_key: version,
         },
       },
     ];
@@ -83,7 +89,10 @@ export async function webBank(
       "base_lww" in body ? { bank_accounts: body.base_lww } : undefined;
     if (!(await submit(db, actor, requestId, records, base, reason)))
       return replay();
-    return Response.json({ ok: true, id: requestId }, { status: 201 });
+    return Response.json(
+      { ok: true, id: requestId, lww_key: version },
+      { status: 201 },
+    );
   }
   const viewing: Permission[] = ["sell", "configure"];
   const allowed = viewing.some(

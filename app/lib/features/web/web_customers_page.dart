@@ -34,13 +34,12 @@ class _WebCustomersPageState extends State<WebCustomersPage>
       barrierDismissible: false,
       builder: (_) => _CustomerEditor(client: client, row: row),
     );
-    if (saved == true && mounted) {
-      toast(context, 'Đã lưu khách hàng.');
-      if (row == null) {
-        await load();
-      } else {
-        await refreshPage();
-      }
+    if (saved == false || !mounted) return;
+    if (saved == true) toast(context, 'Đã lưu khách hàng.');
+    if (row == null) {
+      await load();
+    } else {
+      await refreshPage();
     }
   }
 
@@ -180,6 +179,7 @@ class _CustomerEditorState extends State<_CustomerEditor> {
       await pending.post(widget.client, {
         'request_id': requestId,
         if (widget.row != null) 'id': widget.row!['id'],
+        'base_lww': widget.row?['lww_key'],
         'name': name.text.trim(),
         'phone': phone.text.trim(),
       });
@@ -205,7 +205,7 @@ class _CustomerEditorState extends State<_CustomerEditor> {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: saving ? null : () => Navigator.pop(context, false),
+        onPressed: saving ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(

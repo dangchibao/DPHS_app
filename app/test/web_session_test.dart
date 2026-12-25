@@ -113,6 +113,37 @@ void main() {
       api.close();
     }
   });
+  test('Máy chủ bận hoặc chạm hạn mức không đóng phiên ngay, bị từ chối quyền thì đóng', () async {
+    final now = DateTime.utc(2026, 11, 17);
+    for (final (status, body, closes) in [
+      (503, '{"error":"Hạn mức","code":"CLOUD_LIMIT"}', false),
+      (429, '{"error":"Bận","code":"BUSY"}', false),
+      (200, '<html>', false),
+      (403, '{"error":"Sai phạm vi","code":"TOKEN_SCOPE"}', true),
+    ]) {
+      final api = CloudApi(
+        'https://fixture.test',
+        client: MockClient(
+          (_) async => http.Response(
+            body,
+            status,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+        ),
+      )..token = 'fixture-token';
+      final session = WebSession(api, clock: () => now)..accept(response(now));
+      await session.verify();
+      expect(session.active, !closes, reason: '$status lần 1');
+      if (!closes) {
+        await session.verify();
+        expect(session.active, isTrue, reason: '$status lần 2');
+        await session.verify();
+        expect(session.active, isFalse, reason: '$status lần 3');
+      }
+      session.dispose();
+      api.close();
+    }
+  });
   test('Đăng xuất Web xóa dữ liệu ngay cả khi server không trả lời', () async {
     final api = CloudApi(
       'https://fixture.test',

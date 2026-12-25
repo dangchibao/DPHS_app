@@ -74,14 +74,14 @@ void main() {
           expect(variant['price'], 1250000);
           expect(variant['cost'], 850000);
           expect((sent!['records'] as List)[2]['row']['threshold'], 5);
-          expect(find.text('Đang lưu…'), findsOneWidget);
+          expect(find.text('Đang xác nhận…'), findsOneWidget);
           if (back) {
             await tester.binding.handlePopRoute();
           } else {
             await tester.tapAt(const Offset(5, 5));
           }
           await tester.pump(const Duration(milliseconds: 500));
-          expect(find.text('Đang lưu…'), findsOneWidget);
+          expect(find.text('Đang xác nhận…'), findsOneWidget);
           expect(posts, 1);
           reply.complete(
             http.Response(
@@ -376,7 +376,9 @@ void main() {
       await tester.tap(find.text('Lưu sản phẩm'));
       await tester.pumpAndSettle();
       expect(posts.length, 1);
-      await tester.tap(find.text('Lưu sản phẩm'));
+      // Chưa rõ máy chủ đã ghi chưa: khóa biểu mẫu, chỉ gửi lại đúng nội dung.
+      expect(find.text('Lưu sản phẩm'), findsNothing);
+      await tester.tap(find.text('Thử lưu lại'));
       await tester.pumpAndSettle();
       expect(posts.length, 2);
       expect(posts[0], posts[1]);
@@ -389,4 +391,196 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  Map<String, Object?> stored(String size, {String lww = 'v-key'}) => {
+    'id': 'id-$size',
+    'product_id': 'p1',
+    'name': 'Áo sơ mi',
+    'category': 'Áo sơ mi',
+    'gender': 'Unisex',
+    'school_level': 'Tiểu học',
+    'school_year': '2026–2027',
+    'size': size,
+    'color': 'Trắng',
+    'unit': 'cái',
+    'sku': 'AO-$size',
+    'barcode': null,
+    'price': 150000,
+    'cost': 90000,
+    'quantity': 3,
+    'low_stock_threshold': 5,
+    'active': 1,
+    'product_active': 1,
+    'version': 4,
+    'product_version': 2,
+    // Quầy khác vừa lưu bằng máy có đồng hồ nhanh hơn máy này.
+    'updated_at': '2099-01-01T00:00:00.000Z',
+    'lww_key': '2099-01-01T00:00:00.000Z|web|$lww',
+    'product_lww_key': '2098-01-01T00:00:00.000Z|web|p-key',
+    'threshold_version': null,
+  };
+  Future<List<Map<String, dynamic>>> open(
+    WidgetTester tester, {
+    required List<Uri> gets,
+    required http.Response Function(Map<String, dynamic> body) reply,
+  }) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final posts = <Map<String, dynamic>>[];
+    final api = CloudApi(
+      'https://fixture.test',
+      client: MockClient((req) async {
+        if (req.method == 'GET') {
+          gets.add(req.url);
+          return http.Response(
+            jsonEncode({
+              'rows': [stored('M')],
+              'cursor': 'c${gets.length}',
+              'has_more': true,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        posts.add(jsonDecode(req.body) as Map<String, dynamic>);
+        return reply(posts.last);
+      }),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WebCatalogPage(
+            api: api,
+            storeId: 's1',
+            deviceId: 'web',
+            userId: 'u1',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return posts;
+  }
+
+  http.Response saved(Map<String, dynamic> body) => http.Response(
+    jsonEncode({
+      'acknowledged': [body['id']],
+    }),
+    200,
+  );
+  Future<void> type(WidgetTester tester, String label, String value) async {
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == label,
+    );
+    await tester.ensureVisible(field);
+    await tester.enterText(field, value);
+    await tester.pump();
+  }
+
+  testWidgets(
+    'Thêm nhiều size một lần, mỗi size một mã, rồi hiện ngay hàng mới',
+    (tester) async {
+      final gets = <Uri>[];
+      final posts = await open(tester, gets: gets, reply: saved);
+      await tester.tap(find.text('Thêm size/màu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mã đang có: AO-M'), findsOneWidget);
+      await type(tester, 'Size', 'L, XL , 2/3 tuổi');
+      await type(tester, 'SKU', 'AO-');
+      expect(
+        find.textContaining('L (AO-L), XL (AO-XL), 2/3 tuổi (AO-23TUOI)'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Lưu 3 size'));
+      await tester.pumpAndSettle();
+      final body = posts.single, records = body['records'] as List;
+      expect(body['base'], {
+        'products': '2098-01-01T00:00:00.000Z|web|p-key',
+        'product_variants': null,
+        'stock_threshold_rules': null,
+      });
+      expect(records, hasLength(7));
+      final variants = [
+        for (final r in records)
+          if (r['table'] == 'product_variants') r['row'] as Map,
+      ];
+      expect(variants.map((v) => v['sku']), ['AO-L', 'AO-XL', 'AO-23TUOI']);
+      expect(variants.map((v) => v['id']).toSet(), hasLength(3));
+      expect(variants.every((v) => v['color'] == 'Trắng'), isTrue);
+      expect(variants.every((v) => v['barcode'] == null), isTrue);
+      expect(gets.last.queryParameters['search'], 'Áo sơ mi');
+      expect(gets.last.queryParameters.containsKey('cursor'), isFalse);
+      await tester.tap(find.text('Thêm size/màu'));
+      await tester.pumpAndSettle();
+      await type(tester, 'Size', 'S, s');
+      await type(tester, 'SKU', 'AO');
+      await tester.tap(find.text('Lưu 2 size'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('bị trùng'), findsOneWidget);
+      expect(posts, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Sửa ở trang hai gửi phiên bản đang xem, quầy khác vừa sửa thì tải lại đúng trang',
+    (tester) async {
+      final gets = <Uri>[];
+      final posts = await open(
+        tester,
+        gets: gets,
+        reply: (_) =>
+            http.Response('{"error":"QA stale","code":"STALE_EDIT"}', 409),
+      );
+      await tester.tap(find.text('Trang tiếp'));
+      await tester.pumpAndSettle();
+      expect(gets.last.queryParameters['cursor'], 'c1');
+      await tester.tap(find.text('Sửa'));
+      await tester.pumpAndSettle();
+      await type(tester, 'Lý do thay đổi', 'Đổi giá');
+      await tester.tap(find.text('Lưu sản phẩm'));
+      await tester.pumpAndSettle();
+      final body = posts.single, records = body['records'] as List;
+      expect(body['base'], {
+        'products': '2098-01-01T00:00:00.000Z|web|p-key',
+        'product_variants': '2099-01-01T00:00:00.000Z|web|v-key',
+        'stock_threshold_rules': null,
+      });
+      // Đồng hồ máy này chậm hơn vẫn tạo được phiên bản mới hơn bản đang có.
+      for (final r in records.take(2)) {
+        expect(
+          (r['row']['lww_key'] as String).compareTo(
+            '2099-01-01T00:00:00.000Z|web|v-key',
+          ),
+          greaterThan(0),
+        );
+      }
+      expect(find.text('QA stale'), findsOneWidget);
+      await tester.tap(find.text('Đóng'));
+      await tester.pumpAndSettle();
+      expect(gets, hasLength(3));
+      expect(gets.last.queryParameters['cursor'], 'c1');
+      await tester.tap(find.text('Trang trước'));
+      await tester.pumpAndSettle();
+      expect(gets.last.queryParameters.containsKey('cursor'), isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Gõ tìm sản phẩm tự tải sau khi ngừng gõ', (tester) async {
+    final gets = <Uri>[];
+    await open(tester, gets: gets, reply: saved);
+    await tester.enterText(find.byType(TextField), 'A');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(find.byType(TextField), 'AO');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(gets, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(gets, hasLength(2));
+    expect(gets.last.queryParameters['search'], 'AO');
+  });
 }

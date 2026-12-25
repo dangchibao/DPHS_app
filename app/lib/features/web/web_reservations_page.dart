@@ -304,21 +304,14 @@ class _ReserveDialogState extends State<_ReserveDialog> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  tooltip: 'Giảm số lượng',
-                  onPressed: l.quantity > 1
-                      ? () => setState(() {
-                          l.quantity--;
-                          error = '';
-                        })
-                      : null,
-                  icon: const Icon(Icons.remove_circle_outline),
-                ),
-                Text('${l.quantity}'),
-                IconButton(
-                  tooltip: 'Tăng số lượng',
-                  onPressed: l.quantity >= l.free ? null : () => addSize(l.row),
-                  icon: const Icon(Icons.add_circle_outline),
+                QuantityStepper(
+                  name: '${l.row['name']} · ${l.row['size']}/${l.row['color']}',
+                  value: l.quantity,
+                  max: l.free,
+                  onChanged: (v) => setState(() {
+                    l.quantity = v;
+                    error = '';
+                  }),
                 ),
                 IconButton(
                   tooltip: 'Bỏ dòng',

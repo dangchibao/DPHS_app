@@ -92,10 +92,10 @@ class _WebAttendancePageState extends State<WebAttendancePage> {
         month: month,
       ),
     );
-    if (saved == true && mounted) {
-      toast(context, 'Đã ghi chấm công.');
-      load();
-    }
+    // Đóng khi chưa có xác nhận: bản chấm công có thể đã ghi, phải xem lại.
+    if (saved == false || !mounted) return;
+    if (saved == true) toast(context, 'Đã ghi chấm công.');
+    load();
   }
 
   @override

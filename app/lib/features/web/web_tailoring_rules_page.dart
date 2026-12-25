@@ -58,10 +58,11 @@ class _WebTailoringRulesPageState extends State<WebTailoringRulesPage> {
       barrierDismissible: false,
       builder: (_) => _RuleEditor(client: client, row: row),
     );
-    if (saved == true && mounted) {
+    if (saved == false || !mounted) return;
+    if (saved == true) {
       toast(context, 'Đã lưu bảng phụ thu. Áp dụng cho đơn may từ bây giờ.');
-      load();
     }
+    load();
   }
 
   String summary(Map<String, Object?> r) {
@@ -267,6 +268,7 @@ class _RuleEditorState extends State<_RuleEditor> {
         'id': requestId,
         'rule_id': ruleId,
         'update': widget.row != null,
+        'base_lww': widget.row?['lww_key'],
         'name': name.text.trim(),
         'active': active,
         'config': config,
@@ -293,7 +295,7 @@ class _RuleEditorState extends State<_RuleEditor> {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(

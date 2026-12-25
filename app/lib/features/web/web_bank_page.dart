@@ -13,16 +13,20 @@ import '../settings/bank_account.dart';
 import '../settings/bank_account_page.dart' show BankTransferDetails;
 import 'web_ops_widgets.dart';
 
-Future<BankAccount?> _readAccount(OpsClient client) async {
+Future<BankAccount?> _readAccount(OpsClient client) async =>
+    (await _readVersion(client)).$1;
+
+/// Tài khoản kèm phiên bản, để máy khác vừa đổi thì không ghi đè.
+Future<(BankAccount?, String?)> _readVersion(OpsClient client) async {
   final data = await client.get('/web/bank');
-  if (data['configured'] == false) return null;
+  if (data['configured'] == false) return (null, null);
   if (data['configured'] != true) throw const FormatException();
   final account = BankAccount.fromJson({
     ...data,
     'qr_png': data['qr_png'] ?? '',
   });
   account.validate();
-  return account;
+  return (account, data['lww_key'] as String?);
 }
 
 /// Quầy được giữ khi đổi trang. Bỏ thông tin nhận tiền cũ khi ẩn quầy.
@@ -88,7 +92,8 @@ class _WebBankPageState extends State<WebBankPage> {
       reason = TextEditingController();
   Uint8List? qr;
   String error = '';
-  bool busy = true, saved = false, loaded = false;
+  bool busy = true, saved = false, loaded = false, stale = false;
+  String? version;
   (String, String)? qrFor;
 
   (String, String) get destination => (bank.text.trim(), number.text.trim());
@@ -126,8 +131,10 @@ class _WebBankPageState extends State<WebBankPage> {
       error = '';
     });
     try {
-      final account = await _readAccount(client);
+      final (account, current) = await _readVersion(client);
       if (!mounted) return;
+      version = current;
+      stale = false;
       bank.text = account?.bank ?? '';
       number.text = account?.number ?? '';
       holder.text = account?.holder ?? '';
@@ -206,6 +213,7 @@ class _WebBankPageState extends State<WebBankPage> {
         'id': requestId,
         ...account.toJson(),
         'reason': reason.text.trim(),
+        'base_lww': version,
       });
       if (!mounted) return;
       if (result['ok'] != true || result['id'] != requestId) {
@@ -214,11 +222,17 @@ class _WebBankPageState extends State<WebBankPage> {
         );
       }
       requestId = const Uuid().v7();
+      version = result['lww_key'] as String? ?? version;
       qrFor = qr == null ? null : destination;
       reason.clear();
       setState(() => saved = true);
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (mounted) {
+        setState(() {
+          error = friendlyError(e);
+          stale = e is CloudError && e.code == 'STALE_EDIT';
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -236,9 +250,12 @@ class _WebBankPageState extends State<WebBankPage> {
         InlineMessage(
           error,
           tone: Tone.danger,
-          action: loaded
+          action: loaded && !stale
               ? null
-              : TextButton(onPressed: load, child: const Text('Thử lại')),
+              : TextButton(
+                  onPressed: busy ? null : load,
+                  child: Text(stale ? 'Tải lại' : 'Thử lại'),
+                ),
         ),
       if (loaded) ...[
         if (saved)

@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -8,7 +8,10 @@ import '../../core/money.dart';
 import '../../core/friendly_error.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
-import 'web_ops_widgets.dart' show MoneyField, groupedVnd;
+import 'web_ops_widgets.dart';
+
+/// Máy chủ nhận tối đa ngần này size trong một lần lưu.
+const maxNewSizes = 15;
 
 class WebCatalogPage extends StatefulWidget {
   const WebCatalogPage({
@@ -25,10 +28,17 @@ class WebCatalogPage extends StatefulWidget {
 }
 
 class _WebCatalogPageState extends State<WebCatalogPage> {
+  late final client = OpsClient(widget.api);
   final search = TextEditingController();
-  List<Map<String, dynamic>> rows = [];
-  String cursor = '', error = '', loadedSearch = '';
+  List<Map<String, Object?>> rows = [];
+
+  /// Con trỏ mở từng trang đã xem, phần tử cuối là trang đang hiện.
+  List<String> pages = const [''];
+  String next = '', error = '', loadedSearch = '';
   bool busy = false, more = false, inactive = false, loadedInactive = false;
+  Timer? timer;
+  int revision = 0;
+
   @override
   void initState() {
     super.initState();
@@ -37,67 +47,77 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
 
   @override
   void dispose() {
+    timer?.cancel();
     search.dispose();
     super.dispose();
   }
 
-  Future<void> load({bool next = false}) async {
-    if (busy) return;
+  Future<void> load([List<String>? target]) async {
+    timer?.cancel();
+    final current = ++revision;
     final requestedSearch = search.text.trim(), requestedInactive = inactive;
-    final continuePage =
-        next &&
-        requestedSearch == loadedSearch &&
-        requestedInactive == loadedInactive;
+    final sameList =
+        requestedSearch == loadedSearch && requestedInactive == loadedInactive;
+    final wanted = sameList && target != null ? target : const [''];
     setState(() {
       busy = true;
       error = '';
     });
     try {
-      final query = Uri(
-        queryParameters: {
-          'search': requestedSearch,
-          'inactive': requestedInactive ? '1' : '0',
-          if (continuePage) 'cursor': cursor,
-        },
-      ).query;
-      final result = await widget.api.send('/web/catalog?$query');
-      if (mounted) {
-        setState(() {
-          rows = (result['rows'] as List).cast<Map<String, dynamic>>();
-          cursor = result['cursor'] as String;
-          more = result['has_more'] == true;
-          loadedSearch = requestedSearch;
-          loadedInactive = requestedInactive;
-        });
-      }
+      final data = await client.get('/web/catalog', {
+        'search': requestedSearch,
+        'inactive': requestedInactive ? '1' : '0',
+        if (wanted.last.isNotEmpty) 'cursor': wanted.last,
+      });
+      if (!mounted || current != revision) return;
+      setState(() {
+        rows = rowsOf(data);
+        next = data['cursor'] as String;
+        more = data['has_more'] == true;
+        pages = wanted;
+        loadedSearch = requestedSearch;
+        loadedInactive = requestedInactive;
+      });
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
+      if (mounted && current == revision) {
+        setState(() => error = friendlyError(e));
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && current == revision) setState(() => busy = false);
     }
   }
 
   Future<void> edit([
-    Map<String, dynamic>? row,
+    Map<String, Object?>? row,
     bool newVariant = false,
   ]) async {
+    var created = '';
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _CatalogEditor(
-        api: widget.api,
+        client: client,
         storeId: widget.storeId,
         deviceId: widget.deviceId,
         userId: widget.userId,
         row: row,
         newVariant: newVariant,
+        onSaved: (name) => created = name,
       ),
     );
-    if (saved == true && mounted) await load();
+    if (saved == false || !mounted) return;
+    if (saved == true) toast(context, 'Đã lưu sản phẩm.');
+    // Hàng mới nằm cuối danh mục: tìm theo tên để hiện ngay đủ các size.
+    if (created.isNotEmpty && (row == null || newVariant)) {
+      search.text = created;
+      await load();
+    } else {
+      await load(pages);
+    }
   }
 
   @override
   Widget build(BuildContext context) => PageBody(
-    key: ValueKey((loadedSearch, loadedInactive, cursor)),
+    key: ValueKey((loadedSearch, loadedInactive, pages.last)),
     children: [
       PageHeader(
         title: 'Sản phẩm',
@@ -121,12 +141,15 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
               child: SearchBox(
                 controller: search,
                 hint: 'Tìm theo tên, mã, mã vạch, size, màu',
-                onChanged: (_) {},
+                onChanged: (_) {
+                  timer?.cancel();
+                  timer = Timer(const Duration(milliseconds: 350), load);
+                },
                 onSubmitted: (_) => load(),
               ),
             ),
             OutlinedButton(
-              onPressed: busy ? null : () => load(),
+              onPressed: busy ? null : load,
               child: const Text('Tìm'),
             ),
             FilterChip(
@@ -145,13 +168,22 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
       const SizedBox(height: Gap.md),
       BusyBar(busy),
       if (error.isNotEmpty) ...[
-        InlineMessage(error, tone: Tone.danger),
+        InlineMessage(
+          error,
+          tone: Tone.danger,
+          action: TextButton(
+            onPressed: () => load(pages),
+            child: const Text('Thử lại'),
+          ),
+        ),
         const SizedBox(height: Gap.md),
       ],
       if (rows.isEmpty && !busy && error.isEmpty)
-        const EmptyState(
+        EmptyState(
           icon: Icons.checkroom_outlined,
-          title: 'Chưa có sản phẩm',
+          title: loadedSearch.isEmpty && pages.length == 1
+              ? 'Chưa có sản phẩm'
+              : 'Không có sản phẩm phù hợp',
           message: 'Đổi từ khóa tìm kiếm hoặc thêm sản phẩm mới.',
         )
       else if (rows.isNotEmpty)
@@ -171,16 +203,28 @@ class _WebCatalogPageState extends State<WebCatalogPage> {
           ),
         ),
       const SizedBox(height: Gap.md),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: OutlinedButton(
-          onPressed: more && !busy ? () => load(next: true) : null,
-          child: const Text('Trang tiếp'),
-        ),
+      Wrap(
+        spacing: Gap.sm,
+        runSpacing: Gap.sm,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (pages.length > 1)
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => load(pages.sublist(0, pages.length - 1)),
+              child: const Text('Trang trước'),
+            ),
+          OutlinedButton(
+            onPressed: more && !busy ? () => load([...pages, next]) : null,
+            child: const Text('Trang tiếp'),
+          ),
+          if (pages.length > 1 || more) Text('Trang ${pages.length}'),
+        ],
       ),
       const SizedBox(height: Gap.sm),
       const Text(
-        'Thay đổi chỉ lưu khi có mạng. Nếu tìm chưa thấy, bấm Trang tiếp để xem tiếp.',
+        'Thay đổi chỉ lưu khi có mạng.',
         style: TextStyle(color: AppColors.muted, fontSize: 13),
       ),
     ],
@@ -193,13 +237,13 @@ class _VariantTile extends StatelessWidget {
     required this.onEdit,
     required this.onAdd,
   });
-  final Map<String, dynamic> row;
+  final Map<String, Object?> row;
   final VoidCallback onEdit, onAdd;
   @override
   Widget build(BuildContext context) {
-    final qty = (row['quantity'] as num?)?.toInt() ?? 0;
-    final low = (row['low_stock_threshold'] as num?)?.toInt() ?? 0;
-    final off = row['active'] == 0;
+    final qty = intOf(row['quantity']);
+    final low = intOf(row['low_stock_threshold']);
+    final off = row['active'] == 0 || row['product_active'] == 0;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       onTap: onEdit,
@@ -251,18 +295,49 @@ class _VariantTile extends StatelessWidget {
   }
 }
 
+/// Giờ lưu luôn sau các phiên bản đang có, kể cả khi đồng hồ máy này chậm.
+String nextVersionTime(Iterable<Object?> versions) {
+  var next = DateTime.now().millisecondsSinceEpoch;
+  for (final version in versions) {
+    final before = DateTime.tryParse('$version'.split('|').first);
+    if (before != null && before.millisecondsSinceEpoch >= next) {
+      next = before.millisecondsSinceEpoch + 1;
+    }
+  }
+  return DateTime.fromMillisecondsSinceEpoch(
+    next,
+    isUtc: true,
+  ).toIso8601String();
+}
+
+/// Tách "S, M, L" thành từng size; giữ nguyên size có dấu cách hoặc gạch chéo.
+List<String> sizesOf(String text) => [
+  for (final part in text.split(RegExp(r'[,;\n]')))
+    if (part.trim().isNotEmpty) part.trim(),
+];
+
+/// Mã hàng của một size khi thêm nhiều size cùng lúc: mã gốc, gạch, size.
+String sizeSku(String base, String size) {
+  final suffix = foldVi(size)
+      .toUpperCase()
+      .replaceAll(RegExp(r'[^A-Z0-9]+'), '');
+  return '${base.replaceFirst(RegExp(r'[-\s]+$'), '')}-$suffix';
+}
+
 class _CatalogEditor extends StatefulWidget {
   const _CatalogEditor({
-    required this.api,
+    required this.client,
     required this.storeId,
     required this.deviceId,
     required this.userId,
+    required this.onSaved,
     this.row,
     this.newVariant = false,
   });
-  final CloudApi api;
+  final OpsClient client;
   final String storeId, deviceId, userId;
-  final Map<String, dynamic>? row;
+  final ValueChanged<String> onSaved;
+  final Map<String, Object?>? row;
   final bool newVariant;
   @override
   State<_CatalogEditor> createState() => _CatalogEditorState();
@@ -270,16 +345,14 @@ class _CatalogEditor extends StatefulWidget {
 
 class _CatalogEditorState extends State<_CatalogEditor> {
   final fields = <String, TextEditingController>{};
-  late final String productId =
-          widget.row?['product_id'] as String? ?? const Uuid().v7(),
-      variantId = widget.newVariant
-          ? const Uuid().v7()
-          : widget.row?['id'] as String? ?? const Uuid().v7();
-  late bool active = widget.newVariant || widget.row?['active'] != 0;
+  final pending = PendingSubmission(WebOperation.product);
+  final requestId = const Uuid().v7();
+  late final productId =
+      widget.row?['product_id'] as String? ?? const Uuid().v7();
+  late final creating = widget.row == null || widget.newVariant;
+  late bool active = creating || widget.row?['active'] != 0;
   bool busy = false;
-  String? error;
-  Map<String, Object?>? pending;
-  String? fingerprint;
+  String error = '';
   static const _prices = {'cost', 'price'};
   static const labels = {
     'name': 'Tên sản phẩm',
@@ -297,6 +370,11 @@ class _CatalogEditorState extends State<_CatalogEditor> {
     'low_stock_threshold': 'Báo sắp hết khi tồn kho còn (số lượng)',
     'reason': 'Lý do thay đổi',
   };
+
+  List<String> get sizes =>
+      creating ? sizesOf(fields['size']!.text) : [fields['size']!.text.trim()];
+  bool get many => sizes.length > 1;
+
   @override
   void initState() {
     super.initState();
@@ -309,6 +387,7 @@ class _CatalogEditorState extends State<_CatalogEditor> {
       'price': '0',
       'cost': '0',
       'low_stock_threshold': '5',
+      if (creating) 'reason': widget.newVariant ? 'Thêm size' : 'Hàng mới',
     };
     for (final key in labels.keys) {
       final clear =
@@ -323,6 +402,7 @@ class _CatalogEditorState extends State<_CatalogEditor> {
             : raw,
       );
     }
+    if (widget.newVariant) fields['color']!.text = '${widget.row!['color']}';
   }
 
   @override
@@ -333,101 +413,156 @@ class _CatalogEditorState extends State<_CatalogEditor> {
     super.dispose();
   }
 
-  Future<void> save() async {
-    if (busy) return;
-    try {
-      final input = fields.map((k, v) => MapEntry(k, v.text.trim()));
-      for (final key in labels.keys.where((k) => k != 'barcode')) {
-        if (input[key]!.isEmpty) {
-          throw ArgumentError('Cần nhập ${labels[key]}.');
-        }
+  /// Dựng một giao dịch: một sản phẩm cùng các size, mỗi size một mức báo hết.
+  Map<String, Object?> transaction() {
+    final input = fields.map((k, v) => MapEntry(k, v.text.trim()));
+    for (final key in labels.keys.where((k) => k != 'barcode')) {
+      if (input[key]!.isEmpty) {
+        throw ArgumentError('Cần nhập ${labels[key]}.');
       }
-      final numbers = <String, int>{};
-      for (final key in ['price', 'cost', 'low_stock_threshold']) {
-        final raw = input[key]!;
-        final value = int.tryParse(
-          _prices.contains(key) ? raw.replaceAll('.', '') : raw,
+    }
+    final numbers = <String, int>{};
+    for (final key in ['price', 'cost', 'low_stock_threshold']) {
+      final raw = input[key]!;
+      final value = int.tryParse(
+        _prices.contains(key) ? raw.replaceAll('.', '') : raw,
+      );
+      if (value == null || value < 0 || value > 9007199254740991) {
+        throw ArgumentError('${labels[key]} phải là số nguyên không âm.');
+      }
+      numbers[key] = value;
+    }
+    final all = sizes;
+    if (all.isEmpty) throw ArgumentError('Cần nhập Size.');
+    if (all.length > maxNewSizes) {
+      throw ArgumentError('Mỗi lần thêm tối đa $maxNewSizes size.');
+    }
+    final skus = <String>{};
+    for (final size in all) {
+      final sku = many ? sizeSku(input['sku']!, size) : input['sku']!;
+      if (!skus.add(sku) || sku.endsWith('-') && many) {
+        throw ArgumentError(
+          'Size $size bị trùng hoặc không tạo được mã riêng. Thêm size này riêng.',
         );
-        if (value == null || value < 0 || value > 9007199254740991) {
-          throw ArgumentError('${labels[key]} phải là số nguyên không âm.');
-        }
-        numbers[key] = value;
       }
-      final currentFingerprint = jsonEncode({...input, 'active': active});
-      if (pending == null || fingerprint != currentFingerprint) {
-        final id = const Uuid().v7(),
-            stamp = DateTime.now().toUtc().toIso8601String(),
-            thresholdId = const Uuid().v7();
-        final key = '$stamp|${widget.deviceId}|$id';
-        final p = <String, Object?>{
-          'id': productId,
-          for (final key in [
-            'name',
-            'category',
-            'gender',
-            'school_level',
-            'school_year',
-          ])
-            key: input[key],
-          'image_path': widget.row?['image_path'],
-          'active': widget.row?['product_active'] ?? 1,
-          'updated_at': stamp,
-          'version': (widget.row?['product_version'] as int? ?? 0) + 1,
-          'lww_key': key,
-        };
-        final v = <String, Object?>{
-          'id': variantId,
-          'product_id': productId,
-          for (final key in ['sku', 'size', 'color', 'unit']) key: input[key],
-          'barcode': input['barcode']!.isEmpty ? null : input['barcode'],
-          'cost': numbers['cost'],
-          'price': numbers['price'],
-          'active': active ? 1 : 0,
-          'updated_at': stamp,
-          'version': widget.newVariant
-              ? 1
-              : (widget.row?['version'] as int? ?? 0) + 1,
-          'lww_key': key,
-        };
-        pending = {
-          'id': id,
-          'reason': input['reason'],
-          'records': [
-            {'table': 'products', 'row': p},
-            {'table': 'product_variants', 'row': v},
-            {
-              'table': 'stock_threshold_rules',
-              'row': {
-                'id': thresholdId,
-                'store_id': widget.storeId,
-                'device_id': widget.deviceId,
-                'user_id': widget.userId,
-                'variant_id': variantId,
-                'threshold': numbers['low_stock_threshold'],
-                'version_key':
-                    '${DateTime.fromMillisecondsSinceEpoch(DateTime.parse(stamp).millisecondsSinceEpoch, isUtc: true).toIso8601String()}|${widget.deviceId}|$thresholdId',
-                'created_at': stamp,
-              },
+    }
+    final row = widget.row;
+    final stamp = nextVersionTime([
+      row?['product_lww_key'],
+      row?['lww_key'],
+      row?['threshold_version'],
+      row?['product_updated_at'],
+      row?['updated_at'],
+    ]);
+    final key = '$stamp|${widget.deviceId}|$requestId';
+    final variants = [
+      for (var i = 0; i < all.length; i++)
+        (
+          id: creating ? const Uuid().v7() : '${row!['id']}',
+          size: all[i],
+          sku: skus.elementAt(i),
+        ),
+    ];
+    return {
+      'id': requestId,
+      'reason': input['reason'],
+      'base': {
+        'products': row?['product_lww_key'],
+        'product_variants': creating ? null : row!['lww_key'],
+        'stock_threshold_rules': creating ? null : row!['threshold_version'],
+      },
+      'records': [
+        {
+          'table': 'products',
+          'row': {
+            'id': productId,
+            for (final key in [
+              'name',
+              'category',
+              'gender',
+              'school_level',
+              'school_year',
+            ])
+              key: input[key],
+            'image_path': row?['image_path'],
+            'active': active ? 1 : row?['product_active'] ?? 1,
+            'updated_at': stamp,
+            'version': intOf(row?['product_version']) + 1,
+            'lww_key': key,
+          },
+        },
+        for (final v in variants)
+          {
+            'table': 'product_variants',
+            'row': {
+              'id': v.id,
+              'product_id': productId,
+              'sku': v.sku,
+              'size': v.size,
+              for (final key in ['color', 'unit']) key: input[key],
+              'barcode': many || input['barcode']!.isEmpty
+                  ? null
+                  : input['barcode'],
+              'cost': numbers['cost'],
+              'price': numbers['price'],
+              'active': active ? 1 : 0,
+              'updated_at': stamp,
+              'version': creating ? 1 : intOf(row?['version']) + 1,
+              'lww_key': key,
             },
-          ],
-        };
-        fingerprint = currentFingerprint;
-      }
-      setState(() {
-        busy = true;
-        error = null;
-      });
-      final ack = await widget.api.send('/web/catalog', body: pending);
-      if ((ack['acknowledged'] as List?)?.contains(pending!['id']) != true) {
-        throw StateError(
-          'Máy chủ chưa xác nhận thay đổi. Bấm Lưu sản phẩm để thử lại.',
-        );
-      }
-      if (mounted) Navigator.pop(context, true);
+          },
+        for (final v in variants) threshold(v.id, numbers, stamp),
+      ],
+    };
+  }
+
+  Map<String, Object?> threshold(
+    String variantId,
+    Map<String, int> numbers,
+    String stamp,
+  ) {
+    final id = const Uuid().v7();
+    return {
+      'table': 'stock_threshold_rules',
+      'row': {
+        'id': id,
+        'store_id': widget.storeId,
+        'device_id': widget.deviceId,
+        'user_id': widget.userId,
+        'variant_id': variantId,
+        'threshold': numbers['low_stock_threshold'],
+        'version_key': '$stamp|${widget.deviceId}|$id',
+        'created_at': stamp,
+      },
+    };
+  }
+
+  Future<void> save() async {
+    if (busy || pending.conflict) return;
+    final Map<String, Object?> body;
+    try {
+      // Thử lại khi chưa có xác nhận luôn gửi đúng nội dung lần đầu.
+      body = pending.pending ? const {} : transaction();
     } catch (e) {
-      if (mounted) setState(() => error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => busy = false);
+      setState(() => error = friendlyError(e));
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await pending.post(widget.client, body);
+      if (!mounted) return;
+      widget.onSaved(fields['name']!.text.trim());
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = pending.message(e);
+        });
+      }
     }
   }
 
@@ -441,11 +576,24 @@ class _CatalogEditorState extends State<_CatalogEditor> {
     }
     return TextField(
       controller: fields[key],
-      enabled: !busy,
+      enabled: !busy && !(key == 'barcode' && many),
       keyboardType: key == 'low_stock_threshold'
           ? TextInputType.number
           : TextInputType.text,
-      decoration: InputDecoration(labelText: labels[key]),
+      onChanged: creating && (key == 'size' || key == 'sku')
+          ? (_) => setState(() {})
+          : null,
+      decoration: InputDecoration(
+        labelText: labels[key],
+        helperMaxLines: 2,
+        helperText: switch (key) {
+          'size' when creating => 'Nhiều size cách nhau bằng dấu phẩy: S, M, L',
+          'sku' when widget.newVariant => 'Mã đang có: ${widget.row!['sku']}',
+          'sku' when creating => 'Mã hàng riêng, in trên tem',
+          'barcode' when many => 'Thêm mã vạch cho từng size sau khi lưu',
+          _ => null,
+        },
+      ),
     );
   }
 
@@ -491,63 +639,66 @@ class _CatalogEditorState extends State<_CatalogEditor> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= Breakpoints.phone;
-    return PopScope(
-      canPop: !busy,
-      child: AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        title: Text(
-          widget.newVariant
-              ? 'Thêm biến thể'
-              : widget.row == null
-              ? 'Thêm sản phẩm'
-              : 'Sửa sản phẩm',
+    final sku = fields['sku']!.text.trim();
+    return OpsDialog(
+      title: widget.newVariant
+          ? 'Thêm size/màu · ${widget.row!['name']}'
+          : widget.row == null
+          ? 'Thêm sản phẩm'
+          : 'Sửa sản phẩm',
+      busy: busy,
+      error: error,
+      unconfirmed: pending.pending,
+      retry: pending.conflict ? null : save,
+      retryLabel: 'Thử lưu lại',
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
+          child: const Text('Đóng'),
         ),
-        content: SizedBox(
-          width: 560,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Tên, loại đồ, cấp học và năm học dùng chung cho mọi biến thể của sản phẩm ở mọi cửa hàng.',
-                  style: TextStyle(color: AppColors.muted, fontSize: 13),
-                ),
-                _group('Sản phẩm', const [
-                  ['name'],
-                  ['category', 'gender'],
-                  ['school_level', 'school_year'],
-                ], wide),
-                _group('Size, màu và mã', const [
-                  ['size', 'color'],
-                  ['sku', 'barcode'],
-                  ['unit'],
-                ], wide),
-                _group('Giá và cảnh báo', const [
-                  ['price', 'cost'],
-                  ['low_stock_threshold'],
-                ], wide),
-                _group('Ghi chú thay đổi', const [
-                  ['reason'],
-                ], wide),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Đang bán biến thể này'),
-                  value: active,
-                  onChanged: busy ? null : (v) => setState(() => active = v),
-                ),
-                if (error != null) InlineMessage(error!, tone: Tone.danger),
-              ],
+        FilledButton(
+          onPressed: busy ? null : save,
+          child: Text(many ? 'Lưu ${sizes.length} size' : 'Lưu sản phẩm'),
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Tên, loại đồ, cấp học và năm học dùng chung cho mọi size của sản phẩm ở mọi cửa hàng.',
+            style: TextStyle(color: AppColors.muted, fontSize: 13),
+          ),
+          _group('Sản phẩm', const [
+            ['name'],
+            ['category', 'gender'],
+            ['school_level', 'school_year'],
+          ], wide),
+          _group('Size, màu và mã', const [
+            ['size', 'color'],
+            ['sku', 'barcode'],
+            ['unit'],
+          ], wide),
+          if (many && sku.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: InlineMessage(
+                'Sẽ tạo ${sizes.length} size cùng giá: ${[for (final s in sizes) '$s (${sizeSku(sku, s)})'].join(', ')}.',
+              ),
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: busy ? null : () => Navigator.pop(context, false),
-            child: const Text('Đóng'),
-          ),
-          FilledButton(
-            onPressed: busy ? null : save,
-            child: Text(busy ? 'Đang lưu…' : 'Lưu sản phẩm'),
+          _group('Giá và cảnh báo', const [
+            ['price', 'cost'],
+            ['low_stock_threshold'],
+          ], wide),
+          _group('Ghi chú thay đổi', const [
+            ['reason'],
+          ], wide),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              creating ? 'Bán ngay sau khi lưu' : 'Đang bán size này',
+            ),
+            value: active,
+            onChanged: busy ? null : (v) => setState(() => active = v),
           ),
         ],
       ),

@@ -544,6 +544,143 @@ class _ProductPickerState extends State<ProductPicker> {
   );
 }
 
+/// Bớt, thêm từng cái hoặc bấm vào con số để gõ thẳng số lượng.
+class QuantityStepper extends StatelessWidget {
+  const QuantityStepper({
+    super.key,
+    required this.name,
+    required this.value,
+    required this.onChanged,
+    this.min = 1,
+    this.max = 100000,
+  });
+
+  /// Tên hàng hiện trong ô gõ số để không nhập nhầm dòng.
+  final String name;
+  final int value, min, max;
+  final ValueChanged<int> onChanged;
+
+  Future<void> type(BuildContext context) async {
+    final next = await showDialog<int>(
+      context: context,
+      builder: (_) =>
+          _QuantityDialog(name: name, value: value, min: min, max: max),
+    );
+    if (next != null && next != value && context.mounted) onChanged(next);
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: 'Bớt 1',
+        onPressed: value > min ? () => onChanged(value - 1) : null,
+        icon: const Icon(Icons.remove_circle_outline),
+      ),
+      Tooltip(
+        message: 'Bấm để nhập số lượng',
+        child: TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            foregroundColor: AppColors.text,
+          ),
+          onPressed: () => type(context),
+          child: Text(
+            '$value',
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: 'Thêm 1',
+        onPressed: value < max ? () => onChanged(value + 1) : null,
+        icon: const Icon(Icons.add_circle_outline),
+      ),
+    ],
+  );
+}
+
+class _QuantityDialog extends StatefulWidget {
+  const _QuantityDialog({
+    required this.name,
+    required this.value,
+    required this.min,
+    required this.max,
+  });
+  final String name;
+  final int value, min, max;
+  @override
+  State<_QuantityDialog> createState() => _QuantityDialogState();
+}
+
+class _QuantityDialogState extends State<_QuantityDialog> {
+  late final input = TextEditingController(text: '${widget.value}')
+    ..selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: '${widget.value}'.length,
+    );
+  String? error;
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  void done() {
+    final value = int.tryParse(input.text);
+    if (value == null || value < widget.min || value > widget.max) {
+      setState(
+        () => error = widget.max < widget.min
+            ? 'Quầy không còn hàng này.'
+            : 'Nhập số từ ${widget.min} đến ${widget.max}.',
+      );
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.all(12),
+    title: const Text('Số lượng'),
+    content: SizedBox(
+      width: 320,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.name),
+            const SizedBox(height: 12),
+            TextField(
+              controller: input,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              onSubmitted: (_) => done(),
+              decoration: InputDecoration(
+                labelText: 'Nhập số lượng',
+                errorText: error,
+                errorMaxLines: 2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Quay lại'),
+      ),
+      FilledButton(onPressed: done, child: const Text('Đồng ý')),
+    ],
+  );
+}
+
 /// Một khách hàng đã chọn hoặc nhập mới.
 class CustomerChoice {
   CustomerChoice({this.id, this.name = '', this.phone = '', this.debt = 0});
@@ -551,6 +688,11 @@ class CustomerChoice {
   String name, phone;
   int debt;
   bool get isEmpty => id == null && name.trim().isEmpty;
+
+  /// Có số điện thoại nhưng chưa có tên: chưa đủ để ghi vào hóa đơn.
+  bool get phoneOnly => isEmpty && phone.trim().isNotEmpty;
+  static const needsName =
+      'Đã nhập số điện thoại nhưng chưa có tên khách. Nhập tên hoặc xóa số điện thoại.';
 }
 
 /// Chọn khách có sẵn (gõ để tìm) hoặc nhập tên + số điện thoại để tạo mới.
@@ -921,6 +1063,7 @@ enum WebOperation {
   combos('/web/combos'),
   pricing('/web/pricing'),
   tailoringRules('/web/tailoring-rules'),
+  product('/web/catalog'),
   customer('/web/customers'),
   sale('/web/sell/checkout'),
   stock('/web/stock'),
@@ -952,6 +1095,10 @@ enum WebOperation {
           result['status'] == body['next_status'];
     }
     final code = result['code'];
+    if (this == product) {
+      final acknowledged = result['acknowledged'];
+      return acknowledged is List && acknowledged.contains(body['id']);
+    }
     if (catalog) {
       final entity = switch (body['action']) {
         'save_student' => body['student_id'],
@@ -1001,7 +1148,14 @@ class PendingSubmission {
   final WebOperation operation;
   Map<String, Object?>? _body;
   bool conflict = false;
+
+  /// Quầy khác đã sửa bản ghi sau khi mở biểu mẫu này.
+  bool stale = false;
   bool get pending => _body != null;
+
+  /// Kết quả khi bấm Hủy: `null` để trang tải lại bản mới, `false` là không
+  /// có gì thay đổi.
+  bool? get closed => stale ? null : false;
 
   Future<Map<String, Object?>> post(
     OpsClient client,
@@ -1020,6 +1174,7 @@ class PendingSubmission {
           e.status != 408 &&
           e.status != 429 &&
           e.code != 'INVALID_RESPONSE') {
+        stale = e.code == 'STALE_EDIT' || e.code == 'STALE_VERSION';
         conflict = const {
           'RESERVATION_CONFLICT',
           'TAILORING_CONFLICT',
@@ -1041,7 +1196,9 @@ class PendingSubmission {
           ? 'Thông tin không khớp. Đóng và kiểm tra lại trạng thái phiếu.'
           : 'Chưa xác nhận được thay đổi. Giữ cửa sổ này và thử lại cùng nội dung khi có mạng.';
     }
-    if (operation.catalog || operation == WebOperation.payroll) {
+    if (operation.catalog ||
+        operation == WebOperation.product ||
+        operation == WebOperation.payroll) {
       return conflict
           ? 'Mã lưu không khớp hoặc dữ liệu đã thay đổi. Đóng và tải lại để đối chiếu.'
           : 'Chưa xác nhận được kết quả. Giữ cửa sổ này và thử lại cùng nội dung khi có mạng.';

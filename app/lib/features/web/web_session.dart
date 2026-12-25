@@ -155,8 +155,18 @@ class WebSession extends ChangeNotifier {
       }
     } catch (error) {
       if (api.token == expected) {
-        final network = error is! CloudError;
-        if (network && ++_networkFailures < networkFailureLimit) return;
+        // Máy chủ bận, chạm hạn mức hay lỗi tạm thời cũng giống mất mạng: chỉ
+        // đóng phiên khi lặp lại đủ số lần. Bị từ chối quyền thì đóng ngay.
+        if (error is CloudError &&
+            error.status >= 400 &&
+            error.status < 500 &&
+            error.status != 408 &&
+            error.status != 429 &&
+            error.code != 'INVALID_RESPONSE') {
+          invalidate('Quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.');
+          return;
+        }
+        if (++_networkFailures < networkFailureLimit) return;
         invalidate(
           'Mất kết nối quá lâu nên phiên đã đóng. Kết nối mạng rồi đăng nhập lại.',
         );

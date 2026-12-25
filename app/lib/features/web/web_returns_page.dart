@@ -240,6 +240,11 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       if (source['id'] != widget.documentId) throw const FormatException();
       lines = rowsOf(data, 'lines');
       doc = source;
+      // Quầy khác vừa nhận trả: không giữ số lượng vượt phần còn lại.
+      for (final l in lines) {
+        final id = '${l['id']}', rest = intOf(l['remaining']);
+        if ((quantities[id] ?? 0) > rest) quantities[id] = rest;
+      }
       if (voidMode) setVoid(true);
     } catch (e) {
       error = friendlyError(e);
@@ -357,6 +362,10 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       return;
     }
     final debt = due > 0 ? due - tender : 0;
+    if (doc!['customer_id'] == null && customer.phoneOnly) {
+      setState(() => error = CustomerChoice.needsName);
+      return;
+    }
     if (debt > 0 && doc!['customer_id'] == null && customer.isEmpty) {
       setState(() => error = 'Chọn khách hàng hoặc nhập tên khách để ghi nợ.');
       return;
@@ -418,8 +427,12 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
           e.code != 'INVALID_RESPONSE' &&
           e.code != 'RETURN_CONFLICT') {
         retryBody = null;
-        if (e.code == 'RETURN_CHANGED') changed();
-        error = friendlyError(e);
+        if (e.code == 'RETURN_CHANGED') {
+          await load();
+          if (!mounted) return;
+          if (doc != null && !cancelled) changed();
+        }
+        if (!cancelled) error = friendlyError(e);
       } else {
         retryBody = body;
         if (e is CloudError && e.code == 'RETURN_CONFLICT') {
@@ -551,8 +564,11 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
                           ),
                           trailing: voidMode
                               ? Text('${quantities['${l['id']}'] ?? 0}')
-                              : _QuantityStepper(
+                              : QuantityStepper(
+                                  name:
+                                      '${l['name']} · ${l['size']}/${l['color']}',
                                   value: quantities['${l['id']}'] ?? 0,
+                                  min: 0,
                                   max: intOf(l['remaining']),
                                   onChanged: (v) {
                                     quantities['${l['id']}'] = v;
@@ -589,10 +605,10 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  _QuantityStepper(
+                                  QuantityStepper(
+                                    name:
+                                        '${r.row['name']} · ${r.row['size']}/${r.row['color']}',
                                     value: r.quantity,
-                                    max: 1000,
-                                    min: 1,
                                     onChanged: (v) {
                                       r.quantity = v;
                                       changed();
@@ -775,37 +791,4 @@ class _ReturnFlowDialogState extends State<ReturnFlowDialog> {
       ),
     );
   }
-}
-
-class _QuantityStepper extends StatelessWidget {
-  const _QuantityStepper({
-    required this.value,
-    required this.max,
-    required this.onChanged,
-    this.min = 0,
-  });
-  final int value, max, min;
-  final ValueChanged<int> onChanged;
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      IconButton(
-        onPressed: value > min ? () => onChanged(value - 1) : null,
-        icon: const Icon(Icons.remove_circle_outline),
-      ),
-      SizedBox(
-        width: 26,
-        child: Text(
-          '$value',
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ),
-      IconButton(
-        onPressed: value < max ? () => onChanged(value + 1) : null,
-        icon: const Icon(Icons.add_circle_outline),
-      ),
-    ],
-  );
 }

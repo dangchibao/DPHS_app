@@ -109,10 +109,9 @@ class _WebSizesPageState extends State<WebSizesPage> {
       barrierDismissible: false,
       builder: (_) => _SizeEditor(client: client, products: products, row: row),
     );
-    if (saved == true && mounted) {
-      toast(context, 'Đã lưu bảng size.');
-      load();
-    }
+    if (saved == false || !mounted) return;
+    if (saved == true) toast(context, 'Đã lưu bảng size.');
+    load();
   }
 
   @override
@@ -352,6 +351,7 @@ class _SizeEditorState extends State<_SizeEditor> {
         'rule_id': ruleId,
         'update': widget.row != null,
         'base_version': widget.row?['updated_at'],
+        'base_lww': widget.row?['lww_key'],
         'name': name.text.trim(),
         'product_id': product,
         'active': active,
@@ -385,7 +385,7 @@ class _SizeEditorState extends State<_SizeEditor> {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(
@@ -408,6 +408,15 @@ class _SizeEditorState extends State<_SizeEditor> {
           decoration: const InputDecoration(labelText: 'Áp dụng cho sản phẩm'),
           items: [
             const DropdownMenuItem(value: null, child: Text('Mọi sản phẩm')),
+            if (product != null &&
+                !widget.products.any((p) => p['id'] == product))
+              DropdownMenuItem(
+                value: product,
+                child: Text(
+                  '${widget.row?['product_name'] ?? 'Sản phẩm cũ'} (ngừng bán)',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             for (final p in widget.products)
               DropdownMenuItem(
                 value: '${p['id']}',

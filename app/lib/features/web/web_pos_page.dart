@@ -159,41 +159,45 @@ class _WebPosPageState extends State<WebPosPage> {
     }
   }
 
+  /// Danh mục phụ trợ chưa tải được: quầy vẫn bán nhưng phải biết để thử lại.
+  List<String> missing = const [];
+
   Future<void> loadRules() async {
-    try {
-      final data = await client.get('/web/rules');
-      if (mounted) {
-        setState(() => rules = [for (final r in rowsOf(data)) r]);
+    final failed = <String>[];
+    Future<void> part(
+      String label,
+      String path,
+      void Function(Map<String, Object?> data) apply,
+    ) async {
+      try {
+        final data = await client.get(path);
+        if (mounted) setState(() => apply(data));
+      } catch (e) {
+        // Vai trò không được xem danh mục này thì không có gì để thử lại.
+        if (e is! CloudError || e.status != 403) failed.add(label);
       }
-    } catch (_) {
-      /* Không có ưu đãi thì bán giá niêm yết. */
     }
-    try {
-      final data = await client.get('/web/schools');
-      if (mounted) {
-        setState(
-          () => schools = [
-            for (final s in rowsOf(data, 'schools'))
-              if (s['active'] == 1) s,
-          ],
-        );
-      }
-    } catch (_) {
-      /* Không xem được danh bạ trường thì chỉ bán lẻ. */
-    }
-    try {
-      final data = await client.get('/web/combos');
-      if (mounted) {
-        setState(
-          () => comboRules = [
-            for (final r in rowsOf(data))
-              if (r['active'] == 1) r,
-          ],
-        );
-      }
-    } catch (_) {
-      /* Không xem được combo thì không hiện nút thêm combo. */
-    }
+
+    await Future.wait([
+      part('ưu đãi', '/web/rules', (data) => rules = rowsOf(data)),
+      part(
+        'trường học',
+        '/web/schools',
+        (data) => schools = [
+          for (final s in rowsOf(data, 'schools'))
+            if (s['active'] == 1) s,
+        ],
+      ),
+      part(
+        'combo',
+        '/web/combos',
+        (data) => comboRules = [
+          for (final r in rowsOf(data))
+            if (r['active'] == 1) r,
+        ],
+      ),
+    ]);
+    if (mounted) setState(() => missing = failed);
   }
 
   Future<void> addCombo() async {
@@ -455,6 +459,10 @@ class _WebPosPageState extends State<WebPosPage> {
             ? 'Chọn học sinh trước khi thanh toán.'
             : 'Chọn trường trước khi thanh toán.',
       );
+      return;
+    }
+    if (!schoolSale && customer.phoneOnly) {
+      setState(() => error = CustomerChoice.needsName);
       return;
     }
     if (debt > 0 && customer.isEmpty && !schoolSale) {
@@ -1090,6 +1098,15 @@ class _WebPosPageState extends State<WebPosPage> {
               onClose: () => setState(() => cartNotice = ''),
             ),
           ),
+        if (missing.isNotEmpty)
+          InlineMessage(
+            'Chưa tải được ${missing.join(', ')}. Vẫn bán được theo giá niêm yết.',
+            tone: Tone.warning,
+            action: TextButton(
+              onPressed: loadRules,
+              child: const Text('Tải lại'),
+            ),
+          ),
         if (widget.cache != null &&
             !saveFailed &&
             (hasCurrent || drafts.isNotEmpty))
@@ -1146,24 +1163,13 @@ class _WebPosPageState extends State<WebPosPage> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
-                        tooltip: 'Bớt 1',
-                        onPressed: () => setQuantity(line, line.quantity - 1),
-                        icon: const Icon(Icons.remove_circle_outline),
-                      ),
-                      Text(
-                        '${line.quantity}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Thêm 1',
-                        onPressed: line.quantity >= line.free
-                            ? null
-                            : () => setQuantity(line, line.quantity + 1),
-                        icon: const Icon(Icons.add_circle_outline),
+                      QuantityStepper(
+                        name:
+                            '${line.row['name']} · Size ${line.row['size']} · ${line.row['color']}',
+                        value: line.quantity,
+                        min: 0,
+                        max: line.free,
+                        onChanged: (v) => setQuantity(line, v),
                       ),
                       IconButton(
                         tooltip: 'Bỏ khỏi giỏ',
@@ -1719,21 +1725,23 @@ class _PurchaseHistory extends StatefulWidget {
 
 class _PurchaseHistoryState extends State<_PurchaseHistory> {
   List<Map<String, Object?>> docs = [];
-  int page = 1;
+  int page = 1, target = 1;
   bool more = false;
   String error = '';
-  bool busy = false;
+  bool busy = false, failed = false;
   @override
   void initState() {
     super.initState();
     load();
   }
 
-  Future<void> load([String? reorder, int target = 1]) async {
+  Future<void> load([String? reorder, int wanted = 1]) async {
     if (busy) return;
     setState(() {
       busy = true;
+      failed = false;
       error = '';
+      if (reorder == null) target = wanted;
     });
     try {
       final data = await widget.client.get('/web/invoices', {
@@ -1764,6 +1772,7 @@ class _PurchaseHistoryState extends State<_PurchaseHistory> {
       }
     } catch (e) {
       error = friendlyError(e);
+      failed = reorder == null;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1775,6 +1784,11 @@ class _PurchaseHistoryState extends State<_PurchaseHistory> {
     busy: busy,
     error: error,
     actions: [
+      if (failed)
+        FilledButton(
+          onPressed: busy ? null : () => load(null, target),
+          child: const Text('Thử lại'),
+        ),
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context),
         child: const Text('Đóng'),
@@ -1798,7 +1812,7 @@ class _PurchaseHistoryState extends State<_PurchaseHistory> {
         ),
         for (final d in docs)
           OperationRow(
-            title: Text("${d['code']}"),
+            title: Text(DocumentRef(d['code']).title),
             subtitle: Text(
               "${dayText(d['issued_at'])} · ${vnd(intOf(d['total']))}",
             ),

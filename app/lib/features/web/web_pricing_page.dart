@@ -111,10 +111,11 @@ class _WebPricingPageState extends State<WebPricingPage> {
       barrierDismissible: false,
       builder: (_) => _RuleEditor(client: client, schools: schools, row: row),
     );
-    if (saved == true && mounted) {
+    if (saved == false || !mounted) return;
+    if (saved == true) {
       toast(context, 'Đã lưu. Áp dụng cho các đơn bán từ bây giờ.');
-      load();
     }
+    load();
   }
 
   String content(Map<String, Object?> r) {
@@ -277,8 +278,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   }
 
   Future<void> save() async {
-    if (busy || pending.conflict) return;
-    if (busy || scanning) return;
+    if (busy || scanning || pending.conflict) return;
     var discount = 0;
     String? problem;
     if (name.text.trim().isEmpty) {
@@ -315,6 +315,7 @@ class _RuleEditorState extends State<_RuleEditor> {
         'id': requestId,
         'rule_id': ruleId,
         'update': widget.row != null,
+        'base_lww': widget.row?['lww_key'],
         'kind': kind,
         'name': name.text.trim(),
         'active': active,
@@ -371,7 +372,7 @@ class _RuleEditorState extends State<_RuleEditor> {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(

@@ -67,10 +67,9 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
       barrierDismissible: false,
       builder: (_) => dialog(),
     );
-    if (saved == true && mounted) {
-      toast(context, done);
-      await refreshPage();
-    }
+    if (saved == false || !mounted) return;
+    if (saved == true) toast(context, done);
+    await refreshPage();
   }
 
   Future<void> history(Map<String, Object?> student) async {
@@ -440,7 +439,7 @@ class _SchoolDialogState extends State<_SchoolDialog> with _Save {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(
@@ -456,6 +455,8 @@ class _SchoolDialogState extends State<_SchoolDialog> with _Save {
                   'id': requestId,
                   'update': widget.row != null,
                   'school_id': schoolId,
+                  'base_lww': widget.row?['lww_key'],
+                  'customer_lww': widget.row?['customer_lww'],
                   'name': name.text.trim(),
                   'level': level,
                   'phone': phone.text.trim(),
@@ -539,7 +540,7 @@ class _ClassDialogState extends State<_ClassDialog> with _Save {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(
@@ -559,6 +560,7 @@ class _ClassDialogState extends State<_ClassDialog> with _Save {
                   'id': requestId,
                   'update': widget.row != null,
                   'class_id': classId,
+                  'base_lww': widget.row?['lww_key'],
                   'school_id': schoolId,
                   'name': name.text.trim(),
                   'year': year.text.trim(),
@@ -658,7 +660,7 @@ class _StudentDialogState extends State<_StudentDialog> with _Save {
     retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context, false),
+        onPressed: busy ? null : () => Navigator.pop(context, pending.closed),
         child: const Text('Hủy'),
       ),
       FilledButton(
@@ -678,6 +680,8 @@ class _StudentDialogState extends State<_StudentDialog> with _Save {
                   'id': requestId,
                   'update': widget.row != null,
                   'student_id': studentId,
+                  'base_lww': widget.row?['lww_key'],
+                  'customer_lww': widget.row?['customer_lww'],
                   'class_id': classId,
                   'code': code.text.trim(),
                   'name': name.text.trim(),
