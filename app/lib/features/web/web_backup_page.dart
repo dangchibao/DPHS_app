@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -55,7 +57,8 @@ const _moneyKeys = {
 /// Sao lưu trên Web: xem tình trạng dữ liệu và tải bản xuất Excel để giữ riêng.
 /// Khôi phục không làm trên trình duyệt (xem hướng dẫn trong trang).
 class WebBackupPage extends StatefulWidget {
-  const WebBackupPage({super.key, required this.api});
+  const WebBackupPage({super.key, required this.api, this.saveFile});
+  final Future<void> Function(String name, Uint8List bytes)? saveFile;
   final CloudApi api;
   @override
   State<WebBackupPage> createState() => _WebBackupPageState();
@@ -74,12 +77,27 @@ class _WebBackupPageState extends State<WebBackupPage> {
   }
 
   Future<void> load() async {
+    if (busy || downloading.isNotEmpty) return;
     setState(() {
+      health = {};
       busy = true;
       error = '';
     });
     try {
       final data = await client.get('/web/backup');
+      final counts = data['counts'];
+      if (counts is! Map ||
+          data['datasets'] is! List ||
+          [
+            'documents',
+            'customers',
+            'payments',
+            'stock',
+            'audit',
+            'devices',
+          ].any((k) => counts[k] is! int)) {
+        throw const FormatException();
+      }
       if (mounted) setState(() => health = data);
     } catch (e) {
       if (mounted) setState(() => error = friendlyError(e));
@@ -89,6 +107,7 @@ class _WebBackupPageState extends State<WebBackupPage> {
   }
 
   Future<void> download(String key, String title) async {
+    if (busy || downloading.isNotEmpty || health.isEmpty) return;
     setState(() {
       downloading = key;
       error = '';
@@ -98,6 +117,12 @@ class _WebBackupPageState extends State<WebBackupPage> {
         'id': const Uuid().v7(),
         'dataset': key,
       });
+      if (!mounted) return;
+      if (data['dataset'] != key ||
+          data['rows'] is! List ||
+          data['truncated'] is! bool) {
+        throw const FormatException();
+      }
       final rows = rowsOf(data);
       if (rows.isEmpty) {
         if (mounted) toast(context, 'Bộ dữ liệu này chưa có dòng nào.');
@@ -121,20 +146,29 @@ class _WebBackupPageState extends State<WebBackupPage> {
             if (_moneyKeys.contains(keys[i])) i,
         },
       );
-      final day = DateTime.now().toIso8601String().substring(0, 10);
-      await FilePicker.saveFile(
-        fileName: '${safeReportFilename('$title $day')}.xlsx',
-        bytes: bytes,
-        mimeType:
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        dialogTitle: 'Lưu bản xuất dữ liệu',
-      );
+      final day = DateTime.now()
+          .toUtc()
+          .add(const Duration(hours: 7))
+          .toIso8601String()
+          .substring(0, 10);
+      final suffix = data['truncated'] == true ? ' - chưa đủ' : '';
+      final filename = '${safeReportFilename('$title $day$suffix')}.xlsx';
+      if (widget.saveFile != null) {
+        await widget.saveFile!(filename, bytes);
+      } else {
+        await FilePicker.saveFile(
+          fileName: filename,
+          bytes: bytes,
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          dialogTitle: 'Lưu bản xuất dữ liệu',
+        );
+      }
       if (mounted) {
         toast(
           context,
           data['truncated'] == true
-              ? 'Đã lưu, nhưng dữ liệu rất lớn nên chỉ lấy phần mới nhất.'
-              : 'Đã tải ${rows.length} dòng.',
+              ? 'Bản xuất chỉ có ${rows.length} dòng đầu. Vẫn còn dữ liệu chưa xuất.'
+              : 'Đã gửi ${rows.length} dòng tới trình duyệt.',
         );
       }
     } catch (e) {
@@ -162,61 +196,74 @@ class _WebBackupPageState extends State<WebBackupPage> {
           title: 'Tình trạng dữ liệu',
           trailing: IconButton(
             tooltip: 'Tải lại',
-            onPressed: busy ? null : load,
+            onPressed: busy || downloading.isNotEmpty ? null : load,
             icon: const Icon(Icons.refresh),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              KeyValue('Hóa đơn và phiếu', '${intOf(counts['documents'])}'),
-              KeyValue('Khách hàng', '${intOf(counts['customers'])}'),
-              KeyValue('Phiếu thu/chi', '${intOf(counts['payments'])}'),
-              KeyValue('Dòng sổ kho', '${intOf(counts['stock'])}'),
-              KeyValue('Dòng nhật ký', '${intOf(counts['audit'])}'),
-              KeyValue('Máy bán hàng đã duyệt', '${intOf(counts['devices'])}'),
-              KeyValue(
-                'Thay đổi gần nhất',
-                health['last_change'] == null
-                    ? 'Chưa có'
-                    : dayText(health['last_change']),
-              ),
-              KeyValue(
-                'Phiên bản dữ liệu',
-                '${health['schema_version'] ?? '—'}',
-              ),
-            ],
-          ),
+          child: health.isEmpty
+              ? Text(
+                  busy
+                      ? 'Đang tải tình trạng dữ liệu…'
+                      : 'Chưa tải được số liệu. Bấm Tải lại để kiểm tra.',
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    KeyValue(
+                      'Hóa đơn và phiếu',
+                      '${intOf(counts['documents'])}',
+                    ),
+                    KeyValue('Khách hàng', '${intOf(counts['customers'])}'),
+                    KeyValue('Phiếu thu/chi', '${intOf(counts['payments'])}'),
+                    KeyValue('Dòng sổ kho', '${intOf(counts['stock'])}'),
+                    KeyValue('Dòng nhật ký', '${intOf(counts['audit'])}'),
+                    KeyValue(
+                      'Máy bán hàng đã duyệt',
+                      '${intOf(counts['devices'])}',
+                    ),
+                    KeyValue(
+                      'Thay đổi gần nhất',
+                      health['last_change'] == null
+                          ? 'Chưa có'
+                          : dayText(health['last_change']),
+                    ),
+                    KeyValue(
+                      'Phiên bản dữ liệu',
+                      '${health['schema_version'] ?? '—'}',
+                    ),
+                  ],
+                ),
         ),
         const SizedBox(height: Gap.md),
-        SectionCard(
-          title: 'Tải bản xuất (Excel)',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Bản xuất chỉ để xem và lưu trữ, không dùng để nhập ngược vào hệ thống. Hãy giữ file ở nơi an toàn vì có thông tin khách hàng và công nợ.',
-              ),
-              const SizedBox(height: Gap.sm),
-              for (final d in sets)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${d['title']}'),
-                  trailing: OutlinedButton.icon(
-                    onPressed: downloading.isNotEmpty
-                        ? null
-                        : () => download('${d['key']}', '${d['title']}'),
-                    icon: downloading == '${d['key']}'
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.download_outlined),
-                    label: const Text('Tải Excel'),
-                  ),
+        if (health.isNotEmpty)
+          SectionCard(
+            title: 'Tải bản xuất (Excel)',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Bản xuất chỉ để xem và lưu trữ, không dùng để nhập ngược vào hệ thống. Hãy giữ file ở nơi an toàn vì có thông tin khách hàng và công nợ.',
                 ),
-            ],
+                const SizedBox(height: Gap.sm),
+                for (final d in sets)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${d['title']}'),
+                    trailing: OutlinedButton.icon(
+                      onPressed: downloading.isNotEmpty
+                          ? null
+                          : () => download('${d['key']}', '${d['title']}'),
+                      icon: downloading == '${d['key']}'
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.download_outlined),
+                      label: const Text('Tải Excel'),
+                    ),
+                  ),
+              ],
+            ),
           ),
-        ),
         const SizedBox(height: Gap.md),
         const SectionCard(
           title: 'Sao lưu tự động và khôi phục',
@@ -224,7 +271,7 @@ class _WebBackupPageState extends State<WebBackupPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Sao lưu đầy đủ do máy của chủ cửa hàng chạy theo lịch hằng ngày: dữ liệu được xuất, mã hóa rồi lưu ngoài hệ thống. Trình duyệt không thể tự sao lưu hay khôi phục toàn bộ dữ liệu.',
+                'Nếu đã cấu hình lịch sao lưu, máy Windows của chủ cần bật, đăng nhập và có mạng để tải bản sao mã hóa về máy. Kiểm tra lần chạy gần nhất, dung lượng còn trống và bản sao độc lập ngoài máy. Trang này chỉ hiển thị số liệu hiện tại, không xác nhận đã sao lưu thành công.',
               ),
               SizedBox(height: Gap.sm),
               Text(

@@ -73,6 +73,18 @@ it("Web quản lý trường/lớp/học sinh và bán theo học sinh hoặc c�
       phone: "0911",
     });
     // Gửi lại cùng mã giao dịch: không tạo thêm khách/học sinh.
+    await expect(
+      post({
+        id: uid(5),
+        action: "save_student",
+        student_id: "st1",
+        class_id: "cl1",
+        code: "HS001",
+        name: "Khác",
+        parent_name: "Mẹ An",
+        phone: "0911",
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
     await post({
       id: uid(5),
       action: "save_student",

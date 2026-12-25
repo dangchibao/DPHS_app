@@ -44,6 +44,14 @@ it("Web tạo bảng giá và khuyến mãi, bán đúng giá, chặn cấu hìn
       name: "Giá đại lý",
       config: { prices: { v1: 90000 } },
     }); // gửi lại cùng mã
+    await expect(
+      save(10, {
+        rule_id: "pl1",
+        kind: "price_list",
+        name: "Khác",
+        config: { prices: { v1: 80000 } },
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
     await save(11, {
       rule_id: "pr1",
       kind: "promotion",

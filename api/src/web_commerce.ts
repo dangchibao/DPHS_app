@@ -8,14 +8,7 @@ import {
   type Permission,
 } from "./security";
 import type { SyncRecord } from "./sync";
-import {
-  counterActor,
-  id,
-  processed,
-  requireWeb,
-  submit,
-  uuidv7,
-} from "./web_ops";
+import { counterActor, id, catalogChange, requireWeb } from "./web_ops";
 
 /** Combo đồng phục trên Web: xem để bán, tạo/sửa/ngừng bán (quyền danh mục). */
 export async function webCombos(
@@ -28,10 +21,17 @@ export async function webCombos(
   const actor = await counterActor(db, webActor);
   if (body) {
     checkPermission(actor.role, "catalog", actor.issued_role);
-    if (await processed(db, actor, id(body.id, "Mã giao dịch")))
-      return Response.json({ ok: true, repeated: true });
-    const comboId = id(body.combo_id, "Combo"),
-      name = text(body.name, "Tên combo", 160),
+    const comboId = id(body.combo_id, "Combo");
+    const change = await catalogChange(
+      db,
+      actor,
+      webActor.device_id,
+      "combo_rules",
+      comboId,
+      body,
+    );
+    if (change.previous) return change.previous;
+    const name = text(body.name, "Tên combo", 160),
       price = money(body.price),
       active = body.active === false ? 0 : 1;
     if (
@@ -67,12 +67,17 @@ export async function webCombos(
         );
     });
     const existing = await db
-      .prepare("SELECT id FROM combo_rules WHERE store_id=? AND id=?")
+      .prepare(
+        "SELECT id,updated_at FROM combo_rules WHERE store_id=? AND id=?",
+      )
       .bind(actor.store_id, comboId)
       .first();
     if (body.update === true && !existing)
       throw new ApiError(404, "Không tìm thấy combo.");
-    const now = new Date().toISOString();
+    const before = Date.parse(String(existing?.updated_at ?? ""));
+    const now = new Date(
+      Math.max(Date.now(), Number.isFinite(before) ? before + 1 : 0),
+    ).toISOString();
     const records: SyncRecord[] = [
       {
         table: "combo_rules",
@@ -84,12 +89,11 @@ export async function webCombos(
           items_json: JSON.stringify(parts),
           active,
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${uuidv7()}`,
+          lww_key: change.version(now),
         },
       },
     ];
-    await submit(db, actor, id(body.id, "Mã giao dịch"), records);
-    return Response.json({ ok: true, id: comboId }, { status: 201 });
+    return change.save(records);
   }
   const viewing: Permission[] = ["sell", "catalog", "stock", "reports"];
   const allowed = viewing.some(

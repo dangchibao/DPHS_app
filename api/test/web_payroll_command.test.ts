@@ -44,8 +44,24 @@ it("Web cấu hình, chốt, hủy chốt lương; quầy trình duyệt không 
       quote_hash: quote.quote_hash,
       confirm_reconciled: true,
     };
-    await webPayrollCommand(db, web, issue);
-    await webPayrollCommand(db, web, issue); // gửi lại không tạo phiếu thứ hai
+    const first = await webPayrollCommand(db, web, issue);
+    expect(await first.json()).toMatchObject({ ok: true, id: issue.id });
+    const repeated = await webPayrollCommand(db, web, issue);
+    expect(await repeated.json()).toMatchObject({ ok: true, id: issue.id });
+    for (const extra of [
+      { month: "2026-10" },
+      { employee_id: "u2" },
+      { action: "void" },
+      { confirm_reconciled: false },
+      { quote_hash: "changed" },
+    ]) {
+      await expect(
+        webPayrollCommand(db, web, { ...issue, ...extra }),
+      ).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    }
+    await expect(
+      webPayrollCommand(db, { ...web, device_id: "web-two" }, issue),
+    ).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
     const history = (await (
       await webPayroll(
         db,
@@ -58,12 +74,17 @@ it("Web cấu hình, chốt, hủy chốt lương; quầy trình duyệt không 
     await expect(
       webPayrollCommand(db, web, { ...issue, id: uuidv7() }),
     ).rejects.toThrow();
-    await webPayrollCommand(db, web, {
+    const cancel = {
       action: "void",
       id: uuidv7(),
       run_id: history.rows[0].id,
       reason: "Chấm công sai",
-    });
+    };
+    await webPayrollCommand(db, web, cancel);
+    await webPayrollCommand(db, web, cancel);
+    await expect(
+      webPayrollCommand(db, web, { ...cancel, reason: "Khác" }),
+    ).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
     expect(
       sqlite.prepare("SELECT COUNT(*) n FROM payroll_voids").get()?.n,
     ).toBe(1);

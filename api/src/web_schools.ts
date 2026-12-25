@@ -10,9 +10,8 @@ import {
   nameContains,
   nameHint,
   pageOffset,
-  processed,
+  catalogChange,
   requireWeb,
-  submit,
 } from "./web_ops";
 
 const levels = ["Mầm non", "Tiểu học", "THCS", "THPT"];
@@ -52,7 +51,7 @@ export async function webSchools(
 ): Promise<Response> {
   requireWeb(webActor);
   const actor = await counterActor(db, webActor);
-  if (body) return save(db, actor, body);
+  if (body) return save(db, actor, webActor.device_id, body);
   const viewing: Permission[] = ["catalog", "sell", "reports"];
   const allowed = viewing.some(
     (p) =>
@@ -127,15 +126,43 @@ export async function webSchools(
 async function save(
   db: D1Database,
   actor: Actor,
+  browserId: string,
   body: Record<string, unknown>,
 ): Promise<Response> {
   checkPermission(actor.role, "catalog", actor.issued_role);
-  const mutationId = id(body.id, "Mã giao dịch");
-  if (await processed(db, actor, mutationId))
-    return Response.json({ ok: true, repeated: true });
   const action = body.action;
+  const change =
+    action === "save_school"
+      ? await catalogChange(
+          db,
+          actor,
+          browserId,
+          "schools",
+          id(body.school_id, "Trường"),
+          body,
+        )
+      : action === "save_class"
+        ? await catalogChange(
+            db,
+            actor,
+            browserId,
+            "school_classes",
+            id(body.class_id, "Lớp"),
+            body,
+          )
+        : action === "save_student"
+          ? await catalogChange(
+              db,
+              actor,
+              browserId,
+              "students",
+              id(body.student_id, "Học sinh"),
+              body,
+            )
+          : null;
+  if (!change) throw new ApiError(400, "Thao tác danh bạ trường không hợp lệ.");
+  if (change.previous) return change.previous;
   const records: SyncRecord[] = [];
-  let entity = "";
   if (action === "save_school") {
     const schoolId = id(body.school_id, "Trường"),
       name = text(body.name, "Tên trường", 160),
@@ -166,7 +193,7 @@ async function save(
           phone,
           kind: "school",
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${mutationId}`,
+          lww_key: change.version(now),
         },
       },
       {
@@ -179,11 +206,10 @@ async function save(
           customer_id: customerId,
           active: flag(body.active),
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${mutationId}`,
+          lww_key: change.version(now),
         },
       },
     );
-    entity = schoolId;
   } else if (action === "save_class") {
     const classId = id(body.class_id, "Lớp"),
       schoolId = id(body.school_id, "Trường"),
@@ -217,10 +243,9 @@ async function save(
         academic_year: year,
         active: flag(body.active),
         updated_at: now,
-        lww_key: `${now}|${actor.device_id}|${mutationId}`,
+        lww_key: change.version(now),
       },
     });
-    entity = classId;
   } else if (action === "save_student") {
     const studentId = id(body.student_id, "Học sinh"),
       classId = id(body.class_id, "Lớp"),
@@ -266,7 +291,7 @@ async function save(
           phone,
           kind: "parent",
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${mutationId}`,
+          lww_key: change.version(now),
         },
       },
       {
@@ -280,14 +305,12 @@ async function save(
           customer_id: customerId,
           active: flag(body.active),
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${mutationId}`,
+          lww_key: change.version(now),
         },
       },
     );
-    entity = studentId;
   } else {
     throw new ApiError(400, "Thao tác danh bạ trường không hợp lệ.");
   }
-  await submit(db, actor, mutationId, records);
-  return Response.json({ ok: true, id: entity }, { status: 201 });
+  return change.save(records);
 }

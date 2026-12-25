@@ -196,6 +196,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   ];
   late bool active = widget.row?['active'] != 0;
   late final ruleId = '${widget.row?['id'] ?? const Uuid().v7()}';
+  final pending = PendingSubmission(WebOperation.tailoringRules);
   final requestId = const Uuid().v7();
   bool busy = false;
   String error = '';
@@ -216,6 +217,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   String kindOf(String field) => field == 'weight' ? 'weight' : 'height';
 
   Future<void> save() async {
+    if (busy || pending.conflict) return;
     if (name.text.trim().isEmpty) {
       setState(() => error = 'Nhập tên bảng phụ thu.');
       return;
@@ -261,7 +263,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       error = '';
     });
     try {
-      await widget.client.post('/web/tailoring-rules', {
+      await pending.post(widget.client, {
         'id': requestId,
         'rule_id': ruleId,
         'update': widget.row != null,
@@ -274,7 +276,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = pending.message(e);
         });
       }
     }
@@ -286,6 +288,9 @@ class _RuleEditorState extends State<_RuleEditor> {
     width: 720,
     busy: busy,
     error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : save,
+    retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context, false),

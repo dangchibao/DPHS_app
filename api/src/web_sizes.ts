@@ -8,14 +8,7 @@ import {
 } from "./security";
 import { sizeBands } from "./sizes";
 import type { SyncRecord } from "./sync";
-import {
-  counterActor,
-  id,
-  processed,
-  requireWeb,
-  submit,
-  uuidv7,
-} from "./web_ops";
+import { counterActor, id, catalogChange, requireWeb } from "./web_ops";
 
 /** Thời điểm cập nhật luôn lớn hơn bản trước để LWW chọn đúng bản mới. */
 function stamp(previous: unknown, current: unknown): string {
@@ -38,11 +31,17 @@ export async function webSizes(
   const actor = await counterActor(db, webActor);
   if (body) {
     checkPermission(actor.role, "catalog", actor.issued_role);
-    const requestId = id(body.id, "Mã giao dịch");
-    if (await processed(db, actor, requestId))
-      return Response.json({ ok: true, repeated: true });
-    const ruleId = id(body.rule_id, "Bảng size"),
-      name = text(body.name, "Tên bảng size", 200),
+    const ruleId = id(body.rule_id, "Bảng size");
+    const change = await catalogChange(
+      db,
+      actor,
+      webActor.device_id,
+      "size_rules",
+      ruleId,
+      body,
+    );
+    if (change.previous) return change.previous;
+    const name = text(body.name, "Tên bảng size", 200),
       productId = body.product_id ? id(body.product_id, "Sản phẩm") : null,
       bands = sizeBands(body.bands);
     if (
@@ -86,12 +85,11 @@ export async function webSizes(
           config_json: JSON.stringify(bands),
           active: body.active === false ? 0 : 1,
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${uuidv7()}`,
+          lww_key: change.version(now),
         },
       },
     ];
-    await submit(db, actor, requestId, records);
-    return Response.json({ ok: true, id: ruleId }, { status: 201 });
+    return change.save(records);
   }
   const viewing: Permission[] = ["sell", "catalog", "stock"];
   const allowed = viewing.some(

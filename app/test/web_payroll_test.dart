@@ -10,7 +10,7 @@ import 'package:ngoc_thanh_pos/features/web/web_payroll_page.dart';
 void main() {
   for (final changeMonth in [false, true]) {
     testWidgets(
-      'Lịch sử tiếp ${changeMonth ? 'đổi kỳ không dùng cursor cũ' : 'cùng kỳ giữ cursor'}',
+      'Lịch sử tiếp ${changeMonth ? 'đổi kỳ ẩn nút và không dùng cursor cũ' : 'cùng kỳ giữ cursor'}',
       (tester) async {
         final calls = <Uri>[];
         final api = CloudApi(
@@ -41,8 +41,12 @@ void main() {
         await tester.pumpAndSettle();
         if (changeMonth) {
           await tester.enterText(find.byType(TextField), '2026-10');
+          await tester.pumpAndSettle();
+          expect(find.text('Lịch sử tiếp'), findsNothing);
+          await tester.tap(find.text('Xem kỳ lương'));
+        } else {
+          await tester.tap(find.text('Lịch sử tiếp'));
         }
-        await tester.tap(find.text('Lịch sử tiếp'));
         await tester.pumpAndSettle();
         expect(
           calls.last.queryParameters['month'],

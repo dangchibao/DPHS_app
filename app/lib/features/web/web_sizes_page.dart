@@ -314,6 +314,7 @@ class _SizeEditorState extends State<_SizeEditor> {
   late String? product = widget.row?['product_id'] as String?;
   late bool active = widget.row?['active'] != 0;
   late final ruleId = '${widget.row?['id'] ?? const Uuid().v7()}';
+  final pending = PendingSubmission(WebOperation.sizes);
   final requestId = const Uuid().v7();
   bool busy = false;
   String error = '';
@@ -328,6 +329,7 @@ class _SizeEditorState extends State<_SizeEditor> {
   }
 
   Future<void> save() async {
+    if (busy || pending.conflict) return;
     if (name.text.trim().isEmpty) {
       setState(() => error = 'Nhập tên bảng size.');
       return;
@@ -345,7 +347,7 @@ class _SizeEditorState extends State<_SizeEditor> {
       error = '';
     });
     try {
-      await widget.client.post('/web/sizes', {
+      await pending.post(widget.client, {
         'id': requestId,
         'rule_id': ruleId,
         'update': widget.row != null,
@@ -360,7 +362,7 @@ class _SizeEditorState extends State<_SizeEditor> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = pending.message(e);
         });
       }
     }
@@ -378,6 +380,9 @@ class _SizeEditorState extends State<_SizeEditor> {
     width: 760,
     busy: busy,
     error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : save,
+    retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context, false),

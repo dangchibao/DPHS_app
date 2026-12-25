@@ -170,6 +170,7 @@ class _ComboEditorState extends State<_ComboEditor> {
         ];
   late bool active = widget.row?['active'] != 0;
   late final comboId = '${widget.row?['id'] ?? const Uuid().v7()}';
+  final pending = PendingSubmission(WebOperation.combos);
   final requestId = const Uuid().v7();
   bool busy = false;
   String error = '';
@@ -185,6 +186,7 @@ class _ComboEditorState extends State<_ComboEditor> {
   }
 
   Future<void> save() async {
+    if (busy || pending.conflict) return;
     if (name.text.trim().isEmpty) {
       setState(() => error = 'Nhập tên combo.');
       return;
@@ -198,7 +200,7 @@ class _ComboEditorState extends State<_ComboEditor> {
       error = '';
     });
     try {
-      await widget.client.post('/web/combos', {
+      await pending.post(widget.client, {
         'id': requestId,
         'combo_id': comboId,
         'update': widget.row != null,
@@ -215,7 +217,7 @@ class _ComboEditorState extends State<_ComboEditor> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = pending.message(e);
         });
       }
     }
@@ -227,6 +229,9 @@ class _ComboEditorState extends State<_ComboEditor> {
     width: 600,
     busy: busy,
     error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : save,
+    retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context, false),

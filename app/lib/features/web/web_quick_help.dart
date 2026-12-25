@@ -113,6 +113,7 @@ List<String> _instructions(_Tab page, WebSession session) {
       'Chọn nhân viên và kỳ lương theo năm và tháng.',
       'Xem cấu hình lương, đối chiếu số công, hoa hồng và thưởng với dự tính.',
       'Chỉ chốt khi các khoản đã đúng. Kiểm tra phiếu vừa chốt trong lịch sử.',
+      'Nếu mất phản hồi, giữ hộp thoại và thử lại cùng yêu cầu. Nếu đã đóng, xem lại kỳ lương trước khi thao tác tiếp.',
     ],
     _Tab.devices => [
       'Chọn cửa hàng và kiểm tra tên cùng mã thiết bị.',
@@ -152,7 +153,7 @@ List<String> _instructions(_Tab page, WebSession session) {
       'QR tĩnh không báo tiền về. Kiểm tra giao dịch ngân hàng trước khi xác nhận đã thu.',
     ],
     _Tab.backup => [
-      'Xem tình trạng dữ liệu trước khi tải bản xuất.',
+      'Kiểm tra số liệu trước khi tải Excel. Tệp có chữ “chưa đủ” trong tên chỉ chứa một phần dữ liệu.',
       'Chọn nhóm dữ liệu cần tải và lưu tệp Excel ở nơi hạn chế truy cập.',
       'Muốn khôi phục toàn bộ hệ thống cần bản sao lưu cơ sở dữ liệu riêng.',
     ],

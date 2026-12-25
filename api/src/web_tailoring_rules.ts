@@ -8,14 +8,7 @@ import {
 } from "./security";
 import type { SyncRecord } from "./sync";
 import { parseTailorConfig } from "./tailoring";
-import {
-  counterActor,
-  id,
-  processed,
-  requireWeb,
-  submit,
-  uuidv7,
-} from "./web_ops";
+import { counterActor, id, catalogChange, requireWeb } from "./web_ops";
 
 /** Thời điểm cập nhật luôn lớn hơn bản trước để LWW chọn đúng bản mới. */
 function stamp(previous: unknown, current: unknown): string {
@@ -37,11 +30,17 @@ export async function webTailoringRules(
   const actor = await counterActor(db, webActor);
   if (body) {
     checkPermission(actor.role, "catalog", actor.issued_role);
-    const requestId = id(body.id, "Mã giao dịch");
-    if (await processed(db, actor, requestId))
-      return Response.json({ ok: true, repeated: true });
-    const ruleId = id(body.rule_id, "Bảng phụ thu"),
-      name = text(body.name, "Tên bảng phụ thu", 200),
+    const ruleId = id(body.rule_id, "Bảng phụ thu");
+    const change = await catalogChange(
+      db,
+      actor,
+      webActor.device_id,
+      "tailoring_rules",
+      ruleId,
+      body,
+    );
+    if (change.previous) return change.previous;
+    const name = text(body.name, "Tên bảng phụ thu", 200),
       config = parseTailorConfig(body.config);
     const existing = await db
       .prepare(
@@ -62,12 +61,11 @@ export async function webTailoringRules(
           config_json: JSON.stringify(config),
           active: body.active === false ? 0 : 1,
           updated_at: now,
-          lww_key: `${now}|${actor.device_id}|${uuidv7()}`,
+          lww_key: change.version(now),
         },
       },
     ];
-    await submit(db, actor, requestId, records);
-    return Response.json({ ok: true, id: ruleId }, { status: 201 });
+    return change.save(records);
   }
   const viewing: Permission[] = ["sell", "catalog"];
   const allowed = viewing.some(

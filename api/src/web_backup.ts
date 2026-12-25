@@ -3,44 +3,50 @@ import { auditStatement } from "./audit";
 import { ApiError, checkPermission, sha256 } from "./security";
 import { id, requireWeb } from "./web_ops";
 
-const datasets: Record<string, { title: string; sql: string }> = {
-  customers: {
-    title: "Khách hàng và công nợ",
-    sql: `SELECT c.name,c.phone,c.kind,COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
-      FROM customers c WHERE c.store_id=? ORDER BY c.name LIMIT 20000`,
-  },
-  products: {
-    title: "Sản phẩm, giá và tồn kho",
-    sql: `SELECT p.name,p.category,p.school_year,v.sku,v.barcode,v.size,v.color,v.unit,v.cost,v.price,v.active,COALESCE(b.quantity,0) quantity
+const datasets: Record<string, { title: string; sql: string; limit: number }> =
+  {
+    customers: {
+      limit: 20000,
+      title: "Khách hàng và công nợ",
+      sql: `SELECT c.name,c.phone,c.kind,COALESCE((SELECT SUM(r.amount) FROM receivable_ledger r WHERE r.store_id=c.store_id AND r.customer_id=c.id),0) debt
+      FROM customers c WHERE c.store_id=? ORDER BY c.name`,
+    },
+    products: {
+      limit: 20000,
+      title: "Sản phẩm, giá và tồn kho",
+      sql: `SELECT p.name,p.category,p.school_year,v.sku,v.barcode,v.size,v.color,v.unit,v.cost,v.price,v.active,COALESCE(b.quantity,0) quantity
       FROM product_variants v JOIN products p ON p.id=v.product_id
-      LEFT JOIN stock_balances b ON b.store_id=?1 AND b.variant_id=v.id ORDER BY p.name,v.size,v.color LIMIT 20000`,
-  },
-  invoices: {
-    title: "Hóa đơn và phiếu đổi trả",
-    sql: `SELECT d.code,d.type,d.kind,d.issued_at,c.name customer,d.subtotal,d.discount,d.total,
+      LEFT JOIN stock_balances b ON b.store_id=?1 AND b.variant_id=v.id ORDER BY p.name,v.size,v.color`,
+    },
+    invoices: {
+      limit: 20000,
+      title: "Hóa đơn và phiếu đổi trả",
+      sql: `SELECT d.code,d.type,d.kind,d.issued_at,c.name customer,d.subtotal,d.discount,d.total,
       COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.document_id=d.id AND p.direction='receive'),0) paid,
       EXISTS(SELECT 1 FROM document_events e WHERE e.store_id=d.store_id AND e.document_id=d.id AND e.type='CANCELLED') cancelled
       FROM documents d LEFT JOIN customers c ON c.id=d.customer_id
-      WHERE d.store_id=? AND d.type IN ('HD','DT','MR') ORDER BY d.issued_at DESC LIMIT 20000`,
-  },
-  lines: {
-    title: "Dòng hàng của hóa đơn",
-    sql: `SELECT d.code,d.issued_at,l.name,l.size,l.color,l.quantity,l.unit_price,l.discount
+      WHERE d.store_id=? AND d.type IN ('HD','DT','MR') ORDER BY d.issued_at DESC`,
+    },
+    lines: {
+      limit: 50000,
+      title: "Dòng hàng của hóa đơn",
+      sql: `SELECT d.code,d.issued_at,l.name,l.size,l.color,l.quantity,l.unit_price,l.discount
       FROM invoice_lines l JOIN documents d ON d.id=l.document_id
-      WHERE d.store_id=? AND d.type IN ('HD','DT','MR') ORDER BY d.issued_at DESC,d.code LIMIT 50000`,
-  },
-  stock: {
-    title: "Sổ kho (nhập, xuất, điều chỉnh)",
-    sql: `SELECT m.created_at,m.kind,p.name,v.size,v.color,m.quantity,m.reason,u.display_name
+      WHERE d.store_id=? AND d.type IN ('HD','DT','MR') ORDER BY d.issued_at DESC,d.code`,
+    },
+    stock: {
+      limit: 50000,
+      title: "Sổ kho (nhập, xuất, điều chỉnh)",
+      sql: `SELECT m.created_at,m.kind,p.name,v.size,v.color,m.quantity,m.reason,u.display_name
       FROM stock_movements m JOIN product_variants v ON v.id=m.variant_id JOIN products p ON p.id=v.product_id
-      LEFT JOIN users u ON u.id=m.user_id WHERE m.store_id=? ORDER BY m.created_at DESC LIMIT 50000`,
-  },
-};
+      LEFT JOIN users u ON u.id=m.user_id WHERE m.store_id=? ORDER BY m.created_at DESC`,
+    },
+  };
 
 /**
  * Sao lưu trên Web: Web không tự khôi phục dữ liệu (khôi phục phải do chủ làm
  * trên database mới, tách biệt). Ở đây chủ xem tình trạng dữ liệu và tải bản
- * xuất CSV để giữ riêng; mỗi lần tải được ghi vào nhật ký.
+ * xuất Excel để giữ riêng; mỗi lần tải được ghi vào nhật ký.
  */
 export async function webBackup(
   db: D1Database,
@@ -54,7 +60,8 @@ export async function webBackup(
     const requestId = id(body.id, "Mã yêu cầu"),
       name = String(body.dataset ?? "");
     const set = datasets[name];
-    if (!set) throw new ApiError(400, "Bộ dữ liệu không hợp lệ.");
+    if (!Object.hasOwn(datasets, name))
+      throw new ApiError(400, "Bộ dữ liệu không hợp lệ.");
     const hash = await sha256(
       JSON.stringify({ user: actor.user_id, device: actor.device_id, name }),
     );
@@ -86,12 +93,15 @@ export async function webBackup(
           { dataset: name },
         ),
       ]);
-    const rows = await db.prepare(set.sql).bind(actor.store_id).all();
+    const rows = await db
+      .prepare(`${set.sql} LIMIT ?2`)
+      .bind(actor.store_id, set.limit + 1)
+      .all();
     return Response.json({
       dataset: name,
       title: set.title,
-      rows: rows.results,
-      truncated: rows.results.length >= 20000,
+      rows: rows.results.slice(0, set.limit),
+      truncated: rows.results.length > set.limit,
     });
   }
   const count = (sql: string) => db.prepare(sql).bind(actor.store_id);

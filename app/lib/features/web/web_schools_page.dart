@@ -49,6 +49,18 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
     }
   }
 
+  List<Map<String, Object?>> get availableClasses {
+    final activeSchools = schools
+        .where((s) => s['active'] == 1)
+        .map((s) => s['id'])
+        .toSet();
+    return classes
+        .where(
+          (c) => c['active'] == 1 && activeSchools.contains(c['school_id']),
+        )
+        .toList();
+  }
+
   Future<void> run(Widget Function() dialog, String done) async {
     final saved = await showDialog<bool>(
       context: context,
@@ -113,10 +125,7 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
         await run(
           () => _StudentDialog(
             client: client,
-            classes: [
-              for (final c in classes)
-                if (c['active'] == 1) c,
-            ],
+            classes: availableClasses,
             row: student,
           ),
           'Đã lưu học sinh.',
@@ -129,10 +138,8 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
 
   @override
   Widget build(BuildContext context) {
-    final yearClasses = [
-      for (final c in classes)
-        if (c['active'] == 1) c,
-    ];
+    final yearClasses = availableClasses;
+    final unavailable = busy || error.isNotEmpty;
     return PageBody(
       children: [
         PageHeader(
@@ -141,7 +148,7 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
           actions: [
             if (widget.canEdit) ...[
               FilledButton.icon(
-                onPressed: busy
+                onPressed: unavailable
                     ? null
                     : () => run(
                         () => _SchoolDialog(client: client),
@@ -151,7 +158,7 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
                 label: const Text('Thêm trường'),
               ),
               OutlinedButton.icon(
-                onPressed: busy || schools.isEmpty
+                onPressed: unavailable || !schools.any((s) => s['active'] == 1)
                     ? null
                     : () => run(
                         () => _ClassDialog(client: client, schools: schools),
@@ -161,7 +168,7 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
                 label: const Text('Thêm lớp'),
               ),
               OutlinedButton.icon(
-                onPressed: busy || yearClasses.isEmpty
+                onPressed: unavailable || yearClasses.isEmpty
                     ? null
                     : () => run(
                         () => _StudentDialog(
@@ -177,80 +184,88 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
           ],
         ),
         BusyBar(busy),
-        if (error.isNotEmpty) InlineMessage(error, tone: Tone.danger),
-        SectionCard(
-          title: 'Trường (${schools.length})',
-          child: schools.isEmpty
-              ? const EmptyState(
-                  icon: Icons.school_outlined,
-                  title: 'Chưa có trường nào',
-                )
-              : AppTable(
-                  columns: const [
-                    'Trường',
-                    'Cấp',
-                    'Số lớp',
-                    'Công nợ',
-                    'Trạng thái',
-                  ],
-                  rightAligned: const {2, 3},
-                  onRowTap: widget.canEdit
-                      ? (i) => run(
-                          () => _SchoolDialog(client: client, row: schools[i]),
-                          'Đã lưu trường.',
-                        )
-                      : null,
-                  rows: [
-                    for (final s in schools)
-                      [
-                        '${s['name']}',
-                        '${s['level']}',
-                        '${s['class_count']}',
-                        vnd(intOf(s['debt'])),
-                        s['active'] == 1 ? 'Đang hoạt động' : 'Ngừng',
-                      ],
-                  ],
-                  badge: (c, v) => c == 4
-                      ? StatusPill(
-                          v,
-                          tone: v == 'Ngừng' ? Tone.neutral : Tone.success,
-                        )
-                      : Text(v),
-                ),
-        ),
-        const SizedBox(height: Gap.md),
-        SectionCard(
-          title: 'Lớp (${classes.length})',
-          child: classes.isEmpty
-              ? const EmptyState(
-                  icon: Icons.class_outlined,
-                  title: 'Chưa có lớp nào',
-                )
-              : AppTable(
-                  columns: const ['Lớp', 'Trường', 'Niên khóa', 'Học sinh'],
-                  rightAligned: const {3},
-                  onRowTap: widget.canEdit
-                      ? (i) => run(
-                          () => _ClassDialog(
-                            client: client,
-                            schools: schools,
-                            row: classes[i],
-                          ),
-                          'Đã lưu lớp.',
-                        )
-                      : null,
-                  rows: [
-                    for (final c in classes)
-                      [
-                        '${c['name']}${c['active'] == 1 ? '' : ' (ngừng)'}',
-                        '${c['school_name']}',
-                        '${c['academic_year']}',
-                        '${c['student_count']}',
-                      ],
-                  ],
-                ),
-        ),
-        const SizedBox(height: Gap.md),
+        if (error.isNotEmpty)
+          InlineMessage(
+            error,
+            tone: Tone.danger,
+            action: TextButton(onPressed: load, child: const Text('Thử lại')),
+          ),
+        if (error.isEmpty) ...[
+          SectionCard(
+            title: 'Trường (${schools.length})',
+            child: schools.isEmpty
+                ? const EmptyState(
+                    icon: Icons.school_outlined,
+                    title: 'Chưa có trường nào',
+                  )
+                : AppTable(
+                    columns: const [
+                      'Trường',
+                      'Cấp',
+                      'Số lớp',
+                      'Công nợ',
+                      'Trạng thái',
+                    ],
+                    rightAligned: const {2, 3},
+                    onRowTap: !unavailable && widget.canEdit
+                        ? (i) => run(
+                            () =>
+                                _SchoolDialog(client: client, row: schools[i]),
+                            'Đã lưu trường.',
+                          )
+                        : null,
+                    rows: [
+                      for (final s in schools)
+                        [
+                          '${s['name']}',
+                          '${s['level']}',
+                          '${s['class_count']}',
+                          vnd(intOf(s['debt'])),
+                          s['active'] == 1 ? 'Đang hoạt động' : 'Ngừng',
+                        ],
+                    ],
+                    badge: (c, v) => c == 4
+                        ? StatusPill(
+                            v,
+                            tone: v == 'Ngừng' ? Tone.neutral : Tone.success,
+                          )
+                        : Text(v),
+                  ),
+          ),
+          const SizedBox(height: Gap.md),
+          SectionCard(
+            title: 'Lớp (${classes.length})',
+            child: classes.isEmpty
+                ? const EmptyState(
+                    icon: Icons.class_outlined,
+                    title: 'Chưa có lớp nào',
+                  )
+                : AppTable(
+                    columns: const ['Lớp', 'Trường', 'Niên khóa', 'Học sinh'],
+                    rightAligned: const {3},
+                    onRowTap: !unavailable && widget.canEdit
+                        ? (i) => run(
+                            () => _ClassDialog(
+                              client: client,
+                              schools: schools,
+                              row: classes[i],
+                            ),
+                            'Đã lưu lớp.',
+                          )
+                        : null,
+                    rows: [
+                      for (final c in classes)
+                        [
+                          '${c['name']}${c['active'] == 1 ? '' : ' (ngừng)'}',
+                          '${c['school_name']}',
+                          '${c['academic_year']}',
+                          '${c['student_count']}',
+                        ],
+                    ],
+                  ),
+          ),
+          const SizedBox(height: Gap.md),
+        ],
         SectionCard(
           title: 'Học sinh',
           child: Column(
@@ -270,38 +285,39 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
                       onSubmitted: (_) => load(),
                     ),
                   ),
-                  SizedBox(
-                    width: 240,
-                    child: DropdownButtonFormField<String?>(
-                      key: ValueKey(schoolFilter),
-                      initialValue: schoolFilter,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Lọc theo trường',
-                        isDense: true,
-                      ),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('Tất cả trường'),
+                  if (error.isEmpty)
+                    SizedBox(
+                      width: 240,
+                      child: DropdownButtonFormField<String?>(
+                        key: ValueKey(schoolFilter),
+                        initialValue: schoolFilter,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Lọc theo trường',
+                          isDense: true,
                         ),
-                        for (final s in schools)
-                          DropdownMenuItem<String?>(
-                            value: '${s['id']}',
-                            child: Text(
-                              '${s['name']}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Tất cả trường'),
                           ),
-                      ],
-                      onChanged: (v) {
-                        schoolFilter = v;
-                        classFilter = null;
-                        load();
-                      },
+                          for (final s in schools)
+                            DropdownMenuItem<String?>(
+                              value: '${s['id']}',
+                              child: Text(
+                                '${s['name']}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) {
+                          schoolFilter = v;
+                          classFilter = null;
+                          load();
+                        },
+                      ),
                     ),
-                  ),
-                  if (schoolFilter != null)
+                  if (error.isEmpty && schoolFilter != null)
                     SizedBox(
                       width: 240,
                       child: DropdownButtonFormField<String?>(
@@ -340,13 +356,13 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
                 ],
               ),
               const SizedBox(height: Gap.sm),
-              pager,
+              if (error.isEmpty) pager,
               if (students.isEmpty && !busy && error.isEmpty)
                 const EmptyState(
                   icon: Icons.person_outline,
                   title: 'Không có học sinh phù hợp',
                 )
-              else
+              else if (students.isNotEmpty)
                 AppTable(
                   columns: const ['Mã', 'Học sinh', 'Lớp', 'Phụ huynh', 'SĐT'],
                   onRowTap: (i) => history(students[i]),
@@ -372,19 +388,21 @@ class _WebSchoolsPageState extends State<WebSchoolsPage>
 mixin _Save<T extends StatefulWidget> on State<T> {
   bool busy = false;
   String error = '';
+  final pending = PendingSubmission(WebOperation.schools);
   Future<void> send(OpsClient client, Map<String, Object?> body) async {
+    if (busy || pending.conflict) return;
     setState(() {
       busy = true;
       error = '';
     });
     try {
-      await client.post('/web/schools', body);
+      await pending.post(client, body);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = pending.message(e);
         });
       }
     }
@@ -422,6 +440,9 @@ class _SchoolDialogState extends State<_SchoolDialog> with _Save {
     width: 480,
     busy: busy,
     error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : () => send(widget.client, const {}),
+    retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context, false),
@@ -495,9 +516,12 @@ class _ClassDialogState extends State<_ClassDialog> with _Save {
   late final year = TextEditingController(
     text: '${widget.row?['academic_year'] ?? ''}',
   );
-  late String? schoolId = widget.row == null
-      ? null
-      : '${widget.row!['school_id']}';
+  late String? schoolId =
+      widget.schools.any(
+        (s) => s['active'] == 1 && s['id'] == widget.row?['school_id'],
+      )
+      ? widget.row!['school_id'] as String
+      : null;
   late bool active = widget.row?['active'] != 0;
   late final classId = '${widget.row?['id'] ?? const Uuid().v7()}';
   final requestId = const Uuid().v7();
@@ -515,6 +539,9 @@ class _ClassDialogState extends State<_ClassDialog> with _Save {
     width: 480,
     busy: busy,
     error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : () => send(widget.client, const {}),
+    retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context, false),
@@ -548,13 +575,18 @@ class _ClassDialogState extends State<_ClassDialog> with _Save {
     ],
     child: Column(
       children: [
+        if (widget.row != null && schoolId == null)
+          const InlineMessage(
+            'Trường cũ đã ngừng hoạt động. Chọn trường đang hoạt động trước khi lưu.',
+            tone: Tone.warning,
+          ),
         DropdownButtonFormField<String>(
           initialValue: schoolId,
           isExpanded: true,
           decoration: const InputDecoration(labelText: 'Trường'),
           items: [
             for (final s in widget.schools)
-              if (s['active'] == 1 || s['id'] == schoolId)
+              if (s['active'] == 1)
                 DropdownMenuItem(
                   value: '${s['id']}',
                   child: Text('${s['name']}', overflow: TextOverflow.ellipsis),
@@ -603,9 +635,10 @@ class _StudentDialogState extends State<_StudentDialog> with _Save {
   late final phone = TextEditingController(
     text: '${widget.row?['phone'] ?? ''}',
   );
-  late String? classId = widget.row == null
-      ? null
-      : '${widget.row!['class_id']}';
+  late String? classId =
+      widget.classes.any((c) => c['id'] == widget.row?['class_id'])
+      ? widget.row!['class_id'] as String
+      : null;
   late bool active = widget.row?['active'] != 0;
   late final studentId = '${widget.row?['id'] ?? const Uuid().v7()}';
   final requestId = const Uuid().v7();
@@ -625,6 +658,9 @@ class _StudentDialogState extends State<_StudentDialog> with _Save {
     width: 520,
     busy: busy,
     error: error,
+    unconfirmed: pending.pending,
+    retry: pending.conflict ? null : () => send(widget.client, const {}),
+    retryLabel: 'Thử lưu lại',
     actions: [
       TextButton(
         onPressed: busy ? null : () => Navigator.pop(context, false),
@@ -660,6 +696,11 @@ class _StudentDialogState extends State<_StudentDialog> with _Save {
     ],
     child: Column(
       children: [
+        if (widget.row != null && classId == null)
+          const InlineMessage(
+            'Lớp cũ hoặc trường đã ngừng hoạt động. Chọn lớp đang hoạt động trước khi lưu.',
+            tone: Tone.warning,
+          ),
         DropdownButtonFormField<String>(
           initialValue: classId,
           isExpanded: true,

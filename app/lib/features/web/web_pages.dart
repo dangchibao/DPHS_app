@@ -5,6 +5,7 @@ import '../../core/money.dart';
 import '../../core/ui/app_theme.dart';
 import '../../core/ui/widgets.dart';
 import 'web_data.dart';
+import 'web_ops_widgets.dart' show foldVi;
 
 String _cell(Object? value, bool money) => value is BigInt
     ? (money ? formatWholeVnd(value) : value.toString())
@@ -483,7 +484,13 @@ class ReportListPage extends StatefulWidget {
 }
 
 class _ReportListPageState extends State<ReportListPage> {
-  String query = '';
+  final search = TextEditingController();
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   late int filter = widget.initialFilter;
   int visible = 100;
 
@@ -505,7 +512,7 @@ class _ReportListPageState extends State<ReportListPage> {
           builder: (context) {
             final source = widget.hub.data!.tables[widget.table]!;
             final all = source.rows;
-            final needle = query.trim().toLowerCase();
+            final needle = foldVi(search.text.trim());
             var shown = all.where((r) {
               if (widget.filters.isNotEmpty &&
                   !widget.filters[filter].test(r)) {
@@ -513,7 +520,7 @@ class _ReportListPageState extends State<ReportListPage> {
               }
               if (needle.isEmpty) return true;
               return widget.searchColumns.any(
-                (c) => '${r[c]}'.toLowerCase().contains(needle),
+                (c) => foldVi('${r[c] ?? ''}').contains(needle),
               );
             }).toList();
             final total = shown.length;
@@ -537,10 +544,8 @@ class _ReportListPageState extends State<ReportListPage> {
                     width: 320,
                     child: SearchBox(
                       hint: 'Tìm trong danh sách',
-                      onChanged: (v) => setState(() {
-                        query = v;
-                        visible = 100;
-                      }),
+                      controller: search,
+                      onChanged: (_) => setState(() => visible = 100),
                     ),
                   ),
                   for (var i = 0; i < widget.filters.length; i++)

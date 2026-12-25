@@ -21,14 +21,32 @@ class WebPayrollPage extends StatefulWidget {
 
 class _WebPayrollPageState extends State<WebPayrollPage> {
   final month = TextEditingController(
-    text: DateTime.now().toIso8601String().substring(0, 7),
+    text: DateTime.now()
+        .toUtc()
+        .add(const Duration(hours: 7))
+        .toIso8601String()
+        .substring(0, 7),
   );
   List<Map<String, dynamic>> employees = [], rows = [];
   Map<String, Object?>? quote;
   String? employee, error;
   String rosterCursor = '', historyCursor = '';
-  String? historyEmployee, historyMonth;
+  bool get canLoad => !busy && employee != null;
+  bool validPeriod(String value) =>
+      RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(value) &&
+      value.compareTo('2000-01') >= 0 &&
+      value.compareTo('9998-12') <= 0;
+
+  void clearHistory() {
+    rows = [];
+    quote = null;
+    moreHistory = false;
+    historyCursor = '';
+    error = null;
+  }
+
   bool busy = false, moreEmployees = false, moreHistory = false;
+  bool sending = false;
   @override
   void initState() {
     super.initState();
@@ -43,20 +61,20 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
 
   Future<void> roster({bool next = false}) async {
     if (busy) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      clearHistory();
+    });
     try {
       final data = await widget.api.send(
         '/web/payroll${next ? '?cursor=${Uri.encodeComponent(rosterCursor)}' : ''}',
       );
       if (mounted) {
         setState(() {
-          employees = (data['employees'] as List).cast<Map<String, dynamic>>();
+          employees = [if (next) ...employees, ...rowsOf(data, 'employees')];
           rosterCursor = data['cursor'] as String;
           moreEmployees = data['has_more'] == true;
-          employee = employees.firstOrNull?['id'] as String?;
-          rows = [];
-          quote = null;
-          error = null;
+          employee ??= employees.firstOrNull?['id'] as String?;
         });
       }
     } catch (e) {
@@ -69,26 +87,21 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
   Future<void> load({bool preview = false, bool next = false}) async {
     if (busy || employee == null) return;
     final requestedEmployee = employee!, requestedMonth = month.text.trim();
-    if (!RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(requestedMonth)) {
+    if (!validPeriod(requestedMonth)) {
       setState(() => error = 'Nhập kỳ lương dạng năm-tháng, ví dụ 2026-11.');
       return;
     }
     setState(() {
       busy = true;
       error = null;
-      quote = null;
-      if (!next) rows = [];
+      if (!next) clearHistory();
     });
     try {
       final query = Uri(
         queryParameters: {
           'employee_id': requestedEmployee,
           'month': requestedMonth,
-          if (!preview &&
-              next &&
-              requestedEmployee == historyEmployee &&
-              requestedMonth == historyMonth)
-            'cursor': historyCursor,
+          if (next && moreHistory) 'cursor': historyCursor,
         },
       ).query;
       final data = await widget.api.send(
@@ -97,13 +110,18 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
       if (mounted) {
         setState(() {
           if (preview) {
+            if (data['employee_id'] != requestedEmployee ||
+                data['period_start'] != '$requestedMonth-01' ||
+                data['totals'] is! Map ||
+                data['quote_hash'] is! String ||
+                (data['quote_hash'] as String).isEmpty) {
+              throw const FormatException();
+            }
             quote = data;
           } else {
-            rows = (data['rows'] as List).cast<Map<String, dynamic>>();
+            rows = [if (next) ...rows, ...rowsOf(data)];
             historyCursor = data['cursor'] as String;
             moreHistory = data['has_more'] == true;
-            historyEmployee = requestedEmployee;
-            historyMonth = requestedMonth;
           }
         });
       }
@@ -119,13 +137,13 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
   Future<void> configure() async {
     final id = employee, period = month.text.trim();
     if (busy || id == null) return;
-    if (!RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(period)) {
+    if (!validPeriod(period)) {
       setState(() => error = 'Nhập kỳ lương dạng năm-tháng, ví dụ 2026-11.');
       return;
     }
     setState(() {
       busy = true;
-      error = null;
+      clearHistory();
     });
     Map<String, Object?> data;
     try {
@@ -163,24 +181,25 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
   Future<void> command(Map<String, Object?> body, String done) async {
     if (busy) return;
     setState(() {
-      busy = true;
-      error = null;
+      busy = sending = true;
+      clearHistory();
     });
-    // Không gom lỗi vào biến cục bộ rồi đọc sau try: dart2js từng sinh mã hỏng
-    // (ReferenceError) cho kiểu viết đó dù test trên máy ảo Dart vẫn đạt.
-    try {
-      await client.post('/web/payroll', {'id': const Uuid().v7(), ...body});
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          error = friendlyError(e);
-        });
-      }
-      return;
-    }
+    final commandId = const Uuid().v7();
+    final result = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          _PayrollCommand(client: client, body: {'id': commandId, ...body}),
+    );
     if (!mounted) return;
-    setState(() => busy = false);
+    setState(() {
+      busy = sending = false;
+      error = result == ''
+          ? null
+          : result ??
+                'Chưa xác nhận. Xem lại kỳ lương trước khi thao tác tiếp.';
+    });
+    if (result != '') return;
     toast(context, done);
     await load();
   }
@@ -318,9 +337,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
                     ? null
                     : (v) => setState(() {
                         employee = v;
-                        rows = [];
-                        quote = null;
-                        moreHistory = false;
+                        clearHistory();
                       }),
               ),
             ),
@@ -329,14 +346,7 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
               child: TextField(
                 controller: month,
                 enabled: !busy,
-                onChanged: (_) {
-                  if (quote != null || rows.isNotEmpty) {
-                    setState(() {
-                      quote = null;
-                      rows = [];
-                    });
-                  }
-                },
+                onChanged: (_) => setState(clearHistory),
                 decoration: const InputDecoration(
                   labelText: 'Kỳ lương',
                   hintText: '2026-11',
@@ -345,15 +355,15 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
               ),
             ),
             FilledButton(
-              onPressed: busy ? null : () => load(),
+              onPressed: canLoad ? () => load() : null,
               child: const Text('Xem kỳ lương'),
             ),
             OutlinedButton(
-              onPressed: busy ? null : () => load(preview: true),
+              onPressed: canLoad ? () => load(preview: true) : null,
               child: const Text('Dự tính hiện tại'),
             ),
             OutlinedButton(
-              onPressed: busy ? null : configure,
+              onPressed: canLoad ? configure : null,
               child: const Text('Cấu hình lương'),
             ),
             if (moreEmployees)
@@ -365,9 +375,15 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
         ),
       ),
       const SizedBox(height: Gap.md),
-      BusyBar(busy),
+      BusyBar(busy && !sending),
       if (error != null) ...[
-        InlineMessage(error!, tone: Tone.danger),
+        InlineMessage(
+          error!,
+          tone: Tone.danger,
+          action: employees.isEmpty && !busy
+              ? TextButton(onPressed: roster, child: const Text('Thử lại'))
+              : null,
+        ),
         const SizedBox(height: Gap.md),
       ],
       if (quote != null)
@@ -427,7 +443,12 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
             ),
           ),
         ),
-      if (!busy && error == null && quote == null && rows.isEmpty)
+      if (!busy && error == null && employees.isEmpty)
+        const EmptyState(
+          icon: Icons.person_outline,
+          title: 'Chưa có nhân viên tại cửa hàng',
+        )
+      else if (!busy && error == null && quote == null && rows.isEmpty)
         const EmptyState(
           icon: Icons.payments_outlined,
           title: 'Chọn nhân viên và kỳ lương',
@@ -447,5 +468,60 @@ class _WebPayrollPageState extends State<WebPayrollPage> {
         style: TextStyle(color: AppColors.muted, fontSize: 13),
       ),
     ],
+  );
+}
+
+class _PayrollCommand extends StatefulWidget {
+  const _PayrollCommand({required this.client, required this.body});
+  final OpsClient client;
+  final Map<String, Object?> body;
+  @override
+  State<_PayrollCommand> createState() => _PayrollCommandState();
+}
+
+class _PayrollCommandState extends State<_PayrollCommand> {
+  final pending = PendingSubmission(WebOperation.payroll);
+  String error = '';
+  bool busy = false;
+  @override
+  void initState() {
+    super.initState();
+    send();
+  }
+
+  Future<void> send() async {
+    if (busy || pending.conflict) return;
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await pending.post(widget.client, widget.body);
+      if (mounted) Navigator.pop(context, '');
+    } catch (e) {
+      if (!mounted) return;
+      if (!pending.pending) {
+        Navigator.pop(context, pending.message(e));
+        return;
+      }
+      setState(() {
+        busy = false;
+        error = pending.message(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OpsDialog(
+    title: widget.body['action'] == 'issue' ? 'Chốt lương' : 'Hủy chốt lương',
+    busy: busy,
+    error: error,
+    unconfirmed: true,
+    retry: pending.conflict ? null : send,
+    retryLabel: 'Thử lại cùng yêu cầu',
+    actions: const [],
+    child: Text(
+      busy ? 'Đang kiểm tra kết quả…' : 'Xem lại kỳ lương nếu đóng cửa sổ này.',
+    ),
   );
 }

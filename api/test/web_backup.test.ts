@@ -7,7 +7,7 @@ const uid = (n: number) =>
 const base = new URL("https://fixture.test/web/backup");
 const json = async (r: Response) => (await r.json()) as Record<string, any>;
 
-it("Web sao lưu: xem tình trạng, tải CSV có ghi nhật ký, gửi lại không ghi trùng, chặn vai trò thấp", async () => {
+it("Web sao lưu: xem tình trạng, tải Excel có ghi nhật ký, gửi lại không ghi trùng, chặn vai trò thấp", async () => {
   const f = fixture();
   try {
     f.sqlite.exec(
@@ -39,6 +39,27 @@ it("Web sao lưu: xem tình trạng, tải CSV có ghi nhật ký, gửi lại k
     expect(audits.n).toBe(1);
     await expect(pull(1, "products")).rejects.toMatchObject({ status: 409 });
     await expect(pull(2, "secrets")).rejects.toMatchObject({ status: 400 });
+    await expect(pull(3, "constructor")).rejects.toMatchObject({ status: 400 });
+    const count = Number(
+      f.sqlite
+        .prepare("SELECT COUNT(*) n FROM customers WHERE store_id='s1'")
+        .get()?.n,
+    );
+    f.sqlite
+      .prepare(
+        `WITH RECURSIVE q(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM q WHERE n<?)
+        INSERT INTO customers(id,name,phone,store_id,updated_at) SELECT 'qa'||n,'Khách '||n,'090'||n,'s1','2026-12-25' FROM q`,
+      )
+      .run(20000 - count);
+    const full = await pull(4, "customers");
+    expect(full.rows).toHaveLength(20000);
+    expect(full.truncated).toBe(false);
+    f.sqlite.exec(
+      "INSERT INTO customers(id,name,phone,store_id,updated_at) VALUES('qa-last','Cuối','099999','s1','2026-12-25')",
+    );
+    const extra = await pull(5, "customers");
+    expect(extra.rows).toHaveLength(20000);
+    expect(extra.truncated).toBe(true);
     await expect(
       webBackup(
         f.db,

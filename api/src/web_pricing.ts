@@ -8,14 +8,7 @@ import {
   type Permission,
 } from "./security";
 import type { SyncRecord } from "./sync";
-import {
-  counterActor,
-  id,
-  processed,
-  requireWeb,
-  submit,
-  uuidv7,
-} from "./web_ops";
+import { counterActor, id, catalogChange, requireWeb } from "./web_ops";
 
 function date(value: unknown, label: string): string | null {
   if (value === null || value === undefined || value === "") return null;
@@ -36,11 +29,17 @@ export async function webPricing(
   const actor = await counterActor(db, webActor);
   if (body) {
     checkPermission(actor.role, "catalog", actor.issued_role);
-    const requestId = id(body.id, "Mã giao dịch");
-    if (await processed(db, actor, requestId))
-      return Response.json({ ok: true, repeated: true });
-    const ruleId = id(body.rule_id, "Quy tắc"),
-      kind = String(body.kind ?? ""),
+    const ruleId = id(body.rule_id, "Quy tắc");
+    const change = await catalogChange(
+      db,
+      actor,
+      webActor.device_id,
+      "commercial_rules",
+      ruleId,
+      body,
+    );
+    if (change.previous) return change.previous;
+    const kind = String(body.kind ?? ""),
       name = text(body.name, "Tên", 200),
       active = body.active === false ? 0 : 1;
     if (!["price_list", "promotion"].includes(kind))
@@ -65,7 +64,18 @@ export async function webPricing(
       value: kind === "price_list" ? 0 : Number(raw.value ?? 0),
       voucher: kind === "price_list" ? "" : String(raw.voucher ?? "").trim(),
     };
-    const now = new Date().toISOString();
+    const existing = await db
+      .prepare(
+        "SELECT id,updated_at FROM commercial_rules WHERE store_id=? AND id=?",
+      )
+      .bind(actor.store_id, ruleId)
+      .first();
+    if (body.update === true && !existing)
+      throw new ApiError(404, "Không tìm thấy bảng giá/khuyến mãi.");
+    const before = Date.parse(String(existing?.updated_at ?? ""));
+    const now = new Date(
+      Math.max(Date.now(), Number.isFinite(before) ? before + 1 : 0),
+    ).toISOString();
     const row = {
       id: ruleId,
       store_id: actor.store_id,
@@ -74,18 +84,11 @@ export async function webPricing(
       config_json: JSON.stringify(config),
       active,
       updated_at: now,
-      lww_key: `${now}|${actor.device_id}|${uuidv7()}`,
+      lww_key: change.version(now),
     };
     parseRule(row); // báo lỗi dễ hiểu ngay thay vì bị từ chối khi ghi
-    const existing = await db
-      .prepare("SELECT id FROM commercial_rules WHERE store_id=? AND id=?")
-      .bind(actor.store_id, ruleId)
-      .first();
-    if (body.update === true && !existing)
-      throw new ApiError(404, "Không tìm thấy bảng giá/khuyến mãi.");
     const records: SyncRecord[] = [{ table: "commercial_rules", row }];
-    await submit(db, actor, requestId, records);
-    return Response.json({ ok: true, id: ruleId }, { status: 201 });
+    return change.save(records);
   }
   const viewing: Permission[] = ["sell", "catalog", "reports"];
   const allowed = viewing.some(

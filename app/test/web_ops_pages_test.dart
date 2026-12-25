@@ -766,7 +766,11 @@ void main() {
   ) async {
     await _wide(t);
     t.view.physicalSize = const Size(390, 844);
-    final api = _FakeApi((path, body) => {'rows': []});
+    final api = _FakeApi(
+      (path, body) => body == null
+          ? {'rows': []}
+          : {'ok': true, 'id': body['rule_id'], 'request_id': body['id']},
+    );
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(body: WebTailoringRulesPage(api: api, canEdit: true)),

@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../core/friendly_error.dart';
 import '../../core/ui/app_theme.dart';
 import 'web_ops_widgets.dart';
 
@@ -30,6 +29,7 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
       days = TextEditingController(text: '26'),
       commission = TextEditingController(text: '0');
   final tiers = <(TextEditingController, TextEditingController)>[];
+  final pending = PendingSubmission(WebOperation.payroll);
   bool busy = false;
   String error = '';
 
@@ -65,6 +65,7 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
   }
 
   Future<void> save() async {
+    if (busy || pending.conflict) return;
     final standard = int.tryParse(days.text) ?? 0;
     final percent = double.tryParse(
       commission.text.trim().replaceAll(',', '.'),
@@ -78,11 +79,16 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
       message = 'Nhập lương cơ bản (có thể là 0).';
     } else if (standard < 1 || standard > 31) {
       message = 'Ngày công chuẩn từ 1 đến 31.';
+    } else if (!RegExp(r'^\d{1,3}([.,]\d{1,2})?$')
+        .hasMatch(commission.text.trim())) {
+      message = 'Nhập hoa hồng với tối đa 2 chữ số sau dấu phẩy.';
     } else if (percent == null ||
         !percent.isFinite ||
         percent < 0 ||
         percent > 100) {
       message = 'Hoa hồng từ 0 đến 100%.';
+    } else if (tiers.any((t) => t.$1.text.isEmpty || t.$2.text.isEmpty)) {
+      message = 'Nhập đủ doanh số và tiền thưởng cho từng mức.';
     } else if ({for (final t in bonus) t['threshold']}.length != bonus.length) {
       message = 'Hai mức thưởng không được trùng doanh số.';
     }
@@ -95,7 +101,7 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
       error = '';
     });
     try {
-      await widget.client.post('/web/payroll', {
+      await pending.post(widget.client, {
         'action': 'rule',
         'id': const Uuid().v7(),
         'employee_id': widget.employeeId,
@@ -113,7 +119,7 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = friendlyError(e);
+          error = pending.message(e);
         });
       }
     }
@@ -126,6 +132,9 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
       title: 'Cấu hình lương',
       busy: busy,
       error: error,
+      unconfirmed: pending.pending,
+      retry: pending.conflict ? null : save,
+      retryLabel: 'Thử lưu lại',
       width: 460,
       actions: [
         TextButton(
@@ -196,7 +205,11 @@ class _PayrollRuleDialogState extends State<PayrollRuleDialog> {
                     tooltip: 'Bỏ mức thưởng',
                     onPressed: busy
                         ? null
-                        : () => setState(() => tiers.remove(tier)),
+                        : () {
+                            setState(() => tiers.remove(tier));
+                            tier.$1.dispose();
+                            tier.$2.dispose();
+                          },
                     icon: const Icon(Icons.delete_outline),
                   ),
                 ],

@@ -2,9 +2,11 @@
 
 Phần mềm POS và kho đồng phục học sinh Việt Nam, nhiều cửa hàng/thiết bị, Windows và Android offline-first. Web/PWA hỗ trợ bán hàng, quản lý và báo cáo khi có mạng. Tiền nguyên VND, UI tiếng Việt.
 
-## Web 0.7.4+11 trên nhánh main
+## Web 0.7.5+12 trên nhánh main
 
 Mở [Mo-Web-DPHS.cmd](Mo-Web-DPHS.cmd) bằng cách nhấp đúp trong thư mục dự án trên Windows. Web và API chạy trên máy này với hai cửa hàng mẫu. Khi máy chủ đã chạy, vào [Đồng phục Ngọc Thanh](http://localhost:8080/). Xem tài khoản thử trong tệp riêng `artifacts/qa-web/TAI-KHOAN-QA.txt`. Chọn **Hỗ trợ nâng cao** ở màn đăng nhập để xem phiên bản. Không dùng dữ liệu thật. Xem [cách mở lại và các bước thử](docs/phases/web-main-20261224.md).
+
+**25/12/2026 · [Lương, trường lớp, danh mục và bản xuất Excel](docs/phases/web-management-20261225.md)**. Nếu chốt lương hoặc lưu danh mục mà chưa có phản hồi, giữ hộp thoại và thử lại cùng yêu cầu. Khi sửa học sinh có lớp cũ đã ngừng, chọn lớp còn hoạt động. Bản xuất Excel bị giới hạn số dòng có chữ “chưa đủ” trong tên tệp.
 
 **25/12/2026 · [Giỏ tạm, chuyển khoản, chấm công và tra hàng](docs/phases/web-review-20261225.md)**. Nếu Web cảnh báo chưa lưu được giỏ đầy đủ, giữ tab mở, kiểm tra dung lượng và chọn **Thử lưu giỏ**. Khi đổi ngân hàng hoặc số tài khoản, thay hoặc bỏ ảnh QR cũ. Chọn ngày cụ thể khi chấm công bù tháng trước.
 

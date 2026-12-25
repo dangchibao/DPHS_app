@@ -36,6 +36,10 @@ it("Web bảng phụ thu may: tạo, sửa lấy bản mới, chặn cấu hình
       }).then(json);
     await save(1, {});
     await save(1, {}); // gửi lại cùng mã
+    await expect(save(1, { name: "Đổi nội dung" })).rejects.toMatchObject({
+      status: 409,
+      code: "IDEMPOTENCY_CONFLICT",
+    });
     await save(2, { update: true, config: config(60000) });
     const list = await json(await webTailoringRules(f.db, a, base));
     expect(list.rows).toHaveLength(1);

@@ -17,23 +17,28 @@ export 'document_ref.dart';
 /// chỉ có 32 bit nên kết quả là 0 và làm mọi khoản phải thu bằng 0.
 const int maxVnd = 4503599627370496;
 
-/// Bỏ dấu tiếng Việt để so sánh tên.
-String foldVi(String text) {
-  const groups = {
-    'a': 'àáảãạăằắẳẵặâầấẩẫậ',
-    'e': 'èéẻẽẹêềếểễệ',
-    'i': 'ìíỉĩị',
-    'o': 'òóỏõọôồốổỗộơờớởỡợ',
-    'u': 'ùúủũụưừứửữự',
-    'y': 'ỳýỷỹỵ',
-    'd': 'đ',
-  };
-  final map = <String, String>{
-    for (final e in groups.entries)
-      for (final c in e.value.split('')) c: e.key,
-  };
-  return text.toLowerCase().split('').map((c) => map[c] ?? c).join();
-}
+const _viGroups = {
+  'a': 'àáảãạăằắẳẵặâầấẩẫậ',
+  'e': 'èéẻẽẹêềếểễệ',
+  'i': 'ìíỉĩị',
+  'o': 'òóỏõọôồốổỗộơờớởỡợ',
+  'u': 'ùúủũụưừứửữự',
+  'y': 'ỳýỷỹỵ',
+  'd': 'đ',
+};
+final _viLetters = <String, String>{
+  for (final e in _viGroups.entries)
+    for (final c in e.value.split('')) c: e.key,
+};
+final _toneMarks = RegExp(r'[\u0300-\u036f]');
+
+/// Bỏ dấu tiếng Việt, kể cả dấu tổ hợp, để so sánh tên.
+String foldVi(String text) => text
+    .toLowerCase()
+    .replaceAll(_toneMarks, '')
+    .split('')
+    .map((c) => _viLetters[c] ?? c)
+    .join();
 
 /// SQLite sắp chữ có dấu theo mã byte nên "Áo" đứng sau "Váy"; sắp lại theo tên không dấu,
 /// giữ nguyên thứ tự size/màu của máy chủ trong cùng một tên.
@@ -909,6 +914,12 @@ class AdaptiveFormFields extends StatelessWidget {
 /// Chỉ các thao tác có mã yêu cầu và hỗ trợ gửi lại cùng nội dung.
 enum WebOperation {
   attendance('/web/attendance'),
+  payroll('/web/payroll'),
+  schools('/web/schools'),
+  sizes('/web/sizes'),
+  combos('/web/combos'),
+  pricing('/web/pricing'),
+  tailoringRules('/web/tailoring-rules'),
   customer('/web/customers'),
   sale('/web/sell/checkout'),
   stock('/web/stock'),
@@ -920,9 +931,27 @@ enum WebOperation {
   const WebOperation(this.path);
   final String path;
 
+  bool get catalog => switch (this) {
+    schools || sizes || combos || pricing || tailoringRules => true,
+    _ => false,
+  };
+
   bool confirmed(Map<String, Object?> body, Map<String, Object?> result) {
     final code = result['code'];
-    if (this == attendance) {
+    if (catalog) {
+      final entity = switch (body['action']) {
+        'save_student' => body['student_id'],
+        'save_class' => body['class_id'],
+        'save_school' => body['school_id'],
+        _ => body['rule_id'] ?? body['combo_id'],
+      };
+      return result['ok'] == true &&
+          entity is String &&
+          entity == result['id'] &&
+          body['id'] != null &&
+          result['request_id'] == body['id'];
+    }
+    if (this == attendance || this == payroll) {
       return result['ok'] == true && result['id'] == body['id'];
     }
     if (this == customer) {
@@ -993,6 +1022,11 @@ class PendingSubmission {
 
   String message(Object e) {
     if (!pending) return friendlyError(e);
+    if (operation.catalog || operation == WebOperation.payroll) {
+      return conflict
+          ? 'Mã lưu không khớp hoặc dữ liệu đã thay đổi. Đóng và tải lại để đối chiếu.'
+          : 'Chưa xác nhận được kết quả. Giữ cửa sổ này và thử lại cùng nội dung khi có mạng.';
+    }
     if (operation == WebOperation.attendance) {
       return conflict
           ? 'Mã chấm công không khớp. Đối chiếu lại bảng công trước khi ghi mới.'

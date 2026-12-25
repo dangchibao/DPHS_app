@@ -302,7 +302,12 @@ export async function payrollPull(db: D1Database, actor: Actor, url: URL) {
     has_more: result.results.length === 100,
   });
 }
-export async function payrollPush(db: D1Database, actor: Actor, body: Row) {
+export async function payrollPush(
+  db: D1Database,
+  actor: Actor,
+  body: Row,
+  webDeviceId?: string,
+) {
   checkPermission(actor.role, "payroll", actor.issued_role);
   const mutations = body.mutations;
   if (!Array.isArray(mutations) || mutations.length !== 1)
@@ -332,13 +337,21 @@ export async function payrollPush(db: D1Database, actor: Actor, body: Row) {
   if (utcInstant(row.created_at, "Thời điểm lập") > Date.now() + 300000)
     throw new ApiError(400, "Đồng hồ thiết bị vượt thời gian server.");
   text(row.payload_json, "Dữ liệu lương", 16000);
+  // Web dựng lại created_at trên máy chủ khi thử lại. Đối chiếu danh tính
+  // trình duyệt đã xác thực thay cho mốc đó. Giữ nguyên bản ghi của máy native.
+  const record = Object.fromEntries(commandColumns.map((k) => [k, row[k]]));
   const hash = await sha256(
-    JSON.stringify(Object.fromEntries(commandColumns.map((k) => [k, row[k]]))),
+    JSON.stringify(
+      webDeviceId === undefined
+        ? record
+        : ["web-payroll", webDeviceId, { ...record, created_at: undefined }],
+    ),
   );
-  const existing = await db
-    .prepare("SELECT * FROM payroll_results WHERE id=?")
-    .bind(id)
-    .first<Row>();
+  const previous = () =>
+    db
+      .prepare("SELECT * FROM payroll_results WHERE id=?")
+      .bind(id)
+      .first<Row>();
   const response = (result: Row) =>
     Response.json({
       acknowledged: [mutation.id],
@@ -351,7 +364,7 @@ export async function payrollPush(db: D1Database, actor: Actor, body: Row) {
         },
       ],
     });
-  if (existing) {
+  function replay(existing: Row) {
     if (
       existing.store_id !== actor.store_id ||
       existing.device_id !== actor.device_id ||
@@ -359,9 +372,15 @@ export async function payrollPush(db: D1Database, actor: Actor, body: Row) {
     )
       throw new ApiError(403, "Yêu cầu thuộc danh tính khác.");
     if (existing.record_hash !== hash)
-      throw new ApiError(409, "ID yêu cầu đã dùng cho nội dung khác.");
+      throw new ApiError(
+        409,
+        "ID yêu cầu đã dùng cho nội dung khác.",
+        webDeviceId === undefined ? "VALIDATION" : "IDEMPOTENCY_CONFLICT",
+      );
     return response(existing);
   }
+  const existing = await previous();
+  if (existing) return replay(existing);
   const now = new Date().toISOString(),
     result: Row = {
       id,
@@ -556,6 +575,10 @@ export async function payrollPush(db: D1Database, actor: Actor, body: Row) {
     );
     if (!(error instanceof ApiError) || ![400, 409].includes(error.status)) {
       if (!guardRace) throw error;
+    }
+    if (guardRace) {
+      const committed = await previous();
+      if (committed) return replay(committed);
     }
     result.status = "rejected";
     result.message = guardRace

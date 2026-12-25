@@ -260,6 +260,63 @@ export async function submit(
   return true;
 }
 
+// Mã giao dịch dùng chung giữa nhiều màn hình. Chỉ xác nhận bản ghi đúng
+// người, trình duyệt, nội dung và phiên bản còn hiệu lực sau khi mất phản hồi.
+type SettingTable =
+  | "combo_rules"
+  | "size_rules"
+  | "commercial_rules"
+  | "tailoring_rules"
+  | "schools"
+  | "school_classes"
+  | "students";
+export async function catalogChange(
+  db: D1Database,
+  actor: Actor,
+  browserId: string,
+  table: SettingTable,
+  entity: string,
+  body: Record<string, unknown>,
+) {
+  const request = id(body.id, "Mã giao dịch");
+  const fingerprint = await sha256(
+    JSON.stringify([
+      "web-catalog",
+      actor.store_id,
+      browserId,
+      actor.user_id,
+      table,
+      entity,
+      body,
+    ]),
+  );
+  const suffix = `|${actor.device_id}|${fingerprint}`;
+  async function confirm(repeated: boolean) {
+    const saved = await db
+      .prepare(`SELECT lww_key FROM ${table} WHERE store_id=? AND id=?`)
+      .bind(actor.store_id, entity)
+      .first<{ lww_key: string }>();
+    if (!saved?.lww_key.endsWith(suffix))
+      throw new ApiError(
+        409,
+        "Mã lưu đã dùng hoặc dữ liệu đã đổi. Tải lại danh sách để kiểm tra.",
+        "IDEMPOTENCY_CONFLICT",
+      );
+    return Response.json(
+      { ok: true, id: entity, request_id: request, repeated },
+      { status: repeated ? 200 : 201 },
+    );
+  }
+  return {
+    previous: (await processed(db, actor, request))
+      ? await confirm(true)
+      : null,
+    version: (now: string) => now + suffix,
+    save: async (records: SyncRecord[]) =>
+      confirm(!(await submit(db, actor, request, records))),
+  };
+}
+
 // ---------------------------------------------------------------- sản phẩm
 
 /** Số đang giữ cho khách trên máy này tại thời điểm `at`. */

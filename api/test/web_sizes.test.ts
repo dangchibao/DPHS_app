@@ -48,6 +48,10 @@ it("Web bảng size: tạo, sửa lấy bản mới, chặn số đo sai, gửi 
       }).then(json);
     await save(1, {});
     await save(1, {}); // gửi lại cùng mã
+    await expect(save(1, { name: "Đổi nội dung" })).rejects.toMatchObject({
+      status: 409,
+      code: "IDEMPOTENCY_CONFLICT",
+    });
     const first = (await json(await webSizes(f.db, a, base))).rows[0];
     // Thiếu hoặc sai phiên bản đang xem thì bị chặn, không ghi đè âm thầm.
     await expect(
@@ -58,6 +62,22 @@ it("Web bảng size: tạo, sửa lấy bản mới, chặn số đo sai, gửi 
       base_version: first.updated_at,
       bands: bands(31000),
       name: "Bản sửa",
+    });
+    await expect(save(1, {})).rejects.toMatchObject({
+      status: 409,
+      code: "IDEMPOTENCY_CONFLICT",
+    });
+    const retry = await save(2, {
+      update: true,
+      base_version: first.updated_at,
+      bands: bands(31000),
+      name: "Bản sửa",
+    });
+    expect(retry).toMatchObject({
+      ok: true,
+      request_id: uid(2),
+      id: "sz1",
+      repeated: true,
     });
     // Người thứ hai còn giữ phiên bản cũ thì phải tải lại.
     await expect(

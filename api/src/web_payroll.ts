@@ -95,14 +95,10 @@ export async function webPayrollCommand(
   if (action !== "rule" && action !== "issue" && action !== "void")
     throw new ApiError(400, "Yêu cầu lương không hợp lệ.");
   const commandId = text(id, "Mã yêu cầu", 64);
-  let outcome = await db
-    .prepare(
-      "SELECT status,message FROM payroll_results WHERE id=? AND store_id=? AND user_id=?",
-    )
-    .bind(commandId, actor.store_id, actor.user_id)
-    .first<{ status: string; message: string }>();
-  if (!outcome) {
-    const response = await payrollPush(db, actor, {
+  const response = await payrollPush(
+    db,
+    actor,
+    {
       mutations: [
         {
           id: commandId,
@@ -122,13 +118,14 @@ export async function webPayrollCommand(
           ],
         },
       ],
-    });
-    outcome = (
-      (await response.json()) as {
-        outcomes: { status: string; message: string }[];
-      }
-    ).outcomes[0];
-  }
+    },
+    webActor.device_id,
+  );
+  const outcome = (
+    (await response.json()) as {
+      outcomes: { status: string; message: string }[];
+    }
+  ).outcomes[0];
   if (outcome.status !== "accepted") throw new ApiError(409, outcome.message);
-  return Response.json({ ok: true }, { status: 201 });
+  return Response.json({ ok: true, id: commandId }, { status: 201 });
 }

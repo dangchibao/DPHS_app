@@ -30,7 +30,10 @@ class _PriceApi extends CloudApi {
       };
     }
     expect(path, '/web/pricing');
-    if (body != null) saves.add(body);
+    if (body != null) {
+      saves.add(body);
+      return {'ok': true, 'id': body['rule_id'], 'request_id': body['id']};
+    }
     return {
       'rows': [],
       'schools': [

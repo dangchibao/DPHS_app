@@ -54,6 +54,16 @@ it("Web tạo combo rồi bán combo đúng giá, đổi giá combo thì phải 
         ...extra,
       });
     await save(10, 150000);
+    expect(await json(await save(10, 150000))).toMatchObject({
+      ok: true,
+      repeated: true,
+      id: "c1",
+      request_id: uid(10),
+    });
+    await expect(save(10, 200000)).rejects.toMatchObject({
+      status: 409,
+      code: "IDEMPOTENCY_CONFLICT",
+    });
     const list = await json(await webCombos(f.db, f.a, base));
     expect(list.rows[0]).toMatchObject({
       id: "c1",
